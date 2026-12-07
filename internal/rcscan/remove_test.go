@@ -2,6 +2,7 @@ package rcscan
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,7 +57,9 @@ func TestCanRemove(t *testing.T) {
 	} {
 		home := t.TempDir()
 		os.WriteFile(filepath.Join(home, ".zshrc"), []byte(src+"\n"), 0o600)
-		if got, why := canRemove(home); got != want {
+		// Without zsh to parse the file, ocluso may keep a line it could have removed, never the reverse.
+		_, noZsh := exec.LookPath("zsh")
+		if got, why := canRemove(home); got != want && !(noZsh != nil && want) {
 			t.Errorf("got %v (%s), want %v:\n%s", got, why, want, src)
 		}
 	}
