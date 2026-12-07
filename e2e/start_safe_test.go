@@ -96,7 +96,7 @@ func TestStartKeepsWhatWorks(t *testing.T) {
 	s.put(".cursor/mcp.json", "{\n // mine\n \"mcpServers\": {}\n}\n")
 	rc = s.put(".bashrc", "export GITHUB_TOKEN="+gh+"\n")
 	out = startYes(t, s, s.home)
-	must(t, !strings.Contains(text(rc), gh) && strings.Contains(out, "cursor was not connected"), "comment: %s", out)
+	must(t, !strings.Contains(text(rc), gh) && strings.Contains(out, "Cursor was not connected"), "comment: %s", out)
 
 	// Startup files that read a pipe or the terminal.
 	s = fresh()

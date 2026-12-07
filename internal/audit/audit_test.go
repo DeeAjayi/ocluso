@@ -65,3 +65,11 @@ func TestRotation(t *testing.T) {
 		t.Fatalf("got %d", len(got))
 	}
 }
+
+func TestSystemLogNeverDelays(t *testing.T) {
+	start := time.Now()
+	atMost(50*time.Millisecond, func() { time.Sleep(5 * time.Second) })
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("waited %s", d)
+	}
+}

@@ -10,10 +10,32 @@ permissions:
   contents: write
 
 jobs:
+  # Swift and the Secure Enclave frameworks exist only on macOS.
+  touch-id-helper:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: touchid/build.sh dist/ocluso-touch-id
+      - run: |
+          lipo dist/ocluso-touch-id -verify_arch arm64 x86_64
+          codesign --verify --strict dist/ocluso-touch-id
+          echo '{"do":"status"}' | dist/ocluso-touch-id | grep '"enclave"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ocluso-touch-id
+          path: dist/ocluso-touch-id
+          if-no-files-found: error
   release:
+    needs: touch-id-helper
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ocluso-touch-id
+          path: helper
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -25,6 +47,7 @@ jobs:
         run: |
           set -eu
           mkdir -p dist
+          go run ./cmd/ocluso help --man > ocluso.1
           for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
             os=${target%/*}; arch=${target#*/}
             name="ocluso_${VERSION#v}_${os}_${arch}"
@@ -32,7 +55,8 @@ jobs:
             GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
               -ldflags "-s -w -X github.com/DeeAjayi/ocluso/internal/cli.Version=$VERSION" \
               -o "dist/$name/ocluso" ./cmd/ocluso
-            cp LICENSE NOTICE README.md SECURITY.md "dist/$name/"
+            if [ "$os" = darwin ]; then install -m 0755 helper/ocluso-touch-id "dist/$name/"; fi
+            cp LICENSE NOTICE README.md SECURITY.md ocluso.1 "dist/$name/"
             tar -C dist -czf "dist/$name.tar.gz" "$name"
           done
           cd dist && sha256sum ./*.tar.gz > checksums.txt

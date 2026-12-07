@@ -14,6 +14,7 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/keyring"
 	"github.com/DeeAjayi/ocluso/internal/sources"
 	"github.com/DeeAjayi/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/touchid"
 	"golang.org/x/term"
 )
 
@@ -34,6 +35,9 @@ func kept(t *store.Token, err error) string {
 	if errors.As(err, &nr) {
 		return err.Error()
 	}
+	if isTouch(t) {
+		return "was not opened: " + err.Error()
+	}
 	return fmt.Sprintf("could not be read from %s: %v", storeLabel(t.Store), err)
 }
 
@@ -52,7 +56,8 @@ func (a *App) background() func() {
 // about the key: nobody to ask, signed out, or the tool is missing or slow.
 func notNow(err error) bool {
 	var nr keyring.ErrNotRead
-	return errors.As(err, &nr) || sources.Passing(err)
+	var no touchid.ErrDeclined
+	return errors.As(err, &nr) || errors.As(err, &no) || sources.Passing(err)
 }
 
 // cmdSources lists the secret managers a token can be read from. It only
@@ -263,6 +268,9 @@ func (a *App) prepareFrom(p *args, name string) (*movedKey, error) {
 	if t.From != "" {
 		return m, nil
 	}
+	if isTouch(t) {
+		return nil, fmt.Errorf("%s asks for Touch ID. First turn that off: ocluso edit %s --no-touch-id", name, name)
+	}
 	kr, err := a.keyring()
 	if err != nil {
 		return nil, err
@@ -352,6 +360,7 @@ func (a *App) rotateFrom(t *store.Token, p *args) error {
 	if err != nil {
 		return err
 	}
+	kr.Fetched = nil // this command records the change itself
 	v, err := kr.Fetch(t.Name)
 	if err != nil {
 		return fmt.Errorf("cannot read %s from %s: %w", t.Name, label, err)

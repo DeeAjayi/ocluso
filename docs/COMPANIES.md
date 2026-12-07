@@ -15,7 +15,7 @@ Intune…) can collect it. There is no Ocluso server, and Ocluso sends nothing i
 | `plain_text_keys` | Different keys that any program on the laptop could read |
 | `places` | Where: shell files, shell history, `.env` files, MCP settings, other programs' sign-in files. One key can count in several |
 | `overdue_keys` | Keys in Ocluso that have expired, were rejected or are past their replacement date |
-| `ai_agents`, `ai_agents_guarded` | Claude Code, Codex and Cursor: installed, and fully connected to Ocluso |
+| `ai_agents`, `ai_agents_guarded` | AI tools with a guard (Claude Code, Codex, Cursor, Gemini CLI, VS Code with Copilot, Devin): installed, and fully connected to Ocluso |
 | `folders_skipped` | Projects in Documents, Desktop, Downloads, Library or on other disks, where macOS would ask the user |
 
 ## What is never in it
@@ -29,6 +29,45 @@ which laptop it ran on. The person whose laptop it is can run the same command, 
 "0" means none were found in the places above. It doesn't mean the laptop is compliant: keys in other
 files, other projects or password-like text aren't found, and someone can avoid it on purpose. Use it to help a team get to
 zero and to notice when that changes, next to your other controls.
+
+## Rules for every laptop
+
+A file that only root can write sets rules the user can't switch off in Ocluso:
+
+- macOS: `/Library/Application Support/Ocluso/policy.json`
+- Linux: `/etc/ocluso/policy.json`
+
+```json
+{
+  "version": 1,
+  "contact": "it@example.com",
+  "require_stand_in": ["openai", "anthropic"],
+  "allowed_upstreams": ["https://ai.example.com"],
+  "outgoing": "block",
+  "no_agents": ["*_PROD"],
+  "forbid_no_mask": true,
+  "ca_file": "/etc/ssl/corp-root.pem"
+}
+```
+
+| Rule | Meaning |
+|---|---|
+| `require_stand_in` | Providers, or key names with `*`, that programs may only use through a stand-in. A key that can't have one is refused. Neither the command line nor the app copies these keys |
+| `allowed_upstreams` | The only addresses stand-ins send to. Include `https://api.anthropic.com` if that is allowed |
+| `outgoing` | Keys found in requests: `redact` or `block` |
+| `no_agents` | Key names AI agents may not use |
+| `forbid_no_mask` | No unmasked output |
+| `ca_file` | Extra root certificates for your gateway, in a file only root can write |
+
+All rules are optional. Send the file with your device management, owned by root, mode 644. Every
+folder above it must belong to root too and be closed to others, or the file is ignored. `ocluso policy` shows
+what applies. A file with a mistake or an unknown rule stops Ocluso from giving out keys, so try it on
+one laptop first.
+
+**What it can't do.** It binds Ocluso, not the laptop. Someone can use a key without Ocluso, read it
+from their own keychain, or run another program. To enforce where traffic goes, use your network and your
+gateway's own keys. If your company manages Claude Code's settings with its own `ANTHROPIC_BASE_URL`, that
+wins, and `guard-ai` says so and does not start it.
 
 ## Collect it on macOS
 

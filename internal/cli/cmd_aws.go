@@ -123,7 +123,10 @@ func (a *App) cmdLogin(in []string) error {
 		return err
 	}
 	t := f.Get(in[0])
-	if t == nil || t.AWSProfile == "" {
+	if t == nil {
+		return noToken(f, in[0])
+	}
+	if t.AWSProfile == "" {
 		return fmt.Errorf("%s is not an AWS profile token", in[0])
 	}
 	if err := awsprofile.Login(context.Background(), config.Home(), config.ShimDir(), t.AWSProfile, os.Stdin, os.Stdout, os.Stderr); err != nil {
@@ -147,6 +150,9 @@ func (a *App) cmdAWSProfiles(in []string) error {
 			ps = []awsprofile.Profile{}
 		}
 		return json.NewEncoder(a.Stdout).Encode(map[string]any{"profiles": ps})
+	}
+	if len(ps) == 0 {
+		a.printf("No AWS profiles on this machine. Make one: aws configure sso\n")
 	}
 	for _, x := range ps {
 		kind := ""

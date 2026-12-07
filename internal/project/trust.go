@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/DeeAjayi/ocluso/internal/jsonkeep"
 )
 
 // An .ocluso.toml is written by whoever wrote the repository, so it is a
@@ -58,6 +60,10 @@ type Trust struct {
 	// EnvFiles are approved .env files (see envfile.go), with the same kind of
 	// key. An older ocluso drops them when it saves; they are then asked for again.
 	EnvFiles map[string]Grant `json:"env_files,omitempty"`
+	// Files are approved config files of any other kind (see configfile.go).
+	Files map[string]FileGrant `json:"config_files,omitempty"`
+
+	rest jsonkeep.Rest // fields of a newer ocluso
 }
 
 // Digest identifies what the declaration asks for: tokens, commands and env
@@ -155,12 +161,13 @@ func LoadTrust(path string) (*Trust, error) {
 		return t, err
 	}
 	if err := json.Unmarshal(b, t); err != nil {
-		t.Projects, t.EnvFiles = map[string]Grant{}, nil
+		t.Projects, t.EnvFiles, t.Files = map[string]Grant{}, nil, nil
 		return t, errors.New(path + ": " + err.Error())
 	}
 	if t.Projects == nil {
 		t.Projects = map[string]Grant{}
 	}
+	t.rest = jsonkeep.Unknown(b, t)
 	return t, nil
 }
 
@@ -244,7 +251,10 @@ func (t *Trust) Save() error {
 	if err := os.MkdirAll(filepath.Dir(t.path), 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(t, "", "  ")
+	b, err := json.Marshal(t)
+	if err == nil {
+		b, err = json.MarshalIndent(json.RawMessage(t.rest.Add(b)), "", "  ")
+	}
 	if err != nil {
 		return err
 	}

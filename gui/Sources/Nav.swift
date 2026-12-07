@@ -264,9 +264,10 @@ final class Nav: ObservableObject {
             }
         }
         switch t.status {
-        case "missing": return MenuEntry(title: "Connect") { [store] in store.sheet = .agents }
-        case "partial": return MenuEntry(title: "Repair") { [store] in store.sheet = .agents }
-        case "connected": return MenuEntry(title: "Review") { [store] in store.sheet = .agents }
+        case "missing", "partial":
+            if t.only == nil, let n = t.note, !n.isEmpty { return nil } // the page says what to do by hand
+            return MenuEntry(title: t.status == "missing" ? "Connect" : "Repair") { [store] in store.sheet = t.only == nil ? .agents : .connect(t) }
+        case "connected": return MenuEntry(title: "Review") { [store] in store.sheet = t.id == "shell" ? .agents : .connect(t) }
         default: return nil
         }
     }
@@ -296,8 +297,11 @@ final class Nav: ObservableObject {
         if t.isElsewhere { out.append(changedAction(t)) }
         if store.canSignIn(t) { out.append(MenuEntry(title: "Sign In…", enabled: !store.busy) { [store] in Task { await store.signIn(t) } }) }
         out.append(MenuEntry(title: "Check", key: "k", enabled: !store.busy && !noCLI) { [store] in Task { await store.check(t.name) } })
-        if t.canCopy { out.append(MenuEntry(title: "Copy for \(Clipboard.seconds) Seconds", key: "c", modifiers: [.command, .shift]) { [store] in Task { await store.copy(t) } }) }
+        if store.canCopy(t) { out.append(MenuEntry(title: "Copy for \(Clipboard.seconds) Seconds", key: "c", modifiers: [.command, .shift]) { [store] in Task { await store.copy(t) } }) }
         out.append(MenuEntry(title: "Edit…", key: "e", enabled: !noCLI) { [store] in store.show(.key(t.name), sheet: .edit(t)) })
+        if t.hasValue, !t.isElsewhere {
+            out.append(MenuEntry(title: t.asksTouchID ? "Stop Asking for Touch ID" : "Ask for Touch ID Every Time", enabled: !store.busy && !noCLI) { [store] in Task { await store.setTouchID(t, !t.asksTouchID) } })
+        }
         if let page = ProviderStyle.tokenPage(t) {
             out.append(MenuEntry(title: "Open \(page.host() ?? "Provider's Page")", divider: true) { NSWorkspace.shared.open(page) })
         }
@@ -394,10 +398,10 @@ final class Nav: ObservableObject {
             out.append(Tip(id: "shell", symbol: "terminal", title: "Connect your terminal", short: "Then commands get their keys",
                            text: "Commands like gh and tofu get their keys by themselves once your terminal is connected. You see every change first.", button: "Connect", command: "ocluso setup") { [store] in store.sheet = .agents })
         }
-        let agents = ["claude", "codex", "cursor"].compactMap { store.setupStatus[$0] }
+        let agents = store.tools.filter { $0.id != "shell" && $0.status != "not_installed" }.compactMap { store.setupStatus[$0.id] }
         if !store.tokens.isEmpty, !agents.isEmpty, !agents.contains("set up"), agents.contains(where: { $0 != "n/a" }) {
             out.append(Tip(id: "agents", symbol: "sparkles", title: "Connect your AI agents", short: "They use keys without being shown them",
-                           text: "Claude Code, Codex and Cursor can then run your commands with your keys, without being shown one.", button: "Connect", command: "ocluso setup") { [store] in store.sheet = .agents })
+                           text: "Claude, Codex, Cursor and the other AI apps on this Mac can then use your keys without being shown one.", button: "Connect", command: "ocluso setup") { [store] in store.sheet = .agents })
         }
         return out.filter { !$0.hideable || !store.hiddenTips.contains($0.id) }
     }

@@ -57,7 +57,7 @@ func (a *App) cmdMap(in []string, remove bool) error {
 			t = f.ByEnv(name)
 		}
 		if t == nil {
-			return fmt.Errorf("unknown token %s (see ocluso map)", name)
+			return noToken(f, name)
 		}
 		for _, e := range envs {
 			if cmd == "" {

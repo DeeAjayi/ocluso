@@ -71,13 +71,19 @@ var shapes = sync.OnceValue(func() []shape {
 	add("1Password service account", true, `[A-Za-z0-9_+/=-]{250,}`, "ops_eyJ")
 	add("age secret key", false, `[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}`, "AGE-SECRET-KEY-1")
 	// On one line, as in a Google service account file.
-	add("private key", true, `(?:\\{1,4}[rn]| )*([A-Za-z0-9+/=\\]{64,400})`, "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----",
+	add("private key", true, pemGap+`([A-Za-z0-9+/=\\]{60,400})`, "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----",
 		"-----BEGIN EC PRIVATE KEY-----", "-----BEGIN DSA PRIVATE KEY-----", "-----BEGIN OPENSSH PRIVATE KEY-----")
 	// The same format is a public identifier in every Firebase web app.
 	out = append(out, shape{kind: "Gemini key", prefix: "AIza", mixed: true, re: regexp.MustCompile(`^AIza[A-Za-z0-9_-]{35}`),
 		near: regexp.MustCompile(`(?i)gemini|genai|generativelanguage|google_api_key`)})
 	return out
 })
+
+// pemGap is what can stand between the lines of a private key: real or written
+// line breaks, quotes, line numbers, an indent, diff or comment marks.
+const pemGap = "(?:\\\\{1,4}[rnt]|[\\s\"'`+>#*|:│→,.-]|//|[0-9]{1,6}(?:[\\s:|│→).-]|\\\\{1,4}t))*"
+
+var pemMore = regexp.MustCompile(`^` + pemGap + `[A-Za-z0-9+/]{4,}={0,2}`)
 
 // pemEnd is what can follow on a line of a private key in source code.
 const pemEnd = `(?:\\r)?(?:\\n)?["'` + "`" + `]?\s*[+.,;)\\]*\s*$`
@@ -111,6 +117,18 @@ func (s *shape) match(b []byte) (start, end int, ok bool) {
 	}
 	if len(m) <= 2 {
 		start = 0
+	}
+	if s.kind == "private key" { // all of it, not only the first line
+		for n := 0; n < 400; n++ {
+			x := pemMore.FindIndex(b[end:min(len(b), end+400)])
+			if x == nil {
+				break
+			}
+			if i := strings.Index(string(b[end:end+x[1]]), "-----END"); i >= 0 {
+				break
+			}
+			end += x[1]
+		}
 	}
 	return start, end, true
 }
@@ -146,7 +164,7 @@ func placeholder(body string, mixed bool) bool {
 // start after NAME=" and each line may be a quoted string of its own.
 var (
 	pemHeader = regexp.MustCompile(`-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----` + pemEnd)
-	pemBody   = regexp.MustCompile(`^\s*(?:(?:#|//|\*|\+|\.)\s*)?["'` + "`" + `]?([A-Za-z0-9+/]{60,76}={0,2})` + pemEnd)
+	pemBody   = regexp.MustCompile(`^` + pemGap + `([A-Za-z0-9+/]{60,76}={0,2})` + pemEnd)
 	// Throwaway keys for tests are committed on purpose all the time.
 	testPath = regexp.MustCompile(`(?i)(?:^|[/_.-])(?:tests?|testdata|fixtures?|examples?|mocks?|specs?|e2e|samples?|docs?)(?:[/_.-]|$)`)
 )

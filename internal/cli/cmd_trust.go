@@ -270,6 +270,9 @@ func (a *App) cmdTrust(in []string) error {
 	if len(p.pos) == 1 {
 		dir = p.pos[0]
 	}
+	if done, err := a.trustConfig(p, dir); done {
+		return err
+	}
 	pl, err := a.planRepo(dir, false, false)
 	if err != nil {
 		return err
@@ -501,6 +504,7 @@ func (a *App) trustList(asJSON bool) error {
 		Commands  []string `json:"commands"`
 		// Refs is set for an env file: variable -> token.
 		Refs map[string]string `json:"refs,omitempty"`
+		File bool              `json:"config_file,omitempty"`
 		From map[string]string `json:"from,omitempty"` // token -> address, from .ocluso.toml
 	}
 	rows := []row{}
@@ -526,6 +530,14 @@ func (a *App) trustList(asJSON bool) error {
 		}
 		rows = append(rows, r)
 	}
+	f, err := a.load()
+	if err != nil {
+		return err
+	}
+	for path, g := range tr.Files {
+		rows = append(rows, row{Path: path, State: a.fileStateNow(f, tr, path), TrustedAt: g.TrustedAt.Format("2006-01-02T15:04:05Z"),
+			Tokens: g.Names(), Commands: append([]string{}, g.Commands...), File: true})
+	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
 	if asJSON {
 		b, _ := json.MarshalIndent(rows, "", "  ")
@@ -537,6 +549,11 @@ func (a *App) trustList(asJSON bool) error {
 		return nil
 	}
 	for _, r := range rows {
+		if r.File {
+			a.printf("%s\n  %s since %s: %s for %s\n", printable(r.Path), r.State, r.TrustedAt[:10], displayNames(r.Tokens),
+				firstNonEmpty(strings.Join(r.Commands, ", "), "ocluso run --file"))
+			continue
+		}
 		if r.Refs != nil {
 			a.printf("%s\n  %s since %s: %s\n", printable(r.Path), r.State, r.TrustedAt[:10], refPairs(r.Refs))
 			continue

@@ -15,6 +15,7 @@ import (
 	"compress/gzip"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DeeAjayi/ocluso/internal/outgoing"
 	"github.com/DeeAjayi/ocluso/internal/redact"
 )
 
@@ -90,30 +92,56 @@ func Is(v string) bool { return strings.Contains(v, mark) }
 // Key is one real key behind a stand-in.
 type Key struct{ Name, Value string }
 
+// Options change where and how requests are forwarded.
+type Options struct {
+	Base    *url.URL    // the address to send to; nil: the provider itself
+	CA      []byte      // extra root certificates (PEM)
+	Headers http.Header // added to every request; not secret
+	// Check returns what looks for keys in requests, once it is ready.
+	// Nil: requests are not looked at.
+	Check func() *outgoing.Checker
+	Block bool // refuse a request with a key in it instead of replacing the key
+}
+
+// Stats counts what went through. Nothing about the content is kept.
+type Stats struct {
+	Requests, Errors, Found int64
+	Names                   map[string]int64 // which keys were found
+	Unchecked               int64            // WebSockets, which are not looked into
+}
+
 // Server forwards one provider's requests.
 type Server struct {
-	p    *Provider
-	keys map[string]Key // stand-in -> key
-	addr string
-	http *http.Server
-	tr   *http.Transport
+	o    Options
+	base *url.URL
+
+	stats Stats
+	p     *Provider
+	keys  map[string]Key // stand-in -> key
+	addr  string
+	http  *http.Server
+	tr    *http.Transport
 
 	mu    sync.Mutex
 	conns map[net.Conn]bool // open ones, WebSockets included
 }
 
 // Start opens the listener for keys of provider p.
-func Start(p *Provider, keys []Key) (*Server, error) {
+func Start(p *Provider, keys []Key, o Options) (*Server, error) {
+	base := o.Base
+	if base == nil {
+		base = p.Address()
+	}
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("can't listen on 127.0.0.1: %w", err)
 	}
-	tr, err := transport(p.host)
+	tr, err := transport(o.CA)
 	if err != nil {
 		l.Close()
 		return nil, err
 	}
-	s := &Server{p: p, keys: map[string]Key{}, addr: l.Addr().String(), tr: tr, conns: map[net.Conn]bool{}}
+	s := &Server{o: o, base: base, p: p, keys: map[string]Key{}, addr: l.Addr().String(), tr: tr, conns: map[net.Conn]bool{}}
 	var hide []redact.Secret
 	for _, k := range keys {
 		if strings.ContainsFunc(k.Value, func(r rune) bool { return r <= ' ' || r > '~' }) {
@@ -133,8 +161,12 @@ func Start(p *Provider, keys []Key) (*Server, error) {
 		FlushInterval: -1, // streamed answers arrive word by word
 		ErrorLog:      quiet,
 		Rewrite: func(r *httputil.ProxyRequest) {
-			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = "https", p.host, p.host
+			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = "https", base.Host, base.Host
+			r.Out.URL.Path, r.Out.URL.RawPath = s.upstreamPath(r.In.URL)
 			r.Out.URL.RawQuery = r.In.URL.RawQuery
+			for k, vs := range o.Headers {
+				r.Out.Header[k] = vs
+			}
 			// Compressed answers would hide a key the provider repeats.
 			r.Out.Header.Set("Accept-Encoding", "identity")
 			r.Out.Header.Del("Sec-Websocket-Extensions")
@@ -150,14 +182,27 @@ func Start(p *Provider, keys []Key) (*Server, error) {
 				}
 			}
 		},
-		ModifyResponse: func(r *http.Response) error { return hideKey(r, forms) },
+		ModifyResponse: func(r *http.Response) error {
+			if r.StatusCode >= 400 {
+				s.count(func(x *Stats) { x.Errors++ })
+			}
+			return hideKey(r, forms)
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			msg := "could not reach " + p.host
+			s.count(func(x *Stats) { x.Errors++ })
 			var refused refusal
 			if errors.As(err, &refused) {
-				msg = string(refused)
+				refuse(w, http.StatusBadGateway, string(refused))
+				return
 			}
-			refuse(w, http.StatusBadGateway, msg)
+			why := "" // certificates are the usual trouble in companies
+			var unknown x509.UnknownAuthorityError
+			var host x509.HostnameError
+			if errors.As(err, &unknown) || errors.As(err, &host) {
+				why = ", because its certificate is not trusted on this machine (for a company certificate: ocluso edit NAME --ca-file FILE)"
+			}
+			w.Header().Set("X-Should-Retry", fmt.Sprint(why == "")) // a network hiccup may pass
+			refuse(w, http.StatusBadGateway, "could not reach "+base.Host+why)
 		},
 	}
 	s.http = &http.Server{Handler: s.guard(proxy), ReadHeaderTimeout: 30 * time.Second, MaxHeaderBytes: 1 << 20, ErrorLog: quiet}
@@ -179,6 +224,61 @@ func Start(p *Provider, keys []Key) (*Server, error) {
 
 // BaseURL is the value for the provider's variable.
 func (s *Server) BaseURL() string { return "http://" + s.addr + s.p.Path }
+
+// Stats returns the counts so far.
+func (s *Server) Stats() Stats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x := s.stats
+	x.Names = map[string]int64{}
+	for k, v := range s.stats.Names {
+		x.Names[k] = v
+	}
+	return x
+}
+
+func (s *Server) count(f func(*Stats)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f(&s.stats)
+}
+
+// Host is where requests go.
+func (s *Server) Host() string { return s.base.Host }
+
+// Address is the provider's own API address.
+func (p *Provider) Address() *url.URL { return &url.URL{Scheme: "https", Host: p.host, Path: p.Path} }
+
+// ParseBase checks an address for requests. Only https, and nothing in it
+// that could be a secret or change where it leads.
+func ParseBase(s string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimRight(s, "/"))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" || u.RawPath != "" || dots(u.Path) ||
+		strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return nil, errors.New("the address must look like https://ai.example.com/v1, without a user name, ? or #")
+	}
+	return u, nil
+}
+
+func dots(path string) bool {
+	for _, x := range strings.Split(strings.ReplaceAll(path, "\\", "/"), "/") {
+		if x == "." || x == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// upstreamPath puts the part of the path after our own address behind the
+// upstream's.
+func (s *Server) upstreamPath(in *url.URL) (path, raw string) {
+	esc := s.base.EscapedPath() + strings.TrimPrefix(in.EscapedPath(), s.p.Path)
+	plain, err := url.PathUnescape(esc)
+	if err != nil {
+		return esc, ""
+	}
+	return plain, esc
+}
 
 // For returns the stand-in for the real key value.
 func (s *Server) For(value string) string {
@@ -226,7 +326,9 @@ func (r refusal) Error() string { return string(r) }
 func refuse(w http.ResponseWriter, code int, msg string) {
 	b, _ := json.Marshal(map[string]any{"error": map[string]string{"type": "ocluso", "message": "ocluso: " + msg}})
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Should-Retry", "false")
+	if w.Header().Get("X-Should-Retry") == "" {
+		w.Header().Set("X-Should-Retry", "false")
+	}
 	w.WriteHeader(code)
 	w.Write(b)
 }
@@ -259,6 +361,17 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			deny("this kind of request is not forwarded")
 			return
 		}
+		// Stay below the upstream's address: a company gateway may have more
+		// behind the same name.
+		rest, under := strings.CutPrefix(r.URL.EscapedPath(), s.p.Path)
+		if !under || rest != "" && rest[0] != '/' {
+			deny("this address is only for the command it was made for")
+			return
+		}
+		if dots(r.URL.Path) {
+			deny("this kind of request is not forwarded")
+			return
+		}
 		found := false
 		for _, h := range s.p.headers {
 			vs := r.Header[h]
@@ -273,6 +386,11 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		if !found {
 			deny("the request has no key. Send the one ocluso gave this command in the " + s.p.headers[0] + " header")
+			return
+		}
+		s.count(func(x *Stats) { x.Requests++ })
+		if s.o.Check != nil && !s.check(w, r) {
+			s.count(func(x *Stats) { x.Errors++ })
 			return
 		}
 		// The provider may answer, or refuse, before it has read everything.

@@ -12,14 +12,19 @@ package audit
 import (
 	"bufio"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/syslog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"syscall"
+	"testing"
 	"time"
 
 	"github.com/DeeAjayi/ocluso/internal/redact"
@@ -41,6 +46,10 @@ type Entry struct {
 	Result     string    `json:"result,omitempty"` // exit code, check status, guard rule…
 	DurationMS int64     `json:"duration_ms,omitempty"`
 	Hidden     int64     `json:"hidden,omitempty"` // how often a value was masked in the output
+	// event "gateway": requests a command sent through ocluso. Counts only.
+	Requests   int64 `json:"requests,omitempty"`
+	Errors     int64 `json:"errors,omitempty"`
+	Redactions int64 `json:"redactions,omitempty"`
 }
 
 // MaxSize triggers rotation.
@@ -120,19 +129,115 @@ func Log(e Entry, secrets ...redact.Secret) {
 		f.Write(b)
 		f.Close()
 	}
-	mirror(b)
+	mirror(e, b)
 }
 
-func mirror(b []byte) {
-	if os.Getenv("OCLUSO_NO_SYSLOG") != "" {
+// mirror sends the line to the system log. macOS no longer shows what Go's
+// syslog package sends (seen on macOS 26), so the system's own tool does it
+// there, with the text on stdin.
+func mirror(e Entry, b []byte) {
+	if testing.Testing() {
 		return
 	}
-	w, err := syslog.New(syslog.LOG_NOTICE|syslog.LOG_AUTH, "ocluso")
+	if os.Getenv("OCLUSO_NO_SYSLOG") != "" && (optOutAlways || e.Actor == "" || e.Actor == "human") {
+		return // an agent can't switch off the copy it can't edit
+	}
+	text := mark() + strings.TrimSpace(string(b))
+	if runtime.GOOS == "darwin" {
+		c := exec.Command("/usr/bin/logger", "-p", "auth.notice", "-t", "ocluso")
+		c.Stdin = strings.NewReader(text)
+		c.Env = []string{"PATH=/usr/bin:/bin"}
+		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		atMost(mirrorWait, func() { _ = c.Run() })
+		return
+	}
+	atMost(mirrorWait, func() {
+		if w, err := syslog.New(syslog.LOG_NOTICE|syslog.LOG_AUTH, "ocluso"); err == nil {
+			w.Notice(text)
+			w.Close()
+		}
+	})
+}
+
+// mirrorWait is how long a command waits for the system log at most. It takes
+// a few milliseconds, unless the computer is in trouble.
+const mirrorWait = 150 * time.Millisecond
+
+func atMost(d time.Duration, f func()) {
+	done := make(chan struct{})
+	go func() { f(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(d):
+	}
+}
+
+// mark starts each line. It names the log file by a hash, so that another
+// user's or a test's entries are never taken for removed ones of this log.
+func mark() string {
+	h := sha256.Sum256([]byte(path))
+	return "ocluso audit " + hex.EncodeToString(h[:4]) + " "
+}
+
+// System reads the lines of the system log's copy since t. They can't be
+// changed or removed without administrator rights, only added to.
+func System(t time.Time) ([]string, error) {
+	var c *exec.Cmd
+	if runtime.GOOS == "darwin" {
+		c = exec.Command("/usr/bin/log", "show", "--start", t.Local().Format("2006-01-02 15:04:05"), "--style", "ndjson", "--predicate", `process == "logger" AND eventMessage BEGINSWITH "`+mark()+`"`)
+	} else {
+		c = exec.Command("journalctl", "--since", t.Local().Format("2006-01-02 15:04:05"), "-t", "ocluso", "-o", "json", "--no-pager")
+	}
+	out, err := c.Output()
 	if err != nil {
-		return
+		return nil, err
 	}
-	defer w.Close()
-	w.Notice("ocluso audit " + strings.TrimSpace(string(b)))
+	return systemLines(out), nil
+}
+
+func systemLines(out []byte) (lines []string) {
+	for _, l := range strings.Split(string(out), "\n") {
+		var m struct {
+			Mac   string `json:"eventMessage"`
+			Linux string `json:"MESSAGE"`
+		}
+		if json.Unmarshal([]byte(l), &m) != nil {
+			continue
+		}
+		if text, ok := strings.CutPrefix(m.Mac+m.Linux, mark()); ok {
+			lines = append(lines, text)
+		}
+	}
+	return lines
+}
+
+// Missing returns the entries that are in the system's copy but no longer in
+// the file. Very long lines are cut short by the system, so the start counts.
+func Missing(system []string) ([]Entry, error) {
+	have := map[string]bool{}
+	const n = 120 // holds the time to the microsecond and the id
+	key := func(l string) string { return l[:min(len(l), n)] }
+	for _, p := range []string{path + ".1", path} {
+		b, err := os.ReadFile(p)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			have[key(l)] = true
+		}
+	}
+	var out []Entry
+	for _, l := range system {
+		if have[key(l)] {
+			continue
+		}
+		var e Entry
+		if json.Unmarshal([]byte(l), &e) != nil {
+			e = Entry{Event: "unreadable", Result: "cut short by the system log"}
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }
 
 // Filter selects entries for Read.

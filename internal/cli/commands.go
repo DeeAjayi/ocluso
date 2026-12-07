@@ -1,0 +1,300 @@
+package cli
+
+// This table is the one description of the command line. Help, the man page,
+// Tab completion and "did you mean" all come from it. A test compares it with
+// the options each command really accepts.
+
+type option struct {
+	long, short string
+	arg         string // "" = a switch; "[=X]" = the value is optional
+	help        string
+	values      string // for Tab: a list "a|b", or a kind (see App.values)
+}
+
+type command struct {
+	name    string
+	aliases []string
+	group   string // "" = not listed (used by programs, not people)
+	main    bool   // on the first help screen
+	short   string
+	usage   []string // without "ocluso"
+	long    string
+	opts    []option
+	ex      [][2]string // what for, command
+	see     string
+	human   bool   // AI agents can't run it
+	takes   string // what its arguments are, for Tab: a list or a kind; "" = none allowed
+	nested  bool   // everything after its first argument belongs to another command
+	also    string // other words people try for it
+}
+
+const (
+	gStart  = "Start"
+	gKeys   = "Keys"
+	gUse    = "Use them"
+	gFiles  = "Projects and files"
+	gSafety = "Safety"
+	gAgents = "AI tools and shell"
+	gStore  = "Where keys are kept"
+)
+
+var groups = []string{gStart, gKeys, gUse, gFiles, gSafety, gAgents, gStore}
+
+var (
+	oJSON = option{"json", "", "", "print JSON, for scripts", ""}
+	oYes  = option{"yes", "y", "", "don't ask", ""}
+	oDry  = option{"dry-run", "n", "", "only show what would happen", ""}
+)
+
+// metaOpts describe a key; add and edit share them.
+var metaOpts = []option{
+	{"for", "", "CMD,...", "commands that get the key by themselves, such as gh,tofu", "commands"},
+	{"env", "e", "VAR,...", "variable(s) the key is passed in (default: NAME in capitals)", ""},
+	{"command-env", "", "CMD=VAR,...", "another variable for one command, such as gh=GH_TOKEN", ""},
+	{"provider", "p", "NAME", "usually recognised; all of them: ocluso providers", "providers"},
+	{"expires", "", "DATE|30d", "when it runs out; many providers tell ocluso by themselves", ""},
+	{"rotate-every", "", "90d", "remind you to replace it", ""},
+	{"warn", "", "14d", "how long before that to warn", ""},
+	{"no-agents", "", "", "off-limits to AI agents", ""},
+	{"agents", "", "[=NAME,...]", "only these AI agents may use it; alone: all of them", "agents"},
+	{"touch-id", "", "", "ask for Touch ID or your password at every use (Mac only)", ""},
+	{"keep-in", "", "PLACE", "with --touch-id: a spare copy, in case you lose this Mac", "1password"},
+	{"no-touch-id", "", "", "undo --touch-id", ""},
+	{"stand-in", "", "", "programs never get the real key, only a stand-in (OpenAI, Anthropic, Gemini, Groq)", ""},
+	{"no-stand-in", "", "", "undo --stand-in", ""},
+	{"base-url", "", "URL", "a key for your company's AI gateway at this address (OpenAI or Anthropic style)", ""},
+	{"ca-file", "", "FILE", "with --base-url: the company's own certificates", "files"},
+	{"header", "", "'NAME: VALUE'", "with --base-url: a header the gateway wants (not a secret)", ""},
+	{"check-cmd", "", "CMD", "your own check: exit code 0 means the key works", ""},
+	{"check-url", "", "URL", "your own check: an address that answers 2xx if the key works", ""},
+	{"check-header", "", "TEXT", "a header for it, such as 'Authorization: Bearer {{value}}'", ""},
+	{"with", "", "NAME,...", "other keys --check-cmd needs", "names"},
+	{"api-url", "", "URL", "your own GitHub Enterprise or GitLab address", ""},
+	{"note", "", "TEXT", "a reminder for yourself", ""},
+	oJSON,
+}
+
+func with(a []option, b ...option) []option { return append(append([]option{}, a...), b...) }
+
+var commands = []*command{
+	{name: "start", group: gStart, main: true, short: "move your keys into ocluso and connect your tools",
+		usage: []string{"", "start [options]"}, human: true, also: "begin init onboard install",
+		long: "Finds the keys in your shell files, this folder's .env and your MCP settings. Shows one plan and asks once. Run it again any time: it only does what is left.",
+		opts: []option{oYes, oDry, {"no-check", "", "", "don't ask the providers whether the keys work", ""}, {"json", "", "", "print the plan as JSON (with --dry-run)", ""}},
+		ex:   [][2]string{{"Set everything up", "ocluso"}, {"See the plan, change nothing", "ocluso start --dry-run"}}, see: "doctor, teardown"},
+	{name: "report", group: gStart, main: true, short: "which of your keys could any program read right now?",
+		usage: []string{"report [--share | --summary] [--json]"}, also: "scan audit-keys",
+		long: "Looks at your files and changes nothing.",
+		opts: []option{oJSON, {"share", "", "", "one line to post, without names", ""}, {"summary", "", "", "numbers only, for a company to collect", ""}},
+		ex:   [][2]string{{"Have a look", "ocluso report"}, {"Numbers for your company", "ocluso report --summary --json"}}, see: "start, seen"},
+	{name: "doctor", group: gStart, main: true, short: "is everything working, and if not, what to type",
+		usage: []string{"doctor [--quiet] [--json]"}, also: "diagnose fix health debug verify-setup",
+		long: "Offline, and changes nothing. Exit code: 0 fine, 1 warning, 2 problem.",
+		opts: []option{{"quiet", "q", "", "only show problems", ""}, oJSON},
+		ex:   [][2]string{{"Something is not working", "ocluso doctor"}, {"In a script", "ocluso doctor --quiet || echo 'ocluso needs a look'"}}, see: "check, setup"},
+
+	{name: "list", aliases: []string{"ls", "status"}, group: gKeys, main: true, short: "your keys: do they work, when do they run out, who uses them",
+		usage: []string{"list [NAME...] [--all] [--json]"}, takes: "names", also: "keys tokens all secrets names",
+		long: "Offline. Never shows a value. --exit-code gives 0 fine, 1 warning, 2 problem, 3 unknown.",
+		opts: []option{{"all", "a", "", "every detail: variables, provider, last replaced", ""}, {"quiet", "q", "", "names only, one per line", ""}, oJSON, {"exit-code", "", "", "exit with 1, 2 or 3 if a key needs attention", ""}},
+		ex:   [][2]string{{"All your keys", "ocluso list"}, {"One key, every detail", "ocluso list GITHUB_TOKEN --all"}}, see: "check, where"},
+	{name: "add", group: gKeys, main: true, short: "store a key",
+		usage: []string{"add NAME [options]", "add NAME --from REFERENCE", "add NAME --aws-profile PROFILE"}, takes: "any", also: "new create save set put insert",
+		long: "Asks for the value without showing it. It goes to your keychain, not to a file or your shell history.",
+		opts: with(metaOpts,
+			option{"from", "", "REFERENCE", "kept in another secret manager and read there each time; see: ocluso sources", ""},
+			option{"field", "", "NAME", "which field, if the 1Password item has several", ""},
+			option{"aws-profile", "", "PROFILE", "use an AWS profile: temporary credentials, nothing stored", "aws"},
+			option{"stdin", "", "", "read the value from a pipe", ""},
+			option{"from-env", "", "[=VAR]", "take the value from this terminal's variable", ""},
+			option{"from-rc", "", "FILE:LINE", "take it from a line that scan-rc reported", ""},
+			option{"check", "", "", "ask the provider whether it works", ""},
+			option{"store", "", "PLACE", "where to keep this one", "keychain|1password"},
+			option{"force", "f", "", "replace a key that has this name", ""}),
+		ex: [][2]string{{"Paste a GitHub token; gh and tofu get it by themselves", "ocluso add GITHUB_TOKEN --for gh,tofu"},
+			{"A key that stays in 1Password", "ocluso add STRIPE_KEY --from 'op://Work/Stripe/key'"},
+			{"Ask for Touch ID at every use", "ocluso add PROD_DB_URL --touch-id --keep-in 1password"},
+			{"From the clipboard (macOS)", "pbpaste | ocluso add OPENAI_API_KEY --stdin"}}, see: "edit, import, sources"},
+	{name: "edit", group: gKeys, short: "change who gets a key, reminders, anything but its value",
+		usage: []string{"edit NAME [options]"}, human: true, takes: "names", also: "change modify configure update-key",
+		opts: with(metaOpts,
+			option{"from", "", "REFERENCE", "read it from another secret manager from now on", ""},
+			option{"field", "", "NAME", "which field, if the 1Password item has several", ""},
+			option{"check", "", "", "with --from: ask the provider whether that key works", ""},
+			option{"force", "f", "", "with --from: accept a value that differs or is old", ""},
+			option{"clear-check", "", "", "remove your own check", ""}),
+		ex: [][2]string{{"npm gets it from now on", "ocluso edit NPM_TOKEN --for npm"}, {"Only Claude Code may use it", "ocluso edit GITHUB_TOKEN --agents=claude-code"},
+			{"Through your company's AI gateway", "ocluso edit OPENAI_API_KEY --base-url https://ai.example.com/v1"}}, see: "map, rotate"},
+	{name: "rotate", group: gKeys, main: true, short: "replace a key's value",
+		usage: []string{"rotate NAME [options]"}, human: true, takes: "names", also: "replace renew update refresh roll change-value",
+		long: "Asks for the new value without showing it. ocluso remembers a fingerprint of the old one, so that it is recognised if it turns up again.",
+		opts: []option{{"check", "", "", "ask the provider first: a rejected value is not stored", ""}, {"expires", "", "DATE|30d", "when the new one runs out", ""},
+			{"auto", "", "", "GitLab only: GitLab replaces it, and the old one stops working at once", ""}, {"stdin", "", "", "read the value from a pipe", ""},
+			{"from-env", "", "[=VAR]", "take the value from this terminal's variable", ""}, {"force", "f", "", "accept a value that was replaced before", ""}, {"yes", "y", "", "with --auto: don't ask", ""}},
+		ex: [][2]string{{"Paste the new key and test it", "ocluso rotate GITHUB_TOKEN --check"}, {"With a new end date", "ocluso rotate NPM_TOKEN --expires 90d"}}, see: "check, where"},
+	{name: "check", group: gKeys, main: true, short: "ask the providers whether your keys work",
+		usage: []string{"check [NAME...] [--quiet] [--json]"}, takes: "names", also: "test verify validate ping",
+		long: "Exit code: 0 fine, 1 warning, 2 problem, 3 unknown (provider not reached).",
+		opts: []option{{"quiet", "q", "", "only show problems", ""}, oJSON},
+		ex:   [][2]string{{"All keys", "ocluso check"}, {"One key", "ocluso check GITHUB_TOKEN"}}, see: "list, providers"},
+	{name: "rm", aliases: []string{"remove", "delete"}, group: gKeys, main: true, short: "delete a key from ocluso",
+		usage: []string{"rm NAME [--yes]"}, human: true, takes: "names", also: "del forget drop erase destroy",
+		long: "It keeps working at its provider until you cancel it there.",
+		opts: []option{oYes}, ex: [][2]string{{"Delete one", "ocluso rm OLD_TOKEN"}, {"Without the question", "ocluso rm OLD_TOKEN --yes"}}, see: "hacked"},
+	{name: "copy", group: gKeys, short: "copy a key to the clipboard, cleared after 30 seconds",
+		usage: []string{"copy NAME [--clear-after 30s]"}, human: true, takes: "names", also: "clip clipboard cp paste",
+		opts: []option{{"clear-after", "", "30s", "how long it stays there (1s to 10m)", ""}},
+		ex:   [][2]string{{"Paste it somewhere", "ocluso copy GITHUB_TOKEN"}, {"Keep it for two minutes", "ocluso copy GITHUB_TOKEN --clear-after 2m"}}},
+	{name: "providers", group: gKeys, short: "services ocluso can check keys with", usage: []string{"providers [--json]"}, opts: []option{oJSON},
+		ex: [][2]string{{"List them", "ocluso providers"}, {"Find one", "ocluso providers | grep -i slack"}}, see: "check"},
+
+	{name: "run", aliases: []string{"exec"}, group: gUse, main: true, short: "run a command with keys in its environment",
+		usage: []string{"run [options] -- COMMAND [ARGS...]"}, takes: "nested", nested: true, also: "with inject use-in",
+		long: "Keys that show up in the output are hidden. Without -t or -e, the command gets the keys linked to it, and those this project asks for and you approved.",
+		opts: []option{{"token", "t", "NAME,...", "a key to pass on (repeat for more)", "names"}, {"env", "e", "VAR=NAME", "pass key NAME as $VAR, this time only", ""},
+			{"env-file", "", "FILE", "use the ocluso:// lines of this file instead of .env", "files"}, {"no-project", "", "", "ignore what this folder asks for", ""},
+			{"file", "", "FILE", "fill in the ocluso:// values of a config file; {} in COMMAND is its path (VAR=FILE: put it in $VAR)", "files"},
+			{"stand-in", "", "[=NAME]", "the command gets a stand-in, never the real key (OpenAI, Anthropic, Gemini, Groq)", "names"},
+			{"outgoing", "", "WHAT", "with a stand-in: what to do with keys found in its requests", "redact|block|off"},
+			{"clean-env", "", "", "pass on PATH, HOME and other basics plus these keys, nothing else", ""},
+			{"pty", "", "MODE", "terminal for the command", "auto|always|never"}, {"no-mask", "", "", "show keys in the output (only you, in a terminal)", ""}},
+		ex: [][2]string{{"One key for one script", "ocluso run -t OPENAI_API_KEY -- python eval.py"}, {"This project's keys", "ocluso run -- npm run dev"},
+			{"A config file with ocluso:// values", "ocluso run --file config.yml -- myapp --config {}"},
+			{"Under another variable", "ocluso run -e GH_TOKEN=github-work -- gh pr list"}}, see: "edit --for, convert"},
+	{name: "guard-ai", group: gUse, short: "run Claude Code so that your other keys stay out of its requests",
+		usage: []string{"guard-ai -t NAME [--outgoing block] -- claude [ARGS...]"}, takes: "nested", nested: true, also: "claude ai gateway proxy",
+		long: "Claude Code gets a stand-in for your API key. Any other stored key it would send is taken out. Not for Claude.ai logins.",
+		opts: []option{{"token", "t", "NAME,...", "your API key", "names"}, {"outgoing", "", "WHAT", "take keys out, or block the request", "redact|block"}},
+		ex:   [][2]string{{"Claude Code", "ocluso guard-ai -t ANTHROPIC_API_KEY -- claude"}, {"Stop a request that holds a key", "ocluso guard-ai -t ANTHROPIC_API_KEY --outgoing block -- claude"}}, see: "run --stand-in, policy"},
+	{name: "map", group: gUse, short: "which variable each key is passed in", usage: []string{"map", "map NAME VAR... [--for CMD]"}, takes: "names", also: "mapping alias vars",
+		opts: []option{{"for", "", "CMD", "only for this command", "commands"}, oJSON},
+		ex:   [][2]string{{"Show all", "ocluso map"}, {"gh wants GH_TOKEN", "ocluso map GITHUB_TOKEN GH_TOKEN --for gh"}}, see: "unmap"},
+	{name: "unmap", group: gUse, short: "stop passing a key in a variable", usage: []string{"unmap NAME VAR... [--for CMD]"}, human: true, takes: "names",
+		opts: []option{{"for", "", "CMD", "only for this command", "commands"}, oJSON},
+		ex:   [][2]string{{"Everywhere", "ocluso unmap GITHUB_TOKEN GH_TOKEN"}, {"For one command", "ocluso unmap GITHUB_TOKEN GH_TOKEN --for gh"}}, see: "map"},
+	{name: "use", group: gUse, short: "another key in this folder only", usage: []string{"use", "use USUAL=OTHER", "use --remove USUAL"}, takes: "names", also: "switch context",
+		long: "Stays on this machine. Everything here that would get USUAL gets OTHER.",
+		opts: []option{{"all", "", "", "show the choices for every folder", ""}, {"remove", "", "NAME,...", "back to the usual key", "names"}},
+		ex:   [][2]string{{"A client's GitHub token here", "ocluso use GITHUB_TOKEN=github-client"}, {"Undo", "ocluso use --remove GITHUB_TOKEN"}}},
+	{name: "shims", group: gUse, short: "commands that get their keys by themselves", usage: []string{"shims", "shims add|rm CMD...", "shims sync"}, takes: "list|add|rm|sync", also: "shim links",
+		ex: [][2]string{{"Show them", "ocluso shims"}, {"npm gets this project's keys", "ocluso shims add npm"}}, see: "edit --for"},
+	{name: "login", group: gUse, short: "sign in to the AWS profile behind a key", usage: []string{"login NAME"}, human: true, takes: "names", also: "signin sso",
+		ex: [][2]string{{"Sign in", "ocluso login aws-work"}, {"Add such a key first", "ocluso add aws-work --aws-profile work"}}, see: "aws-profiles"},
+	{name: "aws-profiles", group: gUse, short: "AWS profiles on this machine", usage: []string{"aws-profiles [--json]"}, opts: []option{oJSON},
+		ex: [][2]string{{"List them", "ocluso aws-profiles"}, {"Use one as a key", "ocluso add aws-work --aws-profile work"}}, see: "login"},
+
+	{name: "convert", group: gFiles, main: true, short: "move the keys in this folder's .env into ocluso",
+		usage: []string{"convert [FILE...] [options]", "convert --example [FILE]"}, human: true, takes: "files", also: "move env-file migrate-env tfvars npmrc compose",
+		long: "The file keeps VAR=ocluso://NAME. Shows the plan and asks once. Also takes terraform.tfvars, .npmrc, .yarnrc.yml and compose.yaml (the program then gets the key as a variable), and any other config file (start the program with run --file).",
+		opts: []option{{"only", "", "VAR,...", "only these variables", ""}, oDry, oYes, {"no-shim", "", "", "don't link the command that starts the project", ""},
+			{"example", "", "", "write .env.example for teammates: names, no values", ""}, {"vault", "", "NAME", "find the keys in this 1Password vault and write their addresses", ""}, oJSON},
+		ex: [][2]string{{"See the plan", "ocluso convert --dry-run"}, {"Terraform variables", "ocluso convert terraform.tfvars"}, {"For your team", "ocluso convert --example"}}, see: "dotenv, trust, import"},
+	{name: "kube", group: gFiles, short: "keep the logins in your kubeconfig in ocluso", takes: "move|restore|approve|protect|unprotect|allow", also: "kubernetes kubectl k8s kubeconfig helm",
+		usage: []string{"kube [--json]", "kube move [options]", "kube restore NAME", "kube protect|unprotect CONTEXT", "kube approve", "kube allow PROGRAM"},
+		long:  "Without a word after it, shows your logins. move: kubectl asks ocluso from then on. restore: put one back. protect: AI agents can't use that context through ocluso. approve: a cluster got a new address or certificate. allow: one more program may ask.",
+		opts:  []option{{"context", "", "NAME", "with move: only this context's login", "contexts"}, {"no-agents", "", "", "with move: off-limits to AI agents", ""}, {"no-check", "", "", "with move: don't connect to the cluster to test it", ""}, oDry, oYes, oJSON},
+		ex:    [][2]string{{"What is in there?", "ocluso kube"}, {"See the plan, then move them", "ocluso kube move --dry-run"}, {"Agents stay out of production", "ocluso kube protect production"}}, see: "report"},
+	{name: "dotenv", group: gFiles, short: "which keys in this folder's .env files are still plain text", usage: []string{"dotenv [FILE...] [--json]"}, takes: "files", opts: []option{oJSON}, also: "envfiles",
+		ex: [][2]string{{"This folder", "ocluso dotenv"}, {"One file", "ocluso dotenv .env.local"}}, see: "convert"},
+	{name: "import", group: gFiles, short: "copy keys from .env, .npmrc or ~/.aws; the files don't change",
+		usage: []string{"import [FILE...] [options]"}, human: true, takes: "files", also: "load",
+		opts: []option{{"only", "", "NAME,...", "only these", ""}, oDry, oYes, oJSON},
+		ex:   [][2]string{{"See what it finds", "ocluso import --dry-run"}, {"One file, one key", "ocluso import .env --only STRIPE_KEY"}}, see: "convert"},
+	{name: "trust", group: gFiles, main: true, short: "approve the keys a project asks for",
+		usage: []string{"trust [FOLDER|FILE] [--yes]", "trust --list [--json]"}, takes: "dirs", also: "approve allow",
+		long: "A project's .ocluso.toml and .env are requests by whoever wrote them. Until you approve, its commands get nothing; if it asks for something else later, you are asked again.",
+		opts: []option{oYes, {"list", "l", "", "what you approved", ""}, oJSON},
+		ex:   [][2]string{{"Read the request, then decide", "ocluso trust"}, {"What did I approve?", "ocluso trust --list"}}, see: "untrust, project"},
+	{name: "untrust", group: gFiles, short: "take an approval back", usage: []string{"untrust [FOLDER|FILE]"}, human: true, takes: "approved", also: "distrust revoke deny",
+		ex: [][2]string{{"This project", "ocluso untrust"}, {"A folder that is gone", "ocluso untrust ~/old-project"}}, see: "trust"},
+	{name: "project", group: gFiles, short: "say in .ocluso.toml which keys this project needs (names only)",
+		usage: []string{"project init NAME... [options]", "project check", "project show"}, takes: "init|check|show", also: "repo",
+		opts: []option{{"commands", "", "CMD,...", "with init: only for these commands", "commands"}, {"agents-md", "", "", "with init: add a section to AGENTS.md", ""}, {"force", "f", "", "with init: replace the file", ""}},
+		ex:   [][2]string{{"Write the file", "ocluso project init GITHUB_TOKEN --commands tofu"}, {"What is missing here?", "ocluso project check"}}, see: "trust"},
+
+	{name: "hacked", group: gSafety, main: true, short: "a break-in? every key, the worst first, and where to cancel it", usage: []string{"hacked [--since 2d] [--json]"}, also: "breach stolen emergency compromised leak",
+		opts: []option{{"since", "", "2d", "when it may have happened", ""}, oJSON},
+		ex:   [][2]string{{"Start here", "ocluso hacked"}, {"It was this week", "ocluso hacked --since 7d"}}, see: "rotate, seen"},
+	{name: "policy", group: gSafety, short: "rules your company set on this machine, if any", usage: []string{"policy [--json]"}, opts: []option{oJSON}, also: "rules company mdm",
+		ex: [][2]string{{"Why was something refused?", "ocluso policy"}, {"For a script", "ocluso policy --json"}}, see: "guard-ai"},
+	{name: "log", aliases: []string{"logs", "audit"}, group: gSafety, main: true, short: "who used which key, when, for what", usage: []string{"log [NAME] [options]"}, takes: "names", also: "history activity events trail",
+		opts: []option{{"since", "", "24h", "only the last 24h, 7d, ...", "1h|24h|7d|30d"}, {"agents", "", "", "only AI agents", ""}, {"event", "", "KIND", "only this kind", "access|denied|check|copy|add|rotate|edit|remove|setup|trust"},
+			{"limit", "n", "50", "how many", ""}, {"follow", "f", "", "keep showing new ones", ""}, {"verify", "", "", "was anything removed? compares with the system log's copy", ""}, {"token", "t", "NAME", "same as NAME", "names"}, oJSON},
+		ex: [][2]string{{"One key, last week", "ocluso log GITHUB_TOKEN --since 7d"}, {"What was an agent refused?", "ocluso log --agents --event denied"}}, see: "where, seen"},
+	{name: "where", group: gSafety, short: "which folders, commands and MCP servers use each key", usage: []string{"where [NAME...] [--json]"}, takes: "names", opts: []option{oJSON}, also: "usage used-by find",
+		ex: [][2]string{{"Every key", "ocluso where"}, {"Before replacing one", "ocluso where GITHUB_TOKEN"}}, see: "log"},
+	{name: "commit-check", group: gSafety, main: true, short: "stop a git commit that contains a key", usage: []string{"commit-check [--quiet] [--json]", "commit-check --install | --remove"}, also: "precommit pre-commit git scan-git commit",
+		long: "Looks at what is staged. Exit code: 0 fine, 1 a key was found, 2 could not check.",
+		opts: []option{{"install", "", "", "check every commit in this repository", ""}, {"remove", "", "", "stop doing that", ""}, {"quiet", "q", "", "say nothing if all is well", ""}, oJSON},
+		ex:   [][2]string{{"Every commit here", "ocluso commit-check --install"}, {"What is staged now", "ocluso commit-check"}}},
+	{name: "seen", group: gSafety, short: "did an AI agent already see a key? searches saved conversations", usage: []string{"seen [NAME...] [--json]"}, human: true, takes: "names", opts: []option{oJSON}, also: "conversations chats",
+		ex: [][2]string{{"All keys", "ocluso seen"}, {"One key", "ocluso seen OPENAI_API_KEY"}}, see: "rotate"},
+	{name: "scan-rc", group: gSafety, short: "keys still set in your shell files (changes nothing)", usage: []string{"scan-rc [--json]"}, opts: []option{oJSON, {"no-compare", "", "", "don't compare them with your stored keys", ""}}, also: "scan scanrc",
+		ex: [][2]string{{"Look", "ocluso scan-rc"}, {"Then take them out", "ocluso cleanup"}}, see: "cleanup"},
+	{name: "cleanup", group: gSafety, short: "take stored keys out of your shell files and history", usage: []string{"cleanup [FILE:LINE...] [options]"}, human: true, takes: "files", opts: []option{oDry, oYes, {"json", "", "", "print JSON (with --dry-run or --yes)", ""}}, also: "clean purge scrub",
+		ex: [][2]string{{"See what would go", "ocluso cleanup --dry-run"}, {"Just one line", "ocluso cleanup ~/.zshrc:19"}}, see: "scan-rc"},
+	{name: "guard", group: gSafety, short: "would an AI agent be stopped from running this?", usage: []string{"guard -- 'COMMAND'", "guard --path FILE"}, takes: "any", nested: true,
+		opts: []option{{"path", "", "FILE", "would it be stopped from reading this file?", "files"}, oJSON},
+		ex:   [][2]string{{"A command", "ocluso guard -- 'echo $GITHUB_TOKEN'"}, {"A file", "ocluso guard --path ~/.zshrc"}}},
+
+	{name: "setup", group: gAgents, short: "connect your shell and AI tools", usage: []string{"setup [options]", "setup --status"}, also: "connect integrate configure-shell",
+		long: "Lists the files it would change and asks first. Undo: ocluso teardown",
+		opts: []option{oDry, {"diff", "d", "", "show every changed line", ""}, oYes, {"only", "", "TOOL,...", "only these", "tools"}, {"status", "", "", "what is connected", ""}, oJSON, {"bin", "", "PATH", "the ocluso those tools should start", "files"}},
+		ex:   [][2]string{{"See it first", "ocluso setup --dry-run --diff"}, {"Only Claude Code", "ocluso setup --only claude"}}, see: "integrations, mcp add, teardown"},
+	{name: "teardown", aliases: []string{"unsetup"}, group: gAgents, short: "undo everything setup did; your keys stay", usage: []string{"teardown [options]"}, also: "uninstall disconnect undo",
+		opts: []option{oDry, {"diff", "d", "", "show every changed line", ""}, oYes, {"only", "", "TOOL,...", "only these", "tools"}, {"status", "", "", "what is connected", ""}, oJSON, {"bin", "", "PATH", "same as for setup", "files"}},
+		ex:   [][2]string{{"See it first", "ocluso teardown --dry-run"}, {"Only one tool", "ocluso teardown --only cursor"}, {"Undo everything", "ocluso teardown"}}, see: "setup"},
+	{name: "integrations", group: gAgents, short: "which tools and MCP servers are connected, and what is missing", usage: []string{"integrations [--json]"}, opts: []option{oJSON}, also: "tools apps plugins connections",
+		ex: [][2]string{{"Show all", "ocluso integrations"}, {"For a script", "ocluso integrations --json"}}, see: "setup, mcp-keys"},
+	{name: "mcp-keys", group: gAgents, short: "keys written in MCP server settings: find them, move them", usage: []string{"mcp-keys [--file FILE]", "mcp-keys move [SERVER...] [options]", "mcp-keys approve"}, takes: "move|approve", also: "mcpkeys",
+		opts: []option{{"file", "", "FILE,...", "another settings file", "files"}, oDry, oYes, oJSON},
+		ex:   [][2]string{{"Find them", "ocluso mcp-keys"}, {"Move one server's keys", "ocluso mcp-keys move github"}}, see: "integrations"},
+	{name: "mcp", group: gAgents, short: "connect another AI app to ocluso", usage: []string{"mcp add [TOOL] [options]", "mcp add --file SETTINGS.json", "mcp"}, takes: "any",
+		long: "setup already connects the tools it knows. mcp alone is the server those tools start.",
+		opts: []option{{"file", "", "FILE", "with add: the app's MCP settings", "files"}, oDry, {"diff", "d", "", "show every changed line", ""}, oYes},
+		ex:   [][2]string{{"Windsurf", "ocluso mcp add windsurf"}, {"Any other app", "ocluso mcp add --file ~/.someapp/mcp.json"}}, see: "setup, integrations"},
+	{name: "completion", group: gAgents, short: "complete with the Tab key (setup does this for you)", usage: []string{"completion zsh|bash|fish"}, takes: "zsh|bash|fish", also: "completions autocomplete tab",
+		opts: []option{{"functions", "", "", "without the part that switches it on", ""}},
+		ex:   [][2]string{{"zsh, in ~/.zshrc after compinit", `eval "$(ocluso completion zsh)"`}, {"bash, in ~/.bashrc", `eval "$(ocluso completion bash)"`}}},
+
+	{name: "backend", aliases: []string{"store"}, group: gStore, short: "where new keys are kept: your keychain or 1Password", usage: []string{"backend", "backend set keychain|1password [--vault NAME]"}, takes: "set|keychain|1password", also: "storage keychain",
+		opts: []option{{"vault", "", "NAME", "which 1Password vault", ""}, oJSON},
+		ex:   [][2]string{{"Where is each key?", "ocluso backend"}, {"New keys go to 1Password", "ocluso backend set 1password --vault Private"}}, see: "migrate, sources"},
+	{name: "migrate", group: gStore, short: "move keys between your keychain and 1Password", usage: []string{"migrate --to keychain|1password [NAME...] [--keep-old]", "migrate --from-tokenward [--remove-old]"}, human: true, takes: "names", also: "move-keys transfer",
+		opts: []option{{"to", "", "PLACE", "where to", "keychain|1password"}, {"keep-old", "", "", "leave a copy in the old place", ""}, {"from-tokenward", "", "", "copy everything from tokenward, ocluso's old name", ""}, {"remove-old", "", "", "then delete the old values", ""}},
+		ex:   [][2]string{{"One key", "ocluso migrate --to 1password GITHUB_TOKEN"}, {"All of them, back", "ocluso migrate --to keychain"}}, see: "backend"},
+	{name: "sources", group: gStore, short: "other secret managers ocluso can read keys from", usage: []string{"sources [--json]"}, opts: []option{oJSON}, also: "managers vaults vault",
+		ex: [][2]string{{"List them", "ocluso sources"}, {"Use a key from one", "ocluso add STRIPE_KEY --from 'op://Work/Stripe/key'"}}, see: "add --from"},
+
+	{name: "help", aliases: []string{"-h", "--help"}, group: gStart, short: "help for a command", usage: []string{"help [COMMAND]", "help all"}, takes: "help", also: "commands manual man",
+		opts: []option{{"man", "", "", "print the manual page", ""}}, ex: [][2]string{{"One command", "ocluso help add"}, {"Everything", "ocluso help all"}}},
+	{name: "version", aliases: []string{"--version", "-V"}, group: gStart, short: "which ocluso this is", usage: []string{"version"},
+		ex: [][2]string{{"Show it", "ocluso version"}, {"All copies on your PATH", "which -a ocluso"}}},
+	// Started by other programs; their arguments are never looked at.
+	{name: "shim-exec", takes: "raw"}, {name: "mcp-run", takes: "raw"}, {name: "hook", takes: "raw"}, {name: "kube-login", takes: "raw"},
+}
+
+var exitCodes = `0   fine
+1   it failed, or the answer is no
+2   list, check, doctor: a problem. commit-check: could not check. project check: something is missing
+3   list, check: unknown, because a provider could not be reached
+64  wrong usage: nothing was done
+run passes on the exit code of the command it ran (127: command not found).`
+
+func findCommand(name string) *command {
+	for _, c := range commands {
+		if c.name == name || contains(c.aliases, name) {
+			return c
+		}
+	}
+	return nil
+}
+
+func (c *command) option(name string) *option {
+	for i, o := range c.opts {
+		if o.long == name || o.short != "" && o.short == name {
+			return &c.opts[i]
+		}
+	}
+	return nil
+}

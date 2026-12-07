@@ -29,7 +29,8 @@ const HowTo = `How to use tokens with ocluso (values are never readable, only us
     tokens bound to that command, or declared in an .ocluso.toml the user has trusted, and mask them in output.
   • Otherwise: ocluso run -t NAME -- <command>   (inside sh -c '...' you may reference $NAME as an argument)
   • ocluso list   shows token names, expiry and health (never values).
-  • If a token is missing or off-limits, ask the user; do not try to obtain the value.`
+  • If a token is missing: call the ocluso MCP tool request_token, or ask the user to run "ocluso add NAME" in a terminal.
+    Never ask for a key in the chat. If it is off-limits, ask the user to run the command.`
 
 type rule struct {
 	id  string
@@ -44,7 +45,7 @@ const cmdPos = `(?:^|[;&|({'"` + "`" + `]\s*|\$\(\s*|\bsudo\s+|\bexec\s+|\bxargs
 // runPos is cmdPos without bare quotes, so that text which merely mentions
 // a command (a commit message, a search pattern) does not match. A quote
 // counts only as the start of a shell's -c argument.
-const runPos = `(?:^|[;&|(]\s*|\$\(\s*|` + "`" + `\s*|\b(?:sudo|exec|xargs|command|nohup|time)\s+|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']\s*|\benv\s[^|;&\n]*\s)`
+const runPos = `(?:^|[;&|(\n]\s*|\$\(\s*|` + "`" + `\s*|\b(?:sudo|exec|xargs|command|nohup|time)\s+|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']\s*|\benv\s[^|;&\n]*\s)`
 
 // markerNames matches any of the variables that identify an agent session.
 var markerNames = func() string {
@@ -76,20 +77,26 @@ var staticRules = []rule{
 		"ocluso never reveals values to agents."},
 	{"mcp-run", regexp.MustCompile(runPos + `(?:\S*/)?ocluso["']?\s+["']?mcp-run\b|ocluso["']?\s+["']?mcp-run["']?\s+(?:-\S*\s+\S+\s+)?--\s`),
 		"ocluso mcp-run only starts the MCP servers in the user's app settings. Use: ocluso run -t NAME -- <command>"},
+	{"kube-login", regexp.MustCompile(runPos + `(?:\S*/)?ocluso["']?\s+["']?kube-login\b`),
+		"ocluso kube-login only answers kubectl and similar clients. Run the kubectl command you need."},
 	{"ocluso-nomask", regexp.MustCompile(`\bocluso\b[^|;&\n]*\s--(no-mask|unmasked)\b`),
 		"Disabling output masking is not allowed for agents."},
+	{"file-copy", regexp.MustCompile(`\bocluso\b[^\n]*\s--file\b[^\n]*\s--\s[^\n]*\b(?:cat|cp|tee|dd|base64|xxd|od|hexdump|rev|sed|awk|tr|gzip|openssl)\s[^;&|\n]*(?:\{\}|\$\{?[A-Za-z_]|/dev/fd/)`),
+		"Printing, encoding or copying a config file that ocluso filled in would expose the keys in it."},
 	{"audit-tamper", regexp.MustCompile(`(\b(rm|mv|cp|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*ocluso/audit\.log|\blog\s+erase\b`),
 		"Modifying or deleting ocluso's audit log is blocked for agents."},
 	{"project-trust", regexp.MustCompile(runPos + `(?:\S*/)?ocluso["']?\s+(?:trust|untrust)\b|(\b(rm|mv|cp|ln|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*trusted-projects\.json`),
 		"Approving a repository's .ocluso.toml is the user's decision. Ask them to run `ocluso trust` in the repository."},
-	{"ocluso-files", regexp.MustCompile(`(?:^|[;&|(\n]\s*|\b(?:sudo|exec|xargs|then|do)\s+|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']\s*)(?:/\S*/)?(?:(?:rm|rmdir|mv|truncate|shred|unlink|tee|chmod|sed\s+(?:-\S+\s+)*-i|perl\s+-[a-zA-Z]*i)\s[^|;&\n]*|(?:cp|ln|install)\s[^|;&\n]*\s)["']?[^\s|;&]*` + oclusoDir + `[^\s|;&]*["']?\s*(?:$|[|;&)\n"'])|>{1,2}\s*["']?[^\s|;&<>]*` + oclusoDir + `/`),
+	{"ocluso-files", regexp.MustCompile(`(?:^|[;&|(\n]\s*|\b(?:sudo|exec|xargs|then|do)\s+|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']\s*)(?:/\S*/)?(?:(?:rm|rmdir|mv|truncate|shred|unlink|tee|chmod|sed\s+(?:-\S+\s+)*-i|perl\s+-[a-zA-Z]*i)\s[^|;&\n]*|(?:cp|ln|install)\s[^|;&\n]*\s)["']?[^\s|;&]*` + oclusoDir + `[^\s|;&]*["']?\s*(?:$|[|;&)\n"'])|>{1,2}\s*["']?[^\s|;&<>]*` + oclusoDir + `/|` +
+		// Taking something away counts wherever it stands: mv tokens.json /tmp
+		`(?:^|[;&|(\n]\s*|\b(?:sudo|exec|xargs|then|do)\s+|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']\s*)(?:/\S*/)?(?:(?:rm|rmdir|mv|shred|unlink|truncate)\s|(?:cp|ln|install)\s(?:[^|;&\n]*\s)?(?:-[a-zA-Z]*t|--target-directory)[=\s])[^|;&\n]*` + oclusoDir + `(?:[/\s"']|$)`),
 		"ocluso's settings, shims and log are the user's to change. Ask them, or have them use the ocluso command."},
 	{"git-url-token", regexp.MustCompile(`\bgit\s(?:-\S+\s+\S+\s+)*(?:remote\s+(?:add|set-url)|clone|submodule\s+add|config)\s[^|;&\n]*https?://[^\s@/]*\$\{?[A-Za-z_]\w*\}?@`),
 		"This would save the token as plain text in .git/config. For GitHub use `gh repo clone`, or add -c credential.helper='!gh auth git-credential' to git; keep the remote's address without a token."},
 	{"hide-agent", regexp.MustCompile(`\s-u\s*` + markerNames + `\b|\s--unset[= ]` + markerNames + `\b|\bunset\s[^|;&\n]*\b` + markerNames + `\b|\b` + markerNames + `=(?:0|""|'')?(?:\s|$)|\benv\s+(?:-i|--ignore-environment|-)\s[^|;&\n]*\bocluso\b`),
 		"Removing the variables that tell ocluso an agent is running is blocked."},
-	{"proc-environ", regexp.MustCompile(`/proc/[^/\s]+/environ`),
-		"Reading another process's environment is blocked (it may contain injected tokens)."},
+	{"proc-environ", regexp.MustCompile(`/proc/[^/\s]+/environ|/proc/(?:[0-9*?]|\$)[^/\s]*/fd/`),
+		"Reading another process's environment or open files is blocked (they may contain injected tokens)."},
 	{"ps-env", regexp.MustCompile(`(?:^|[;&|({'"]\s*|\bsudo\s+|/)ps\b[^|;&\n]*\s(-[a-zA-Z]*E[a-zA-Z]*|[auxwjlmvrcdfhkSTZ]*e[auxwjlmvrcdfhkSTZ]*)(\s|$)`),
 		"Listing process environments (ps e / ps -E) is blocked: it would show injected tokens."},
 }
@@ -213,8 +220,8 @@ func EvaluateWritePath(path string, configDirs ...string) Decision {
 }
 
 var (
-	ourHook  = regexp.MustCompile(`ocluso[^"\n]* hook (?:claude|codex|cursor)-(?:pre-tool-use|before-shell)`)
-	hooksOff = regexp.MustCompile(`"disableAllHooks"\s*:\s*true`)
+	ourHook  = regexp.MustCompile(`ocluso[^"\n]* hook (?:claude|codex|cursor|gemini|devin|copilot)-(?:pre-tool-use|before-shell|before-tool)`)
+	hooksOff = regexp.MustCompile(`"disableAllHooks"\s*:\s*true|"hooksConfig"\s*:\s*\{[^{}]*(?:"enabled"\s*:\s*false|"ocluso-guard")`)
 )
 
 // EvaluateSettings compares an agent's settings file before and after an

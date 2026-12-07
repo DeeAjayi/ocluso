@@ -64,7 +64,7 @@ func TestPlainOclusoSetsEverythingUp(t *testing.T) {
 	os.WriteFile(cur, []byte(`{"mcpServers":{"linear":{"command":"gh","args":["x"],"env":{"LINEAR_API_KEY":"`+mcp+`"}}}}`), 0o600)
 
 	out, _, code := s.run(app, "", s.env(), twBin)
-	must(t, code == 0 && strings.Contains(out, "Tokens\n"), "not a terminal: usage: %s", out)
+	must(t, code == 0 && strings.Contains(out, "ocluso help all"), "not a terminal: usage: %s", out)
 
 	out = onTTY(t, s, app, []string{"GITHUB_TOKEN=" + gh}, [][2]string{{"Go ahead?", "n\n"}})
 	b, _ := os.ReadFile(rc)
@@ -95,7 +95,7 @@ func TestPlainOclusoSetsEverythingUp(t *testing.T) {
 	t.Log(out)
 	must(t, strings.Contains(out, "npm run dev") && !strings.Contains(out, "[y/N]") && strings.Contains(out, "ocluso doctor"), "home: %s", out)
 	out, _, _ = s.run(app, "", s.env("CLAUDECODE=1"), twBin)
-	must(t, strings.Contains(out, "Tokens\n"), "agents get the usage text: %s", out)
+	must(t, strings.Contains(out, "ocluso help all"), "agents get the usage text: %s", out)
 }
 
 // One broken part must not stop the others, and the home folder's own .env

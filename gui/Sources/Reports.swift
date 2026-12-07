@@ -41,6 +41,12 @@ struct IntegrationsResponse: Codable, Equatable {
         var file: String?    // where snippet goes
         var snippet: String? // goes inside "mcpServers"
         var note: String?
+        /// What `setup --only` needs to connect just this tool, from the CLI's own command. nil: connect everything.
+        var only: String? {
+            guard let c = CLI.suggested(fix ?? ""), c.args.count == 3, c.args[0] == "setup", c.args[1] == "--only" else { return nil }
+            return c.args[2]
+        }
+        var guarded: Bool { parts?.contains { $0.name == "guard" && $0.ok } == true }
     }
     struct Server: Codable, Hashable, Identifiable {
         var id: String { "\(file ?? "")|\(folder ?? "")|\(app ?? "")|\(server)" }

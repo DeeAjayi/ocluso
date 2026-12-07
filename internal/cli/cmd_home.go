@@ -11,7 +11,9 @@ import (
 
 	"github.com/DeeAjayi/ocluso/internal/audit"
 	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/dotenv"
 	"github.com/DeeAjayi/ocluso/internal/health"
+	"github.com/DeeAjayi/ocluso/internal/project"
 	"github.com/DeeAjayi/ocluso/internal/rcscan"
 	"github.com/DeeAjayi/ocluso/internal/setup"
 	"github.com/DeeAjayi/ocluso/internal/store"
@@ -61,6 +63,9 @@ func (a *App) cmdHome() error {
 				a.printStart(pl)
 			}
 		}
+		for _, line := range a.configKeys(f, dir) {
+			a.printf("\nThis folder: %s\n", line)
+		}
 	}
 	a.printf("\nAll keys: ocluso list   Add one: ocluso add NAME   Something not working: ocluso doctor   Everything else: ocluso help\n")
 	return nil
@@ -79,12 +84,7 @@ func (a *App) printNeeds(views []tokenView) {
 		if n++; n == 1 {
 			a.printf("Needs you:\n")
 		}
-		fix := "ocluso rotate " + v.Name + " --check"
-		if v.AWSProfile != "" {
-			fix = "ocluso login " + v.Name
-		} else if v.Health.Status == "check_error" {
-			fix = "ocluso check " + v.Name
-		}
+		fix := fixFor(v)
 		a.printf("  %-24s %s\n  %-24s %s\n", v.Name, strings.Join(v.Health.Reasons, "; "), "", fix)
 	}
 	if ok := len(views) - n - unchecked; n > 0 && ok > 0 {
@@ -95,6 +95,36 @@ func (a *App) printNeeds(views []tokenView) {
 	if unchecked > 0 {
 		a.printf("%s never checked. Ask the providers whether they work: ocluso check\n", plural(unchecked, "key"))
 	}
+}
+
+// configKeys mentions config files right here that hold keys `ocluso convert`
+// can move for sure. Only the kinds whose program then needs no other command.
+func (a *App) configKeys(f *store.File, dir string) (out []string) {
+	entries, err := os.ReadDir(dir)
+	tr, terr := project.LoadTrust(config.TrustedProjects())
+	if err != nil || terr != nil {
+		return nil
+	}
+	var st *convertStore
+	for _, e := range entries {
+		kind := configKind(e.Name(), &dotenv.File{})
+		if linkCommands[kind] == nil || !e.Type().IsRegular() {
+			continue
+		}
+		d, err := a.loadConfig(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		if st == nil {
+			if st, err = a.newConvertStore(f, false); err != nil {
+				return nil
+			}
+		}
+		if cc := a.planConfig(f, tr, st, d, nil, map[string]bool{}); cc.Error == "" && cc.todo() > 0 {
+			out = append(out, fmt.Sprintf("%s in plain text in %s. Move: ocluso convert %s", plural(cc.todo(), "key"), printable(e.Name()), typedPath(e.Name())))
+		}
+	}
+	return out
 }
 
 // startDir is the folder whose .env files belong to the setup: the one the
@@ -278,7 +308,7 @@ func (a *App) planStartSetup(o *setup.Options) (changes []setup.Change, left []s
 				return nil, nil, err
 			}
 			why, _, _ := strings.Cut(err.Error(), "\n")
-			left = append(left, fmt.Sprintf("%s was not connected: %s. Then: ocluso setup", c, strings.TrimRight(why, ".")))
+			left = append(left, fmt.Sprintf("%s was not connected: %s. Then: ocluso setup", setup.ToolNames[c], strings.TrimRight(why, ".")))
 			continue
 		}
 		good = append(good, c)

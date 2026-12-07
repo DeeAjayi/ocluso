@@ -53,14 +53,20 @@ func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 	if err != nil {
 		return err
 	}
-	old, err := kr.Get(t.Name)
+	read := kr.Get
+	if isTouch(t) { // two prompts: one for the current value, one for the new value's lock
+		read = kr.Fetch
+	}
+	old, err := read(t.Name)
 	if err != nil {
 		return err
 	}
 	if r := a.checkValue(f, kr, t, old, ""); r.Status != "valid" {
 		return fmt.Errorf("GitLab does not accept the current value, so it can't replace itself: %s", r.Message)
 	}
-	if err := kr.Set(t.Name, old); err != nil { // prove the store is writable first
+	// Prove that the store is writable first. With Touch ID this also has the user
+	// open the new lock now: afterwards a "no" would lose the new value.
+	if err := kr.Set(t.Name, old); err != nil {
 		return fmt.Errorf("the store is not writable, so nothing was rotated: %w", err)
 	}
 	if err := a.update(func(*store.File) error { return nil }); err != nil {
@@ -115,6 +121,7 @@ func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 	if err := retry(func() error { return a.recordRotation(t.Name, old, out.Token, nil, now, "auto") }); err != nil {
 		return fmt.Errorf("GitLab rotated %s and the new value is stored, but its dates could not be saved: %w", t.Name, err)
 	}
+	a.updateSpare(t, out.Token)
 	if t.ExpirySource == "manual" {
 		d, _ := time.ParseInLocation("2006-01-02", day, time.Local)
 		_ = a.update(func(f *store.File) error {

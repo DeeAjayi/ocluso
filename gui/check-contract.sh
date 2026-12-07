@@ -3,12 +3,16 @@
 set -eu
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
+CLANG_MODULE_CACHE_PATH="$T/modules"; export CLANG_MODULE_CACHE_PATH
 # Everything but the app's own entry point.
 swiftc -target "$(uname -m)-apple-macos14.0" -o "$T/contract" $(ls gui/Sources/*.swift | grep -v /App.swift) gui/ContractCheck/*.swift
 TW="${OCLUSO:-build/ocluso}"
+# An empty home: the real one is none of this script's business.
+mkdir "$T/home"; HOME="$T/home" OCLUSO_HOME="$T/home/ocluso" OCLUSO_NO_SYSLOG=1 OCLUSO_OP=/usr/bin/false; export HOME OCLUSO_HOME OCLUSO_NO_SYSLOG OCLUSO_OP
+unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR CODEX_HOME KUBECONFIG ZDOTDIR HISTFILE
 "$TW" list --json | "$T/contract"
 "$TW" log --json -n 500 | "$T/contract" log
-for r in where integrations sources; do "$TW" $r --json | "$T/contract" $r; done
+for r in where integrations sources policy; do "$TW" $r --json | "$T/contract" $r; done
 "$TW" doctor --json | "$T/contract" doctor # exits 1 or 2 when it finds something
 if "$TW" start --dry-run --json >"$T/start" 2>/dev/null; then "$T/contract" start <"$T/start"; else echo "skipped start: it is not for AI agents"; fi
 "$TW" _detect </dev/null | "$T/contract" detect

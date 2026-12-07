@@ -18,7 +18,7 @@ func TestOldKeysAreRecognised(t *testing.T) {
 	}))
 	defer srv.Close()
 	s.tw(v1, nil, "add", "GITLAB_TOKEN", "--provider", "gitlab", "--api-url", srv.URL)
-	out, _, _ := s.tw("", nil, "list")
+	out, _, _ := s.tw("", nil, "list", "--all")
 	must(t, strings.Contains(out, "never, added just now") && strings.Contains(out, "unknown") && strings.Contains(out, "No expiry date or reminder: GITLAB_TOKEN"), "list: %s", out)
 
 	out, errb, code := s.tw(v2, nil, "rotate", "GITLAB_TOKEN", "--check")

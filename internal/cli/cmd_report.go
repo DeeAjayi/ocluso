@@ -343,8 +343,34 @@ func (a *App) reportPlaces(f *store.File, unattended bool) (places reportPlaces,
 	}
 
 	own := place("programs", "Other programs' own sign-in files", "")
+	// kubectl knows best which logins its files hold. It is not started for a
+	// company's summary, which may run as another user.
+	kubeRead := false
+	if !unattended {
+		kube := place("kubernetes", "Kubernetes logins", "ocluso kube move")
+		files := kubeFiles()
+		kubeRead = len(files) > 0
+		for _, k := range files {
+			kubeRead = kubeRead && k.err == nil
+		}
+		if kubeRead {
+			users := a.kubeUsers(files)
+			for _, k := range files {
+				var ns, vs []string
+				for _, u := range users {
+					if u.f == k && len(u.plain) > 0 {
+						ns, vs = append(ns, printable(u.User)), append(vs, u.plain...)
+					}
+				}
+				kube.add(printable(tilde(k.path)), ns, vs...)
+			}
+		}
+	}
 	for _, x := range ownFiles {
 		var vs []string
+		if x.path == ".kube/config" && kubeRead {
+			continue
+		}
 		for _, m := range x.re.FindAllSubmatch(readPlain(filepath.Join(home, x.path), 4<<20), -1) {
 			vs = append(vs, string(m[1]))
 		}
@@ -388,9 +414,15 @@ func (a *App) reportSummary(f *store.File, asJSON bool) error {
 	}
 	agents, guarded := 0, 0
 	for _, t := range setup.Tools(o) {
-		if t.Automatic && t.ID != "shell" && t.Status != "not_installed" {
+		guard, has := false, false // Claude Desktop has no shell to guard
+		for _, p := range t.Parts {
+			if p.Name == "guard" {
+				guard, has = p.OK, true
+			}
+		}
+		if has && t.Status != "not_installed" {
 			agents++
-			if t.Status == "connected" {
+			if guard && t.Status == "connected" {
 				guarded++
 			}
 		}

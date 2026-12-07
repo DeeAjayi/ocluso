@@ -295,7 +295,7 @@ func (a *App) printIntegrations(tools []setup.Tool, servers []mcpView) {
 
 	a.printf("\nTOOLS\n")
 	tw := tabwriter.NewWriter(a.Stdout, 0, 0, 3, ' ', 0)
-	setupFor, setupFix := []string{}, ""
+	setupFor := []string{}
 	for _, g := range [][2]string{{"connected", "added"}, {"partial", "PARTLY"}, {"missing", "MISSING"}} {
 		for _, t := range by[g[0]] {
 			var have, lack []string
@@ -314,7 +314,7 @@ func (a *App) printIntegrations(tools []setup.Tool, servers []mcpView) {
 			}
 			fmt.Fprintf(tw, "  %s\t%s\t%s\n", g[1], t.Name, what)
 			if t.Automatic && t.Fix != "" {
-				setupFor, setupFix = append(setupFor, t.Name), t.Fix
+				setupFor = append(setupFor, t.Name)
 			}
 		}
 	}
@@ -327,23 +327,15 @@ func (a *App) printIntegrations(tools []setup.Tool, servers []mcpView) {
 		a.printf("  Not on this computer: %s\n", strings.Join(absent, ", "))
 	}
 	if len(setupFor) > 0 {
-		a.printf("\n  To add %s:\n    %s\n", strings.Join(setupFor, ", "), setupFix)
+		a.printf("\n  To add %s:\n    ocluso setup\n", strings.Join(setupFor, ", "))
 	}
 	for _, t := range tools {
 		if t.Note != "" {
 			a.printf("\n  %s: %s\n", t.Name, t.Note)
 		}
-		if t.Automatic || t.Fix == "" {
-			continue
-		}
-		if t.Snippet == "" {
-			a.printf("\n  To add %s:\n    %s\n", t.Name, t.Fix)
-		} else {
-			a.printf("\n  To add %s:\n    %s:\n    %s\n", t.Name, printable(t.Fix), t.Snippet)
-		}
 	}
 
-	a.printf("\nMCP SERVERS\n")
+	a.printf("\n  Any other AI app: ocluso mcp add\n\nMCP SERVERS\n")
 	if len(servers) == 0 {
 		a.printf("  None found.\n")
 	}

@@ -47,6 +47,8 @@ type Options struct {
 	Stdout, Stderr io.Writer
 	Dir            string
 	Idle           time.Duration // redactor idle flush (tests)
+	Pipes          []*Pipe       // needs Mask: this process has to stay to fill them
+	RawStdout      bool          // mask only stderr
 }
 
 // ActiveEnv marks processes running under ocluso (used to avoid nested PTYs).
@@ -219,10 +221,14 @@ func runPipes(cmd *exec.Cmd, o Options) (int, error) {
 		return 1, err
 	}
 	cmd.Stdout, cmd.Stderr = outW, errW
+	if o.RawStdout {
+		cmd.Stdout = o.Stdout
+	}
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer signal.Stop(sigs)
-	if err := cmd.Start(); err != nil {
+	finish, err := startWithPipes(cmd, o.Pipes, cmd.Start)
+	if err != nil {
 		outW.Close()
 		errW.Close()
 		return 126, err
@@ -230,7 +236,8 @@ func runPipes(cmd *exec.Cmd, o Options) (int, error) {
 	outW.Close()
 	errW.Close()
 	mo := redact.NewWriter(o.Stdout, o.Secrets, o.Idle)
-	mo.Hidden = o.Hidden
+	var hidden atomic.Int64
+	mo.Hidden = &hidden
 	me := redact.NewWriter(o.Stderr, o.Secrets, o.Idle)
 	me.Hidden = o.Hidden
 	var wg sync.WaitGroup
@@ -258,13 +265,21 @@ func runPipes(cmd *exec.Cmd, o Options) (int, error) {
 		}
 	}()
 	werr := cmd.Wait()
+	finish()
 	close(stop)
 	waitTimeout(&wg, 2*time.Second) // a daemonised grandchild may keep the pipe open
 	mo.Close()
 	me.Close()
 	outR.Close()
 	errR.Close()
-	return exitCode(werr, cmd.ProcessState)
+	code, err := exitCode(werr, cmd.ProcessState)
+	if o.Hidden != nil {
+		o.Hidden.Add(hidden.Load())
+	}
+	if f, ok := o.Stdout.(*os.File); hidden.Load() > 0 && !(ok && isTTY(f)) {
+		fmt.Fprintf(o.Stderr, "ocluso: WARNING: this output has [REDACTED:...] where a key was (%d). It is fine to read, but don't save or pass it on as data.\n", hidden.Load())
+	}
+	return code, err
 }
 
 func waitTimeout(wg *sync.WaitGroup, d time.Duration) {
@@ -277,7 +292,8 @@ func waitTimeout(wg *sync.WaitGroup, d time.Duration) {
 }
 
 func runPTY(cmd *exec.Cmd, o Options) (int, error) {
-	ptmx, err := pty.Start(cmd)
+	var ptmx *os.File
+	finish, err := startWithPipes(cmd, o.Pipes, func() (err error) { ptmx, err = pty.Start(cmd); return err })
 	if err != nil {
 		return 126, err
 	}
@@ -313,6 +329,7 @@ func runPTY(cmd *exec.Cmd, o Options) (int, error) {
 	wg.Add(1)
 	go pump(mo, ptmx, &wg)
 	werr := cmd.Wait()
+	finish()
 	close(stop)
 	waitTimeout(&wg, 2*time.Second)
 	mo.Close()

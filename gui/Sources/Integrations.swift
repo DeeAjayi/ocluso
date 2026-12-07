@@ -21,7 +21,7 @@ import SwiftUI
         if t.status == "not_installed" { return "Ocluso didn't find it here. Install it, and it shows up under “Still missing”." }
         switch t.id {
         case "shell": return t.status == "connected" ? "Commands like gh and tofu get their keys by themselves in every new terminal." : "Once connected, commands like gh and tofu get their keys by themselves."
-        default: return t.status == "connected" ? "\(t.name) can use your keys through Ocluso, which doesn't show them and blocks the usual ways to read one." : "Once connected, \(t.name) can use your keys without being shown them."
+        default: return t.status == "connected" ? "\(t.name) can use your keys through Ocluso, which doesn't show them\(t.guarded ? " and blocks the usual ways to read one" : "")." : "Once connected, \(t.name) can use your keys without being shown them."
         }
     }
     /// The CLI's names for the parts, without jargon.
@@ -277,6 +277,7 @@ struct MoveMCPView: View {
 struct AgentSetupView: View {
     @EnvironmentObject var store: TokenStore
     @Environment(\.dismiss) private var dismiss
+    var tool: IntegrationsResponse.Tool? // nil: everything
     @State private var diff = ""
     @State private var loading = true
     @State private var working = false
@@ -287,6 +288,10 @@ struct AgentSetupView: View {
     @State private var applyFailed = false
 
     private var nothing: Bool { diff.hasPrefix("Nothing") }
+    /// Connecting can need the terminal too; disconnecting one tool leaves that alone.
+    private var command: [String] {
+        (removing ? ["teardown"] : ["setup"]) + (tool.map { ["--only", removing ? $0.id : ($0.only ?? $0.id)] } ?? [])
+    }
     /// Headings in the diff look like "# [shell] modify /Users/maya/.zshrc".
     private var files: [String] {
         diff.split(separator: "\n").compactMap { l in
@@ -298,10 +303,10 @@ struct AgentSetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PageHeader(title: removing ? "Disconnect" : "Connect your terminal and AI agents", text: removing ? "Your keys stay stored. Only the connection goes." : "Commands get their keys by themselves, and agents can use keys without being shown them.") { SymbolMark(symbol: "sparkles", size: 40) } action: {
+            PageHeader(title: removing ? "Disconnect \(tool?.name ?? "")" : "Connect \(tool?.name ?? "your terminal and AI apps")", text: removing ? "Your keys stay stored. Only the connection goes." : (tool == nil ? "Commands get their keys by themselves, and AI apps can use keys without being shown them." : "It can then use your keys without being shown them.")) { if let t = tool { ToolMark(id: t.id, size: 40) } else { SymbolMark(symbol: "sparkles", size: 40) } } action: {
                 Picker("", selection: $removing) { Text("Connect").tag(false); Text("Disconnect").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(working)
             }
-            FlowLayout(spacing: 8) {
+            if tool == nil { FlowLayout(spacing: 8) {
                 ForEach(store.tools.filter { $0.automatic != false && $0.status != "not_installed" }) { t in
                     HStack(spacing: 7) {
                         ToolMark(id: t.id, size: 20)
@@ -311,7 +316,7 @@ struct AgentSetupView: View {
                     .padding(.leading, 6).padding(.trailing, 11).frame(height: 30).background(Theme.pane, in: Capsule())
                     .accessibilityElement(children: .combine).accessibilityLabel("\(t.name), \(IntegrationWords.tool(t.status))")
                 }
-            }
+            } }
             Group {
                 if loading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
                 else if nothing { Blank(title: removing ? "Nothing is connected" : "Everything is connected", text: removing ? "" : "There is nothing left to change.") }
@@ -354,17 +359,17 @@ struct AgentSetupView: View {
     private func apply() async {
         working = true
         defer { working = false }
-        let r = await store.perform([removing ? "teardown" : "setup", "--yes"])
+        let r = await store.perform(command + ["--yes"])
         await store.refreshSetup()
         await store.refreshReports()
         await reload()
         applyFailed = !r.ok
-        result = r.ok ? (removing ? "Disconnected. Your keys are still stored." : "Connected. Open a new terminal and restart your agents.") : r.message
+        result = r.ok ? (removing ? "Disconnected. Your keys are still stored." : (tool.map { "Connected. Quit and reopen \($0.name)." } ?? "Connected. Open a new terminal, and quit and reopen your AI apps.")) : r.message
     }
 
     private func reload() async {
         loading = true
-        let r = await CLI.run([removing ? "teardown" : "setup", "--dry-run", "--diff"])
+        let r = await CLI.run(command + ["--dry-run", "--diff"])
         guard !Task.isCancelled else { return }
         failed = !r.ok
         diff = r.ok ? r.stdout : r.message

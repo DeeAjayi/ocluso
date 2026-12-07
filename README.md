@@ -13,7 +13,7 @@ them, and you always know which ones work.
   `Enter a value:` still appear immediately.
 - Shows expiry (read from GitHub, GitLab and JWTs), rotation policy, and validity checks,
   with cron-friendly exit codes.
-- Claude Code, Codex and Cursor pick it up automatically. Obvious attempts to read a value
+- Claude Code, Codex, Cursor, Claude Desktop, Gemini CLI, Windsurf and VS Code pick it up automatically. Obvious attempts to read a value
   fail with a pointer to the right command. This is a strong seatbelt, not a wall: a determined
   program running as you can still reach the keychain ([threat model](docs/THREAT_MODEL.md)).
 - Includes a macOS menu-bar app.
@@ -101,12 +101,13 @@ ocluso check                              # online: tests each token, records re
 | `add NAME --from REF` / `sources` | Use a key kept in another secret manager (1Password, Vault, AWS, Google, Azure, Bitwarden, Doppler, Infisical). Ocluso keeps only the reference. `sources` lists them with an example |
 | `import [FILE…] [--only NAME,…]` | Copy credentials from `.env`, `.npmrc` or `~/.aws/credentials` into the store. The files are not changed. Humans only |
 | `convert [FILE…]` | Move the keys in `.env` into ocluso; the file keeps `VAR=ocluso://NAME`. `--example` writes `.env.example`. Humans only. See [below](#keys-in-env-files) |
+| `convert FILE` / `run --file FILE -- CMD {}` | The same for `.tfvars`, `.npmrc`, `.yarnrc.yml`, Compose and [any other config file](#keys-in-other-config-files) |
 | `dotenv [FILE…] [--json]` | Which keys the env files here refer to, and which are still plain text |
 | `providers` | List the services ocluso can check tokens against |
 | `rotate NAME --auto` | GitLab only: GitLab replaces the token itself and revokes the old value at once |
 | `rotate NAME [--check]` | Replace the value and record the rotation date. With `--check`, a rejected value is not stored |
 | `rm NAME` | Delete from the keychain and metadata |
-| `list [--json] [--exit-code]` | Status table. No network calls |
+| `list [NAME…] [--all] [--quiet] [--json] [--exit-code]` | Does each key work, when does it run out, who uses it. `--all` shows every detail. No network calls |
 | `check [NAME…] [--quiet] [--json]` | Live validity check |
 | `run [-t NAME]… -- CMD` | Run with tokens in the child's environment; output masked |
 | `copy NAME` | Clipboard, auto-cleared after 30s. Humans only |
@@ -123,7 +124,10 @@ ocluso check                              # online: tests each token, records re
 | `doctor [--json]` | Is everything working, and if not, what to type |
 | `commit-check [--install\|--remove] [--json]` | Look for keys in the staged changes, or before every commit in this repository |
 | `completion zsh\|bash\|fish` | Tab completion |
-| `mcp` | MCP server for agents |
+| `kube` / `kube move` / `kube protect CONTEXT` | Keep the logins in your kubeconfig in ocluso, and agents out of a cluster. See [Kubernetes](#kubernetes) |
+| `guard-ai -t NAME -- claude` | Run Claude Code with a stand-in for your API key; other stored keys are taken out of its requests |
+| `policy [--json]` | Rules your company set on this machine, if any |
+| `mcp add [TOOL]` / `mcp` | Connect one more AI app / the MCP server those apps start |
 
 ### Cleaning up after an import
 
@@ -213,6 +217,114 @@ read only the file: `dotenv` with `override: true`, python's `dotenv_values()`, 
 References that came with a repository do nothing until you run `ocluso trust`, which shows
 them, and a file that later points at another key must be approved again.
 
+### Keys in other config files
+
+**Four kinds of files work with the program's own variables.** The program is started as before:
+
+```bash
+ocluso convert terraform.tfvars     # shows the plan, asks once
+tofu plan
+```
+
+| File | What it keeps | Started without ocluso |
+|---|---|---|
+| `terraform.tfvars`, `*.auto.tfvars` | a comment; tofu and terraform get `TF_VAR_name` | they ask for the value, or stop |
+| `.npmrc` in a project that uses npm | `${NPM_TOKEN}` | the registry refuses you |
+| `.yarnrc.yml` (Yarn 2 and later) | `${NPM_TOKEN}` | yarn stops and names the variable |
+| `compose.yaml`, `environment:` entries | `${NAME:?start it with ocluso}` | Compose stops and names the variable |
+
+- The key goes only to that program and to `ocluso run -- CMD`, in that folder. In a git repository
+  subfolders count too, unless they are a project or repository of their own (for `.tfvars` they
+  never do). `npm install` gets the registry's key and none of your app's; `npm run dev` gets it
+  the other way round.
+- The key is stored under a name with the folder in it, such as `MY_APP_NPM_TOKEN`. The variable in
+  the file is `NPM_TOKEN`, or for Compose the service and the name: `DB_POSTGRES_PASSWORD`.
+- A key stays, with the reason, if the program could quietly run without it or get the wrong one: a
+  Terraform variable that has a default or is also set in another `.tfvars` file.
+- pnpm ignores variables in a project's `.npmrc`. A variable for `~/.npmrc` would be open to every
+  project you download. So both are left alone.
+- tofu and terraform still write such values to their state file and saved plans.
+- The key goes by the folder the program works in: `npm --prefix other`, `tofu -chdir=other` and
+  `docker compose -f other/compose.yml` get what is linked there, or nothing. The same goes for the keys of a
+  `.env` when a command gets them without `ocluso run`.
+- What Compose loads by itself (`compose.override.yaml`, `include:`) is part of the approval.
+
+**Hidden keys and saved output.** Ocluso writes `[REDACTED:NAME]` where a key would show. That is
+fine on a screen, but not in a file or pipe, so you get a warning there. `tofu state pull`, `tofu
+output -json`, `docker compose config`, `helm template` and the like don't run at all then if they
+get a key out of a config file, because their output is data. The message says how to save it.
+
+**Any other file** (YAML, JSON, TOML, XML, HCL, INI, plain text) can hold `ocluso://NAME` as a whole value:
+
+```yaml
+database:
+  password: ocluso://DB_PASSWORD
+```
+
+```bash
+ocluso trust config.yml                              # once
+ocluso run --file config.yml -- app --config {}      # {} becomes the path
+ocluso run --file APP_CONFIG=config.yml -- app       # for a program that looks in a variable
+ocluso run --file prod.tfvars -- tofu plan -var-file={}
+ocluso run --file .env -- docker run --env-file {} my-image
+```
+
+The program reads the real file from a pipe (`/dev/fd/63`). Nothing is written to disk, and values
+are escaped for the format. INI and plain text have no common escaping, so there a key with special
+characters is refused. `ocluso convert config.yml` puts the references in for you.
+
+**The pipe can be read once, by the program itself.** It has no file extension, can't be changed, and
+paths inside it that are relative to the file don't work. A program that reads it again finds it
+empty, and one that some tools start in turn (node's child processes, say) can't open it. ocluso tells you if
+the program never read it, and reminds you of this if the program fails. It can't notice a second
+read in a program that then succeeds, so try it once before you rely on it. For pip don't: without
+its settings it quietly uses the public index.
+
+A key that programs may only use through a stand-in can't go into a file, because the program would
+get the real one. Neither can a key that another repository's approval added.
+
+**These files are requests** too. What a repository brought along does nothing until you run
+`ocluso trust FILE`, and you are asked again when a key is used in another place, or when anything in
+`.npmrc` or `.yarnrc.yml` changes: a registry, proxy or plugin there decides who gets the key.
+
+### Kubernetes
+
+A kubeconfig often holds a token or private key that any program can read.
+
+```bash
+ocluso kube                      # which logins are in plain text
+ocluso kube move                 # keep them in ocluso; kubectl, helm and k9s work as before
+ocluso kube protect prod         # AI agents may not use the context "prod"
+```
+
+- `move` covers `~/.kube/config` and the files in `KUBECONFIG`. Only the login changes; the rest of
+  the file stays byte for byte. In its place comes a command that kubectl runs to sign in.
+- Ocluso gives the login only to a Kubernetes client that is about to talk to the cluster it
+  belongs to. If a cluster gets a new address or certificate, run `ocluso kube approve`. For a
+  client it doesn't know (Lens, a Terraform provider): `ocluso kube allow /path/of/program`.
+- Left alone, with the reason: user name and password (kubectl can't get those from a command),
+  files in git, unusual layouts, and logins that already use a command, such as EKS, GKE and AKS.
+- After moving, kubectl signs in to one of those clusters to see that it works. If it can't, your file is
+  put back. `--no-check` skips that.
+- The login is for Kubernetes clients only. `ocluso run -t`, `.env` and config files can't use it.
+- `ocluso kube restore NAME` writes a login back. It asks first, in a terminal.
+- `protect` watches kubectl and helm as agents usually start them, and every login ocluso keeps. An
+  agent that calls kubectl by its full path with another login, such as EKS, isn't stopped. The
+  real answer is a separate, limited login for agents.
+
+**EKS:** `ocluso edit work-aws --for kubectl` links kubectl to an AWS profile key. The `aws eks
+get-token` in your kubeconfig then uses it.
+
+**Secrets and Helm values** can hold `ocluso://NAME`. In a Secret, use `stringData:`:
+
+```bash
+ocluso run --file secret.yaml -- kubectl apply -f {}
+ocluso run --file values.yaml -- helm upgrade app ./chart -f {}
+```
+
+`kubectl apply` keeps a copy of what it applied in the object's annotations, and Helm keeps the
+values in the cluster, so anyone who can read Secrets there can read the key.
+
 ### Keys your team keeps in a secret manager
 
 A project can say where each key is kept. The address is safe to commit:
@@ -278,8 +390,7 @@ edit one by hand, run `ocluso mcp-keys approve`. Codex's `config.toml` isn't cov
 ocluso integrations      # tools and MCP servers: added, partly added, missing
 ```
 
-It lists your shell, Claude Code, Codex and Cursor (which `ocluso setup` connects) and Claude
-Desktop, Gemini CLI, Windsurf and VS Code (it shows what to add yourself). Then every MCP server:
+It lists your shell and AI tools, all of which `ocluso setup` connects. Then every MCP server:
 protected, key in plain text, needs a look, or no key found, each with its fix. "Protected" means
 the server starts through ocluso, you approved it, its tokens are stored and nothing else in its
 entry looks like a key. Anything unclear is "needs a look". It reads the apps' own settings, Codex's
@@ -337,10 +448,17 @@ the key's name, never the value.
 - If ocluso is deleted or can't run, commits go through. So do `git commit --no-verify` and programs that
   skip hooks, so this catches accidents, not intent.
 
-### Tab completion
+### Help, Tab and scripts
 
-Add `eval "$(ocluso completion zsh)"` to `~/.zshrc` after `compinit`, or `eval "$(ocluso completion bash)"` to
-`~/.bashrc`. For fish: `ocluso completion fish > ~/.config/fish/completions/ocluso.fish`.
+`ocluso help` fits one screen, `ocluso help all` lists every command, and `ocluso help COMMAND` (or `COMMAND --help`)
+shows its options with examples. There is a manual page too: `man ocluso`.
+
+`ocluso setup` switches on Tab completion for commands, options, key names and folders in zsh, bash and fish. After
+`ocluso run --`, Tab completes the command you are running, as usual. Opening a terminal starts nothing extra. Without
+`setup`: `eval "$(ocluso completion zsh)"` after `compinit`, or the same with `bash`.
+
+Colour appears only in a terminal. `NO_COLOR` or `--no-color` turns it off, and a narrow window gets lines instead of a
+table. For scripts: `--json`, `list --quiet` (names only), and the [exit codes](#cron) in `ocluso help exit-codes`.
 
 ### Old keys
 
@@ -392,6 +510,28 @@ ocluso backend                                 # where each token lives
 - You can mix stores per token (`ocluso add NAME --store 1password`) and move back with
   `ocluso migrate --to keychain`. The guard also blocks agents from reading values via
   `op read`, `op item get --reveal`, `op inject` and `op run --no-masking`.
+
+### Keys that ask for Touch ID
+
+For the keys that could really hurt (production, billing), on a Mac:
+
+```sh
+ocluso edit PROD_KEY --touch-id     # or: ocluso add PROD_KEY --touch-id
+```
+
+From then on macOS asks for Touch ID or your password **every time** the key is used, and says who
+asks, for which command and in which folder. The value is encrypted with a key inside the Mac's
+Secure Enclave, so a script that reads your keychain gets only scrambled text. Ocluso removes the
+old copy only after you have opened the new lock once.
+
+- **Read the prompt.** Once you approve, that command has the key and can leak it. Say no to
+  anything you didn't expect. After a no, agents can't ask again for 2 minutes.
+- Over SSH, with the screen locked, or after 10 minutes without anyone at the Mac, it is refused at once.
+- **It stays on this Mac.** If the Mac is lost, erased or gets a new logic board, or its password is
+  reset without the old one, make a new key at the provider. `--keep-in 1password` keeps a spare;
+  on the new Mac, `ocluso edit PROD_KEY --touch-id` brings it back.
+- `--no-touch-id` turns it off. `seen`, `commit-check`, `cleanup` and "check all" leave these keys alone.
+- To try it with a made-up key, from a copy of the repository: `touchid/try.sh`
 
 ### Keys kept in another secret manager
 
@@ -458,11 +598,44 @@ nowhere else. Streaming, large files and WebSockets work. There is no certificat
   shell can still go to the keychain itself.
 - It works with the providers' own libraries and others that read those variables. Code that
   sets its own address gets "invalid key" from the provider.
-- If a base URL is already set (a gateway, Azure, a proxy), ocluso stops and says so.
+- **Your company's AI gateway:** store its key with its address, and ocluso sends it only there.
+  An address found in the environment or a repository is never followed.
+
+  ```bash
+  ocluso add CORP_AI --env OPENAI_API_KEY --provider openai --base-url https://ai.example.com/v1
+  ```
+
+  Use provider `openai` for gateways that speak its language, or `anthropic`. Add
+  `--ca-file corp.pem` if its certificate isn't in the system's store, and `--header 'X-Team: ml'`
+  for headers it wants. `HTTPS_PROXY` and `NO_PROXY` are respected.
 - A process that outlives the command loses access. So do web pages: requests from a browser are
   refused.
 - Claude Code, when used interactively, asks you to approve each new stand-in.
 - MCP servers started by `mcp-run` and your own `--check-cmd` need the real key.
+
+**Keys in what is sent.** Requests through a stand-in are searched for your stored keys, and for
+well-known key formats, before they leave. A key found is replaced by `[REDACTED:NAME]`, and ocluso
+tells you when the command ends. `--outgoing block` refuses such a request, `off` skips the search.
+
+Exceptions: short or ordinary values are not searched for. Nor are keys in 1Password, which would ask you;
+keys behind Touch ID or in another manager are recognised by a fingerprint, as plain text only. Ocluso
+says which keys it doesn't search for, and with `block` it doesn't start the command then. In uploads
+over 16 MB only stored keys are found, not formats. WebSockets are not searched (`block` refuses them).
+
+For Claude Code with an Anthropic API key of yours:
+
+```bash
+ocluso guard-ai -t ANTHROPIC_API_KEY -- claude
+```
+
+This doesn't work with a Claude.ai login, because Anthropic limits what other software may do with those. If
+your company manages Claude Code's settings with its own address, ocluso says so and doesn't start it.
+
+Only traffic that Claude Code sends to its API address goes through this, not its web requests, MCP
+servers or commands. Keys in 1Password or another manager aren't searched for (that would ask for
+Touch ID), and neither are short or ordinary passwords, text inside archives and PDFs, or WebSockets.
+In uploads over 16 MB only stored keys are found. Nothing of a request is kept; `ocluso log --event
+gateway` shows counts and key names.
 
 ### Audit log: what accessed what
 
@@ -489,7 +662,8 @@ ocluso log -f                      # follow live
 The file is mode 0600 and rotates at 10 MB to `audit.log.1`. Each event is also mirrored to
 the system log (macOS unified log / syslog), where it is harder to quietly rewrite:
 `log show --last 1d --predicate 'eventMessage CONTAINS "ocluso audit"'`. Set
-`OCLUSO_NO_SYSLOG=1` to disable the mirror. Agents are blocked from editing or deleting
+`OCLUSO_NO_SYSLOG=1` to disable the mirror (agents can't). `ocluso log --verify` compares the two and shows
+entries that were removed or changed. Before 0.4 the mirror didn't show up on recent macOS. Agents are blocked from editing or deleting
 the log file. The desktop app shows the same trail under **Activity**, and on each key's page.
 
 ### Providers and checks
@@ -595,6 +769,10 @@ your later edits are kept. Running setup again is a no-op.
 | Claude Code `~/.claude.json` | `mcpServers.ocluso` (only if the file exists) |
 | Codex `~/.codex/AGENTS.md`, `~/.codex/config.toml`, `~/.codex/hooks.json` | Instructions, `[mcp_servers.ocluso]`, and guard and session-start hooks. Codex skips new hooks until you approve them with `/hooks` |
 | Cursor `~/.cursor/mcp.json`, `~/.cursor/hooks.json` | MCP server and a `beforeShellExecution` guard |
+| Claude Desktop `claude_desktop_config.json` | MCP server. It has no shell, so there is nothing to guard |
+| Gemini CLI `~/.gemini/settings.json`, `~/.gemini/GEMINI.md` | MCP server, guard hook on shell and file tools, and instructions |
+| Windsurf `~/.codeium/windsurf/`, Devin `~/.config/devin/` | MCP server, a short rule (Windsurf), and a guard hook (Devin). Older Windsurf has no guard |
+| VS Code `mcp.json`, Copilot `~/.copilot/` | MCP server. If `~/.copilot` exists: also a guard hook, instructions and the MCP server there, for VS Code and the Copilot CLI |
 
 What agents can do:
 - Run `tofu plan` and other commands as usual.
@@ -619,9 +797,32 @@ configure is called `mcp:` plus the name it gives itself. Names are self-reporte
 well-behaved agents apart; it is not a security boundary. See
 [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for how far this goes.
 
+### Any other AI app
+
+```bash
+ocluso mcp add                        # what to paste into any app that takes MCP servers
+ocluso mcp add --file SETTINGS.json   # or let ocluso add itself to that file
+ocluso mcp add claude-desktop         # connect just one tool
+ocluso teardown --only claude-desktop # and disconnect it
+```
+
+### When a key is missing
+
+Agents are told never to ask for a key in the chat. They call `request_token`: a dialog names the
+agent, the command that needs the key and where to make one, and what you paste goes straight
+to your keychain. Over SSH or without a desktop, the agent gives you the `ocluso add` command.
+
+- A command fails because a key is missing or rejected ("GITHUB_TOKEN is not set", 401): Claude
+  Code, Codex, Cursor and Gemini CLI get one hint on how to ask for it, once per key and session.
+- You paste a key into the chat by mistake: in the same four tools, the message is stopped before
+  it is sent if it holds a well-known key format or one of your stored keys. Nothing is stored.
+  The tool may still keep the text in its history on your computer, so replace the key. If it
+  wasn't a key, send it again with `ocluso:allow` in the message. Not recognised: short or ordinary
+  values, and keys in 1Password. While the keychain is locked, only well-known formats are.
+
 ### MCP server: what agents can and can't do
 
-`ocluso mcp` (registered for Claude Code, Codex and Cursor by `ocluso setup`) exposes:
+`ocluso mcp` (registered for all the tools above by `ocluso setup`) exposes:
 
 | Tool | What it does | Agent-safe because… |
 |---|---|---|

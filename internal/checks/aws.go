@@ -106,7 +106,7 @@ func AWSIdentity(ctx context.Context, base string, c AWSCreds, e Env) Result {
 	req.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s", c.ID, scope, signed, hex.EncodeToString(mac(key, toSign))))
 	resp, err := e.HTTP.Do(req)
 	if err != nil {
-		return Result{Status: "error", Message: "request failed: " + err.Error()}
+		return Result{Status: "error", Message: unreachable(err).Error()}
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

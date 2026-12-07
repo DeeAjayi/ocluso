@@ -35,12 +35,16 @@ func (a *App) setupOptions(p *args) (setup.Options, error) {
 		}
 	}
 	for _, c := range p.multi("only") {
-		ok := false
+		ok := c == "mcp" // files added with `mcp add --file`
 		for _, k := range setup.Components {
 			ok = ok || k == c
 		}
 		if !ok {
-			return setup.Options{}, usagef("unknown component %q (use %s)", c, strings.Join(setup.Components, ", "))
+			guess := ""
+			if n := nearest(c, setup.Components); n != "" {
+				guess = " Did you mean " + n + "?"
+			}
+			return setup.Options{}, usagef("there is no tool called%s.%s Tools: %s", firstNonEmpty(typed(c), " that"), guess, strings.Join(setup.Components, ", "))
 		}
 	}
 	return setup.Options{Home: config.Home(), ConfigDir: config.Dir(), Bin: bin, Shell: os.Getenv("SHELL"),
@@ -64,7 +68,7 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 			return json.NewEncoder(a.Stdout).Encode(st)
 		}
 		for _, c := range setup.Components {
-			a.printf("%-8s %s\n", c, st[c])
+			a.printf("%-15s %s\n", c, st[c])
 		}
 		return nil
 	}
@@ -80,7 +84,14 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 				return err
 			}
 		}
-		changes, err = setup.PlanSetup(o)
+		if changes, err = setup.PlanSetup(o); err != nil && len(o.Only) == 0 {
+			// One tool's settings file ocluso can't edit must not keep the rest from being connected.
+			var left []string
+			changes, left, err = a.planStartSetup(&o)
+			for _, l := range left {
+				a.eprintf("ocluso: %s\n", printable(l))
+			}
+		}
 	} else {
 		changes, err = setup.PlanTeardown(o)
 	}
@@ -98,10 +109,17 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 				a.printf("Nothing to change: ocluso is already set up for %s.\n", strings.Join(a.wantedNames(o), ", "))
 			} else {
 				a.printf("Nothing to remove: no ocluso changes found.\n")
+				a.noteWrappedMCP()
+				a.noteConverted()
 			}
 			return nil
 		}
 		a.printSetupSummary(changes, isSetup)
+		if !isSetup { // before the question, while there is a way back
+			a.printf("\n")
+			a.noteWrappedMCP()
+			a.noteConverted()
+		}
 		if p.has("diff") {
 			a.printSetupDiff(changes)
 		}
@@ -145,13 +163,19 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 	}
 	if isSetup {
 		a.printf("Done. Backups of modified files: %s\n", filepath.Join(config.Dir(), "backups"))
-		a.printf("Open a new terminal (or `exec $SHELL`) and restart agents to pick it up. Undo everything: ocluso teardown\n")
+		a.printf("Open a new terminal (or `exec $SHELL`), and quit and reopen your AI apps to pick it up. Undo everything: ocluso teardown\n")
 	} else {
 		a.printf("Removed ocluso's shell/agent integration. Your tokens are still in the keychain.\n")
-		a.noteWrappedMCP()
-		a.noteConverted()
 	}
 	return nil
+}
+
+// shownTool is a component's name in a sentence.
+func shownTool(c string) string {
+	if c == "shell" {
+		return "your shell"
+	}
+	return setup.ToolNames[c]
 }
 
 func (a *App) wantedNames(o setup.Options) []string {
@@ -161,11 +185,11 @@ func (a *App) wantedNames(o setup.Options) []string {
 		if len(o.Only) > 0 {
 			for _, x := range o.Only {
 				if x == c {
-					out = append(out, c)
+					out = append(out, shownTool(c))
 				}
 			}
 		} else if det[c] {
-			out = append(out, c)
+			out = append(out, shownTool(c))
 		}
 	}
 	return out
@@ -219,10 +243,13 @@ func (a *App) cmdHook(in []string) error {
 		return usagef("usage: ocluso hook claude-pre-tool-use|claude-session-start|codex-pre-tool-use|codex-session-start|cursor-before-shell")
 	}
 	// Only agents run hooks, whatever the environment says.
-	for prefix, name := range map[string]string{"claude-": "claude-code", "codex-": "codex", "cursor-": "cursor"} {
+	for prefix, name := range hookAgents {
 		if strings.HasPrefix(in[0], prefix) && !a.Agent {
 			a.Agent, a.AgentName = true, name
 		}
+	}
+	if strings.HasSuffix(in[0], "-session-start") || strings.HasSuffix(in[0], "-pre-tool-use") || strings.Contains(in[0], "-before-") {
+		a.healShims() // before the agent's command runs
 	}
 	raw, _ := io.ReadAll(io.LimitReader(a.Stdin, 4<<20))
 	var input map[string]any
@@ -282,7 +309,43 @@ func (a *App) cmdHook(in []string) error {
 		}
 		return json.NewEncoder(a.Stdout).Encode(out)
 	}
-	return usagef("unknown hook %q", in[0])
+	return a.moreHooks(in[0], input)
+}
+
+type agentDecision = agent.Decision
+
+func (a *App) evaluate(command string) agent.Decision {
+	if strings.TrimSpace(command) == "" {
+		return agent.Decision{}
+	}
+	return agent.Evaluate(command, a.guardContext())
+}
+
+// judgeGemini applies the guard to Gemini CLI's tools.
+func (a *App) judgeGemini(tool string, in map[string]any, cwd string) (agent.Decision, string) {
+	str := func(k string) string { s, _ := in[k].(string); return s }
+	switch tool {
+	case "run_shell_command":
+		return a.evaluate(str("command")), str("command")
+	case "write_file", "replace":
+		if all, _ := in["allow_multiple"].(bool); all {
+			in["replace_all"] = true
+		}
+		return evaluateWrite(str("file_path"), cwd, in), tool + " " + str("file_path")
+	}
+	paths := []string{str("file_path"), str("dir_path")}
+	many, _ := in["include"].([]any)
+	for _, p := range many {
+		s, _ := p.(string)
+		paths = append(paths, s)
+	}
+	gc := a.guardContext()
+	for _, p := range paths {
+		if d := agent.EvaluatePath(p, gc); p != "" && d.Deny {
+			return d, tool + " " + p
+		}
+	}
+	return agent.Decision{}, ""
 }
 
 // evaluateWrite judges a Write or Edit by the file it would leave behind.
@@ -305,7 +368,8 @@ func evaluateWrite(path, cwd string, in map[string]any) agent.Decision {
 		}
 	}
 	base, parent := filepath.Base(path), filepath.Base(filepath.Dir(path))
-	if !(parent == ".claude" && (base == "settings.json" || base == "settings.local.json") || base == "hooks.json" && (parent == ".codex" || parent == ".cursor")) {
+	if !(parent == ".claude" && (base == "settings.json" || base == "settings.local.json") || base == "hooks.json" && (parent == ".codex" || parent == ".cursor") ||
+		base == "settings.json" && parent == ".gemini" || base == "ocluso.json" && parent == "hooks" || base == "config.json" && parent == "devin") {
 		return agent.Decision{}
 	}
 	b, _ := os.ReadFile(path)

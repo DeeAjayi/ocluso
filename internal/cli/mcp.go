@@ -243,10 +243,9 @@ func (s *mcpServer) handle(ctx context.Context, req rpcReq) (any, *rpcErr) {
 }
 
 const mcpInstructions = `
-Tools: list_tokens / check_tokens (inspect), run_command (use tokens; output masked),
-request_token / request_rotation (the USER types the value into a native dialog - you never see it),
-set_reminder (add or tighten expiry/rotation reminders), project_init (write names-only .ocluso.toml).
-There is deliberately no tool that returns a value.
+If you have no shell of your own, or a command needs a token it doesn't get by itself, use run_command.
+A key is missing: call request_token, wait, then run the command again. A key is rejected (401) or expired: request_rotation.
+Never ask the user to paste a key into the chat. No tool returns a value.
 `
 
 func schemaObj(props map[string]any, required ...string) map[string]any {
@@ -274,7 +273,7 @@ func mcpTools() []map[string]any {
 		{
 			"name":         "list_tokens",
 			"title":        "List tokens",
-			"description":  "List API tokens managed by ocluso: names, env var names (incl. per-command), provider, store, bound commands, expiry, last rotation, last check and health. Never returns values. No network.",
+			"description":  "Which API keys and tokens the user has stored: names, the env vars they become, which commands get them by themselves, expiry and health. Call this first when something needs a key (GitHub, OpenAI, AWS, a database…) and you don't know its name. Returns names, never values. Offline.",
 			"inputSchema":  schemaObj(map[string]any{}),
 			"outputSchema": schemaObj(map[string]any{"tokens": anyObjs, "worst": jstr("worst health level")}, "tokens"),
 			"annotations":  annotations("List tokens", true, false, true, false),
@@ -282,38 +281,42 @@ func mcpTools() []map[string]any {
 		{
 			"name":         "check_tokens",
 			"title":        "Check tokens",
-			"description":  "Test tokens against their providers (GitHub incl. real expiry, GitLab, OpenAI, Anthropic, Gemini, JWT, custom checks). Network calls to each token's own provider. Never returns values.",
-			"inputSchema":  schemaObj(map[string]any{"names": jstrs("Token names; empty = all")}),
+			"description":  "Ask each token's own provider whether it still works. Use it after a 401 or \"bad credentials\" to see if the token is the problem; if it is invalid, call request_rotation. Uses the network. Never returns values.",
+			"inputSchema":  schemaObj(map[string]any{"names": jstrs("Names from list_tokens, e.g. [\"GITHUB_TOKEN\"]. Leave out to check all")}),
 			"outputSchema": schemaObj(map[string]any{"results": anyObjs, "worst": jstr("")}, "results"),
 			"annotations":  annotations("Check tokens", false, false, true, true),
 		},
 		{
 			"name":  "run_command",
 			"title": "Run a command with tokens",
-			"description": "Run a shell command with tokens injected as environment variables; output is masked so values never appear. " +
-				"If `tokens` is omitted, the repo's .ocluso.toml (in cwd) applies once the user has trusted it (`ocluso trust`, which only they can run), and shimmed commands get their bound tokens. " +
-				"Supports cancellation and progress notifications.",
+			"description": "Run a shell command that needs the user's keys. Each token you name is an environment variable of that command, and is hidden in the output. " +
+				"Example: command \"gh pr list\", tokens [\"GITHUB_TOKEN\"], cwd \"/Users/me/repo\". " +
+				"In the command, pass a key as $GITHUB_TOKEN; never print it. " +
+				"Without `tokens`, commands like gh or tofu still get the keys the user linked to them, and an approved .ocluso.toml in cwd applies. " +
+				"No input can be typed, so add flags such as --yes where a program would ask.",
 			"inputSchema": schemaObj(map[string]any{
-				"command":         jstr("Shell command (run with /bin/sh -c)"),
-				"tokens":          jstrs("Token names to inject"),
-				"env":             map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Extra mappings ENV_VAR -> token name for this run"},
-				"cwd":             jstr("Working directory (absolute)"),
-				"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3600, "description": "Default 300"},
+				"command":         jstr("Shell command, run with /bin/sh -c"),
+				"tokens":          jstrs("Names from list_tokens the command needs, e.g. [\"GITHUB_TOKEN\"]"),
+				"env":             map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Only if the program expects another variable: {\"GH_TOKEN\": \"github-work\"} gives it token github-work as $GH_TOKEN"},
+				"cwd":             jstr("Absolute folder to run in, usually the project. Default: the user's home folder or where this server was started"),
+				"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 3600, "description": "Stop the command after this long; default 300"},
 			}, "command"),
 			"outputSchema": schemaObj(map[string]any{"exit_code": map[string]any{"type": "integer"}, "output": jstr("masked combined stdout/stderr"),
-				"tokens_injected": jstrs(""), "warnings": jstrs("")}, "exit_code", "output"),
+				"tokens_injected": jstrs("names"), "warnings": jstrs("what to fix, if anything")}, "exit_code", "output"),
 			"annotations": annotations("Run a command with tokens", false, true, false, true),
 		},
 		{
 			"name":  "request_token",
 			"title": "Ask the user to add a token",
-			"description": "Ask the user to store a NEW token. A native dialog appears on the user's screen; they paste the value, " +
-				"which goes straight into the keychain/1Password. You never see it. Blocks until they answer (up to 5 minutes). " +
-				"Returns status stored | cancelled | timeout | declined_recently | unavailable | exists | error.",
+			"description": "A key is missing: ask the user for it here, never in the chat. A dialog opens on their screen; what they paste goes straight " +
+				"into their keychain, and you never see it. Waits up to 5 minutes. On \"stored\", run the command again. On \"unavailable\" (no screen), " +
+				"give the user the terminal command in the message. On \"cancelled\" or \"declined_recently\", don't ask again; say what you can't do without it. " +
+				"On \"exists\", just use it.",
 			"inputSchema": schemaObj(map[string]any{
-				"name":     jstr("Token name, e.g. GITHUB_TOKEN or github-work"),
-				"reason":   jstr("Why it's needed; shown to the user"),
-				"env":      jstrs("Env var names to inject it as (default: derived from name)"),
+				"name":     jstr("The variable the program reads, e.g. GITHUB_TOKEN or OPENAI_API_KEY"),
+				"reason":   jstr("One sentence for the user: what you want to do with it"),
+				"command":  jstr("The command that needs it, e.g. gh pr create; shown to the user"),
+				"env":      jstrs("Only if the variable is called something else than name"),
 				"commands": jstrs("Commands that should get it automatically, e.g. [\"tofu\",\"gh\"]"),
 				"provider": jstr("github|gitlab|openai|anthropic|gemini|jwt (default: detected)"),
 			}, "name", "reason"),
@@ -323,17 +326,17 @@ func mcpTools() []map[string]any {
 		{
 			"name":  "request_rotation",
 			"title": "Ask the user to rotate a token",
-			"description": "Ask the user to replace an existing token's value (e.g. after a 401 or an expiry warning). A native dialog " +
-				"collects the new value; you never see it. The rotation date is recorded and the token is re-checked.",
-			"inputSchema":  schemaObj(map[string]any{"name": jstr("Token name"), "reason": jstr("Why; shown to the user")}, "name", "reason"),
+			"description": "A stored key is expired or rejected (401): ask the user for a new one here, never in the chat. A dialog takes it; you never see it. " +
+				"The new key is checked. On \"rotated\", run the command again. Make sure first with check_tokens.",
+			"inputSchema":  schemaObj(map[string]any{"name": jstr("Token name"), "reason": jstr("One sentence for the user, e.g. GitHub answered 401"), "command": jstr("The command that failed; shown to the user")}, "name", "reason"),
 			"outputSchema": statusOut,
 			"annotations":  annotations("Ask the user to rotate a token", false, false, false, true),
 		},
 		{
 			"name":  "set_reminder",
 			"title": "Add or tighten a reminder",
-			"description": "Record an expiry date and/or rotation policy so the user is warned in time. Agents may only add reminders " +
-				"or make them stricter (earlier expiry, shorter rotation period, longer warning window), never weaker.",
+			"description": "Have ocluso warn the user before a key runs out, e.g. when they mention an expiry date. " +
+				"You can only add a reminder or make it stricter, never weaker.",
 			"inputSchema": schemaObj(map[string]any{
 				"name":              jstr("Token name"),
 				"expires":           jstr("YYYY-MM-DD"),
@@ -346,7 +349,7 @@ func mcpTools() []map[string]any {
 		{
 			"name":         "project_init",
 			"title":        "Declare a repo's tokens",
-			"description":  "Create or extend .ocluso.toml in a directory: the token NAMES the repo needs (never values; safe to commit). The file is a request: nothing in it is injected until the user runs `ocluso trust` in that directory.",
+			"description":  "Write down which keys a project needs, so its commands get them by themselves: creates or extends .ocluso.toml with token NAMES (never values; safe to commit). Nothing happens until the user runs `ocluso trust` there, so tell them.",
 			"inputSchema":  schemaObj(map[string]any{"dir": jstr("Repository directory (absolute)"), "tokens": jstrs("Token names"), "commands": jstrs("Optional: limit automatic injection to these commands")}, "dir", "tokens"),
 			"outputSchema": statusOut,
 			"annotations":  annotations("Declare a repo's tokens", false, false, true, false),
@@ -431,12 +434,16 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 			return cmdFail("cwd does not exist or is not a directory: " + args.Cwd)
 		}
 	}
+	if wd, _ := os.Getwd(); args.Cwd == "" && wd == "/" { // started by a desktop app
+		args.Cwd = config.Home()
+	}
 	gc := a.guardContext()
 	gc.Injected = true
 	if d := agent.Evaluate(args.Command, gc); d.Deny {
 		a.audit(audit.Entry{Event: "denied", Via: "mcp", Command: args.Command, Cwd: args.Cwd, Result: "guard: " + d.Rule})
 		return cmdFail(d.Reason)
 	}
+	a.askFor, a.askDir = args.Command, args.Cwd
 	f, err := a.load()
 	if err != nil {
 		return cmdFail(err.Error())
@@ -479,13 +486,13 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 	if err != nil {
 		return cmdFail(err.Error())
 	}
-	done, err := a.useStandIns(f, r, []string{args.Command}, nil)
+	done, err := a.useStandIns(f, r, []string{args.Command}, "", nil)
 	if err != nil {
 		return cmdFail("not run: " + err.Error())
 	}
 	defer done()
 	// Shimmed commands inside the snippet still get their bound tokens.
-	r.env["PATH"] = config.ShimDir() + string(filepath.ListSeparator) + os.Getenv("PATH")
+	r.env["PATH"] = config.ShimDir() + string(filepath.ListSeparator) + desktopPath(os.Getenv("PATH"))
 	r.env["OCLUSO_AGENT"] = a.AgentName
 	timeout := 300 * time.Second
 	if args.Timeout > 0 {
@@ -531,6 +538,26 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 	return map[string]any{"exit_code": code, "output": out, "tokens_injected": r.names, "warnings": warnings}, text, code != 0
 }
 
+// neededFor is the dialog's line about the command that wants the key.
+func neededFor(command string) string {
+	if c := dialog.Clean(audit.MaskCommand(command, nil), 160); c != "" {
+		return "\nNeeded for: " + c
+	}
+	return ""
+}
+
+// desktopPath adds the usual places for programs at the end of PATH: apps
+// started from the Dock get a very short one, without gh or node.
+func desktopPath(path string) string {
+	have := filepath.SplitList(path)
+	for _, d := range []string{"/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", filepath.Join(config.Home(), ".local", "bin"), "/usr/bin", "/bin"} {
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() && !contains(have, d) {
+			have = append(have, d)
+		}
+	}
+	return strings.Join(have, string(filepath.ListSeparator))
+}
+
 var declineCooldown = 2 * time.Minute
 
 // askUser shows one dialog at a time and remembers declines to avoid nagging.
@@ -540,7 +567,21 @@ func (s *mcpServer) askUser(ctx context.Context, key, title, message, button str
 	if t, ok := s.declined[key]; ok && time.Since(t) < declineCooldown {
 		return "", "declined_recently"
 	}
-	progress(0, "waiting for the user to answer a dialog")
+	// Clients give up on a silent tool; the user may be making the key right now.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		t := time.NewTicker(10 * time.Second)
+		defer t.Stop()
+		for n := 0.0; ; n++ {
+			progress(n, "waiting for the user to answer a dialog")
+			select {
+			case <-t.C:
+			case <-stop:
+				return
+			}
+		}
+	}()
 	v, err := dialog.AskSecret(ctx, dialog.Request{Title: title, Message: message, Button: button})
 	switch {
 	case err == nil:
@@ -574,6 +615,7 @@ func (s *mcpServer) requestToken(ctx context.Context, a *App, raw json.RawMessag
 		Reason   string   `json:"reason"`
 		Env      []string `json:"env"`
 		Commands []string `json:"commands"`
+		Command  string   `json:"command"`
 		Provider string   `json:"provider"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
@@ -587,7 +629,7 @@ func (s *mcpServer) requestToken(ctx context.Context, a *App, raw json.RawMessag
 		return requestStatus("error", args.Name, err.Error())
 	}
 	if f.Get(args.Name) != nil {
-		return requestStatus("exists", args.Name, "token already exists; use request_rotation to replace its value")
+		return requestStatus("exists", args.Name, "it is already stored: use it with run_command (tokens: [\""+args.Name+"\"]). Only if the provider rejects it: request_rotation")
 	}
 	t := &store.Token{Name: args.Name, Env: []string{store.DefaultEnvName(args.Name)}, CreatedAt: a.Now().UTC()}
 	if len(args.Env) > 0 {
@@ -630,15 +672,18 @@ func (s *mcpServer) requestToken(ctx context.Context, a *App, raw json.RawMessag
 	if len(t.Commands) > 0 {
 		msg += "\nAutomatic for: " + strings.Join(t.Commands, ", ")
 	}
-	msg += "\nAgent's reason: " + dialog.Clean(args.Reason, 240) +
-		"\n\nPaste the value below. It goes straight into " + where + "; the agent never sees it. Cancel if you didn't expect this."
+	msg += neededFor(args.Command) + "\nAgent's reason: " + dialog.Clean(args.Reason, 240)
+	if page := keyPage(t.Provider, t.Env...); page != "" {
+		msg += "\nMake one at: " + page
+	}
+	msg += "\n\nPaste the value below. It goes straight into " + where + "; the agent never sees it. Cancel if you didn't expect this."
 	a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "add requested: " + dialog.Clean(args.Reason, 120)})
 	v, status := s.askUser(ctx, "add:"+t.Name, "ocluso: add "+t.Name, msg, "Store", progress)
 	if status != "" {
 		a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "add " + status})
 		m := dialogOutcome[status]
 		if status == "unavailable" {
-			m = "no dialog available; ask the user to run `ocluso add " + t.Name + "` in a terminal"
+			m = "no dialog can be shown here. Ask the user to run this in a terminal on this computer: " + addCommand(t) + "   Then run your command again."
 		}
 		return requestStatus(status, t.Name, m)
 	}
@@ -674,8 +719,9 @@ func (s *mcpServer) recheck(a *App, name string, should bool, progress func(floa
 
 func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMessage, progress func(float64, string)) (any, string, bool) {
 	var args struct {
-		Name   string `json:"name"`
-		Reason string `json:"reason"`
+		Name    string `json:"name"`
+		Reason  string `json:"reason"`
+		Command string `json:"command"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return requestStatus("error", "", "invalid arguments")
@@ -691,24 +737,35 @@ func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMes
 	if t.AWSProfile != "" {
 		return requestStatus("error", t.Name, "this is an AWS profile with nothing to rotate; ask the user to run: ocluso login "+t.Name)
 	}
+	if t.Kube != nil {
+		return requestStatus("error", t.Name, "this is a Kubernetes login; ask the user to get a new one into kubeconfig and run: ocluso kube move")
+	}
 	if t.From != "" {
 		return requestStatus("error", t.Name, "this value is kept in "+storeLabel(t.Store)+", which ocluso only reads; ask the user to change it there")
 	}
-	where := checks.DefaultAPI(t.Provider)
+	where := firstNonEmpty(t.APIURL, keyPage(t.Provider, t.Env...))
 	if where == "" {
 		where = "the provider"
 	}
-	msg := fmt.Sprintf("An AI agent (%s) reports that a token needs rotating.\n\nToken: %s ($%s)\nLast rotated: %s\nAgent's reason: %s\n\n"+
+	msg := fmt.Sprintf("An AI agent (%s) reports that a token needs rotating.\n\nToken: %s ($%s)\nLast rotated: %s%s\nAgent's reason: %s\n\n"+
 		"Create a new token at %s, paste it below, then revoke the old one. The value goes straight into storage; the agent never sees it.",
-		a.agentLabel(), t.Name, strings.Join(t.Env, ", $"), t.LastRotated().Local().Format("2006-01-02"),
+		a.agentLabel(), t.Name, strings.Join(t.Env, ", $"), t.LastRotated().Local().Format("2006-01-02"), neededFor(args.Command),
 		dialog.Clean(args.Reason, 240), where)
 	a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "rotation requested: " + dialog.Clean(args.Reason, 120)})
+	if err := a.lockGone(t); err != nil {
+		return requestStatus("error", t.Name, err.Error())
+	}
+	if isTouch(t) { // before there is a value to lose
+		if err := a.prepareTouch(t.Name); err != nil {
+			return requestStatus("error", t.Name, err.Error())
+		}
+	}
 	v, status := s.askUser(ctx, "rotate:"+t.Name, "ocluso: rotate "+t.Name, msg, "Rotate", progress)
 	if status != "" {
 		a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "rotation " + status})
 		m := dialogOutcome[status]
 		if status == "unavailable" {
-			m = "no dialog available; ask the user to run `ocluso rotate " + t.Name + "`"
+			m = "no dialog can be shown here. Ask the user to run this in a terminal on this computer: ocluso rotate " + t.Name + " --check   Then run your command again."
 		}
 		return requestStatus(status, t.Name, m)
 	}

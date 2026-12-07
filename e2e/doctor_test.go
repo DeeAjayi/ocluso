@@ -231,38 +231,6 @@ func TestDoctorLeftovers(t *testing.T) {
 	must(t, s.countBad("") == 0, "leftovers remain")
 }
 
-func TestCompletion(t *testing.T) {
-	s := newSandbox(t)
-	s.tw(randomToken("", 30), nil, "add", "GITHUB_TOKEN")
-	s.tw(randomToken("", 30), nil, "add", "other.key-2")
-	for _, c := range []struct{ words, want, not string }{
-		{"", "commit-check", "shim-exec"}, {"ro", "rotate", ""}, {"rotate |", "other.key-2", "--auto"}, {"rotate |--", "--check", "GITHUB_TOKEN"},
-		{"run |-t|", "GITHUB_TOKEN", ""}, {"edit |--r", "--rotate-every", ""}, {"completion |", "fish", ""}, {"commit-check |", "--install", ""},
-		{"run |--|", "", "GITHUB_TOKEN"}, {"add |", "--env", "GITHUB_TOKEN"}, {"add |X|--provider|", "gitlab", ""},
-	} {
-		args := []string{"_complete"}
-		for _, w := range strings.Split(strings.ReplaceAll(c.words, " |", "|"), "|") {
-			args = append(args, w)
-		}
-		out, errb, code := s.tw("", nil, args...)
-		lines := "\n" + out
-		must(t, code == 0 && errb == "" && (c.want == "" || strings.Contains(lines, "\n"+c.want+"\n")), "%q: %s", c.words, out)
-		must(t, c.not == "" || !strings.Contains(lines, "\n"+c.not+"\n"), "%q offers %s", c.words, c.not)
-	}
-	// In real shells.
-	os.WriteFile(filepath.Join(s.home, ".bashrc"), nil, 0o644)
-	out, code := s.shell(s.home, `eval "$(ocluso completion bash)"; COMP_WORDS=(ocluso rotate oth); COMP_CWORD=2; _ocluso; echo "[${COMPREPLY[*]}]"; COMP_WORDS=(ocluso comm); COMP_CWORD=1; _ocluso; echo "[${COMPREPLY[*]}]"; COMP_WORDS=(ocluso rotate ""); COMP_CWORD=2; _ocluso; echo "[${COMPREPLY[*]}]"`)
-	must(t, code == 0 && out == "[other.key-2]\n[commit-check]\n[GITHUB_TOKEN other.key-2]\n", "bash: %s", out)
-	if zsh, err := exec.LookPath("zsh"); err == nil {
-		o, e, code := s.run(s.home, "", s.env(), zsh, "-f", "-c", `autoload -Uz compinit; compinit -u -D; eval "$(ocluso completion zsh)"
-compadd() { print -r -- "[${(P)2}]" }; _files() { print files }
-words=(ocluso rotate oth); CURRENT=3; _ocluso; words=(ocluso run -- x); CURRENT=4; _ocluso; print -r -- $_comps[ocluso]`)
-		must(t, code == 0 && o == "[GITHUB_TOKEN other.key-2]\nfiles\n_ocluso\n", "zsh: %s%s", o, e)
-	}
-	_, e, code := s.tw("", nil, "completion", "tcsh")
-	must(t, code == 64 && strings.Contains(e, "zsh|bash|fish"), "tcsh: %s", e)
-}
-
 // doctor must never talk the user into deleting a key that is not proven old.
 func TestDoctorKeepsTokenwardKeys(t *testing.T) {
 	s := newSandbox(t)

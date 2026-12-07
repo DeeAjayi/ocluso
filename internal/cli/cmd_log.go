@@ -14,9 +14,12 @@ import (
 // cmdLog shows the audit trail: who used which token, when, for what.
 func (a *App) cmdLog(in []string) error {
 	p, err := parse(in, []spec{{"since", "", kString}, {"token", "t", kString}, {"agents", "", kBool},
-		{"event", "", kString}, {"limit", "n", kString}, {"json", "", kBool}, {"follow", "f", kBool}}, false)
+		{"event", "", kString}, {"limit", "n", kString}, {"json", "", kBool}, {"follow", "f", kBool}, {"verify", "", kBool}}, false)
 	if err != nil {
 		return err
+	}
+	if p.has("verify") {
+		return a.verifyLog(p)
 	}
 	f := audit.Filter{Token: p.str("token"), AgentOnly: p.has("agents"), Event: p.str("event"), Limit: 50}
 	if len(p.pos) == 1 && f.Token == "" {
@@ -48,6 +51,9 @@ func (a *App) cmdLog(in []string) error {
 	}
 	if len(entries) == 0 && !p.has("follow") {
 		a.printf("No matching activity in %s\n", audit.Path())
+		if s, err := a.load(); f.Token != "" && err == nil && s.Get(f.Token) == nil {
+			a.printf("%s\n", upperFirst(noToken(s, f.Token).Error()))
+		}
 		return nil
 	}
 	a.printEntries(entries)
@@ -144,5 +150,45 @@ func parseSince(s string) (time.Duration, error) {
 		n, err := parseDays(s)
 		return time.Duration(n) * 24 * time.Hour, err
 	}
-	return time.ParseDuration(s)
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, fmt.Errorf("bad time span %q (use e.g. 24h, 7d or 2w)", s)
+	}
+	return d, nil
+}
+
+// verifyLog compares the log with the copy in the system log. Every program
+// running as the user can edit the file, but not the copy.
+func (a *App) verifyLog(p *args) error {
+	d := 24 * time.Hour
+	if s := p.str("since"); s != "" {
+		var err error
+		if d, err = parseSince(s); err != nil {
+			return usagef("%v", err)
+		}
+	}
+	since := a.Now().Add(-d)
+	sys, err := audit.System(since)
+	if err != nil {
+		return fmt.Errorf("can't read the system log: %w. On Linux you may need to be in the systemd-journal group", err)
+	}
+	gone, err := audit.Missing(sys)
+	if err != nil {
+		return err
+	}
+	if p.has("json") {
+		return json.NewEncoder(a.Stdout).Encode(map[string]any{"since": since.UTC(), "system_entries": len(sys), "missing": append([]audit.Entry{}, gone...)})
+	}
+	switch {
+	case len(sys) == 0:
+		a.printf("The system log has no copy for this period, so there is nothing to compare with.\nIt keeps entries for a few days, and only since ocluso 0.4 on macOS.\n")
+		return nil
+	case len(gone) == 0:
+		a.printf("Nothing was removed or changed: all %s in the system log are in ocluso's log too.\n", plural(len(sys), "entry"))
+		a.printf("This can't show what never went through ocluso.\n")
+		return nil
+	}
+	a.printf("%s removed from ocluso's log, or changed. From the system's copy:\n\n", plural(len(gone), "entry"))
+	a.printEntries(gone)
+	return exitError{exitErr, ""}
 }

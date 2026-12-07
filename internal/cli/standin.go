@@ -22,7 +22,7 @@ const standInEnv = "OCLUSO_STAND_IN"
 
 // wantsStandIn reports whether commands may only get a stand-in for t.
 func wantsStandIn(t *store.Token) bool {
-	return t.StandIn || contains(strings.Split(os.Getenv(standInEnv), ","), t.Name)
+	return t.StandIn || policyNeeds(t, "") || contains(strings.Split(os.Getenv(standInEnv), ","), t.Name)
 }
 
 // standInProblem says why t can't be used through a stand-in, or "".
@@ -33,6 +33,8 @@ func standInProblem(t *store.Token) string {
 	case standin.Find(t.Provider) == nil:
 		return fmt.Sprintf("a stand-in only works for %s keys, because their own libraries can be pointed at ocluso. %s has provider %s (change it with: ocluso edit %s --provider NAME)",
 			strings.Join(standin.Names(), ", "), t.Name, firstNonEmpty(t.Provider, "none"), t.Name)
+	case t.BaseURL != "" && t.Provider != "openai" && t.Provider != "anthropic":
+		return t.Name + " has a --base-url, which only works for provider openai (also for gateways that speak its language) or anthropic"
 	case t.APIURL != "":
 		return fmt.Sprintf("%s has its own API address (%s), and a stand-in only goes to the provider itself", t.Name, t.APIURL)
 	}
@@ -61,29 +63,35 @@ func checkStandIn(f *store.File, t *store.Token) error {
 //
 // On an error r is unchanged and still holds real keys: don't start anything
 // with it.
-func (a *App) useStandIns(f *store.File, r *resolved, argv []string, force func(name string) bool) (func(), error) {
+//
+// outgoing says what to do with keys in requests: "off", "redact" (also for
+// "") or "block".
+func (a *App) useStandIns(f *store.File, r *resolved, argv []string, outgoing string, force func(name string) bool) (func(), error) {
 	byProvider := map[string][]*store.Token{}
 	wanted := map[string]bool{}
+	values := map[string]string{}
+	for _, s := range r.secrets {
+		values[s.Name] = s.Value
+	}
 	for _, n := range r.names {
 		t := f.Get(n)
 		if t == nil {
 			continue
 		}
 		byProvider[t.Provider] = append(byProvider[t.Provider], t)
-		if wantsStandIn(t) || force != nil && force(n) {
+		if wantsStandIn(t) || policyNeeds(t, values[n]) || force != nil && force(n) {
 			if why := standInProblem(t); why != "" {
 				return nil, errors.New(why)
 			}
 			wanted[t.Provider] = true
 		}
 	}
-	none := func() {}
 	if len(wanted) == 0 {
-		return none, nil
+		return func() {}, nil
 	}
-	values := map[string]string{}
-	for _, s := range r.secrets {
-		values[s.Name] = s.Value
+	check, block, err := a.outgoingCheck(f, outgoing, r.secrets)
+	if err != nil {
+		return nil, err
 	}
 	getenv := func(k string) string {
 		if v, ok := r.env[k]; ok {
@@ -97,18 +105,39 @@ func (a *App) useStandIns(f *store.File, r *resolved, argv []string, force func(
 		for _, s := range servers {
 			s.Close()
 		}
+		a.sumUp(servers, argv)
+		servers = nil
 	}
 	swap := map[string]string{} // real key -> stand-in
 	extra := map[string]string{}
 	var names []string
 	for _, pn := range keys(wanted) {
 		p := standin.Find(pn)
+		// One address for all of a provider's keys, so they must agree on it.
+		first := byProvider[pn][0]
+		for _, t := range byProvider[pn] {
+			if t.BaseURL != first.BaseURL {
+				stop()
+				return nil, fmt.Errorf("%s and %s go to different addresses, so one command can't have both", first.Name, t.Name)
+			}
+		}
+		o, err := upstream(p, first)
+		if err != nil {
+			stop()
+			return nil, err
+		}
+		o.Check, o.Block = check, block
+		saved := p.Address()
+		if o.Base != nil {
+			saved = o.Base
+		}
 		// Another address was chosen: a gateway, Azure, a proxy. The key may not
 		// even be meant for the provider. Our own, from an outer run, is fine.
 		for _, v := range append([]string{p.BaseVar}, p.Older...) {
-			if now := getenv(v); now != "" && !p.Usual(now) && !contains(outer, v) {
+			now := getenv(v)
+			if now != "" && strings.TrimRight(now, "/") != saved.String() && !contains(outer, v) {
 				stop()
-				return nil, fmt.Errorf("$%s is already set, so requests should go somewhere else than %s itself. A stand-in can't follow that. Unset it, or use the key without a stand-in", v, pn)
+				return nil, fmt.Errorf("$%s is set to %s, but %s is only sent to %s. If that is your company's gateway: ocluso edit %s --base-url %s. Otherwise unset it", v, printable(now), first.Name, saved, first.Name, "ADDRESS")
 			}
 			if getenv(v) != "" {
 				extra[v] = "" // filled in below
@@ -124,7 +153,7 @@ func (a *App) useStandIns(f *store.File, r *resolved, argv []string, force func(
 			ks = append(ks, standin.Key{Name: t.Name, Value: values[t.Name]})
 			names = append(names, t.Name)
 		}
-		s, err := standin.Start(p, ks)
+		s, err := standin.Start(p, ks, o)
 		if err != nil {
 			stop()
 			return nil, fmt.Errorf("no stand-in for %s: %w", ks[0].Name, err)

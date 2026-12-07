@@ -259,6 +259,18 @@ func (a *App) findUses(f *store.File) (*uses, error) {
 			}
 		}
 	}
+	for path, g := range tr.Files {
+		if !gone(filepath.Dir(path)) && a.fileStateNow(f, tr, path) != project.TrustOK {
+			continue
+		}
+		folder := u.roots.of(filepath.Dir(path))
+		u.folders[folder] = true
+		for _, n := range g.Names() {
+			if t := findToken(f, n); t != nil {
+				u.at(t.Name, folder).declared["file"] = true
+			}
+		}
+	}
 	for dir, set := range f.Settings.Repos {
 		folder := u.roots.of(dir)
 		u.folders[folder] = true
@@ -397,7 +409,7 @@ func (a *App) cmdWhere(in []string) error {
 	}
 	for _, n := range p.pos {
 		if f.Get(n) == nil {
-			return fmt.Errorf("no token called %s; see the names with: ocluso list", displayName(n))
+			return noToken(f, n)
 		}
 	}
 	u, err := a.findUses(f)
@@ -445,7 +457,7 @@ func (a *App) cmdWhere(in []string) error {
 				notes = append(notes, "folder moved or deleted")
 			}
 			for _, d := range x.Declared {
-				notes = append(notes, map[string]string{"ocluso.toml": "approved " + project.FileName, "use": "chosen with ocluso use", "env": ".env file", "mcp": "MCP server " + strings.Join(x.Servers, ", ")}[d])
+				notes = append(notes, map[string]string{"ocluso.toml": "approved " + project.FileName, "use": "chosen with ocluso use", "env": ".env file", "file": "config file", "mcp": "MCP server " + strings.Join(x.Servers, ", ")}[d])
 			}
 			for _, c := range x.Commands {
 				used[c] = true

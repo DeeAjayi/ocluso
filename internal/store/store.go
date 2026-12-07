@@ -4,7 +4,6 @@
 package store
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/DeeAjayi/ocluso/internal/jsonkeep"
 )
 
 // CustomCheck describes a user-defined validity check.
@@ -27,6 +28,8 @@ type CustomCheck struct {
 	Headers []string `json:"headers,omitempty"`
 	// With lists other tokens to inject for Command (e.g. AWS key id + secret).
 	With []string `json:"with,omitempty"`
+
+	rest jsonkeep.Rest
 }
 
 // CheckResult is the outcome of the last validity check.
@@ -39,7 +42,8 @@ type CheckResult struct {
 	NoExpiry bool      `json:"no_expiry,omitempty"` // the provider says it never expires
 }
 
-// Token is one named credential's metadata.
+// Token is one named credential's metadata. The fields that 0.4 added are kept
+// in a second file (see disk.go).
 type Token struct {
 	Name string   `json:"name"`
 	Env  []string `json:"env"` // env var names it is injected as (always)
@@ -53,7 +57,13 @@ type Token struct {
 	AWSProfile      string              `json:"aws_profile,omitempty"`    // no stored value: temporary credentials for this AWS profile
 	From            string              `json:"from,omitempty"`           // value kept in another secret manager: the reference (Store is its scheme)
 	Repo            string              `json:"repo,omitempty"`           // with From: the repository's file whose approval made this entry; "" = the user's own
-	LastPrint       string              `json:"last_print,omitempty"`     // with From: fingerprint of the value when the user last added or re-checked it
+	KeptIn          string              `json:"kept_in,omitempty"`        // with Store touch-id: where a spare copy is (1password)
+	LastPrint       string              `json:"last_print,omitempty"`     // with From or Touch ID: fingerprint of the value when the user last added or re-checked it
+	BaseURL         string              `json:"base_url,omitempty"`       // with StandIn: the company gateway this key is for
+	CAFile          string              `json:"ca_file,omitempty"`        // extra root certificates for BaseURL
+	CASum           string              `json:"ca_sum,omitempty"`         // SHA-256 of CAFile when the user approved it
+	Headers         []string            `json:"headers,omitempty"`        // "Name: value", not secret, added to requests through a stand-in
+	Kube            *KubeLogin          `json:"kube,omitempty"`           // a Kubernetes login taken out of kubeconfig
 	StandIn         bool                `json:"stand_in,omitempty"`       // commands never get the value, only a stand-in (see package standin)
 	AgentDenied     bool                `json:"agent_denied,omitempty"`   // off-limits to every agent not in AgentsAllowed
 	AgentsAllowed   []string            `json:"agents_allowed,omitempty"` // set together with AgentDenied, so an ocluso that predates it refuses too
@@ -67,6 +77,29 @@ type Token struct {
 	Check           *CustomCheck        `json:"check,omitempty"`
 	LastCheck       *CheckResult        `json:"last_check,omitempty"`
 	Replaced        []Replaced          `json:"replaced,omitempty"` // fingerprints of values rotated out
+
+	rest, restExtra jsonkeep.Rest // fields of a newer ocluso (see disk.go)
+}
+
+// KubeLogin describes a login that kubectl gets from `ocluso kube-login`.
+type KubeLogin struct {
+	User     string        `json:"user"`               // its name in kubeconfig
+	Cert     string        `json:"cert,omitempty"`     // client-certificate-data (public); the value is then the private key
+	Key      string        `json:"key_type,omitempty"` // PEM type of that key
+	Clusters []KubeCluster `json:"clusters"`           // where it may be sent
+	Files    []string      `json:"files"`              // kubeconfig files it was taken out of
+
+	rest jsonkeep.Rest
+}
+
+// KubeCluster is a cluster as a kubeconfig describes it.
+type KubeCluster struct {
+	Context    string `json:"context"`
+	Server     string `json:"server"`
+	ServerName string `json:"tls_server_name,omitempty"`
+	Insecure   bool   `json:"insecure,omitempty"`
+	CA         string `json:"ca,omitempty"` // SHA-256 of its certificate authority
+	Proxy      string `json:"proxy,omitempty"`
 }
 
 // AllowsAgent reports whether the named agent may use t. Agents are
@@ -208,8 +241,16 @@ func (t *Token) LastRotated() time.Time {
 type Settings struct {
 	WarnDays   int      `json:"warn_days,omitempty"`   // default 14
 	ExtraShims []string `json:"extra_shims,omitempty"` // shim these even if no token binds them
-	Backend    string   `json:"backend,omitempty"`     // store for NEW tokens ("" = platform keychain)
-	OPVault    string   `json:"op_vault,omitempty"`    // 1Password vault ("" = op's default)
+	// Kubernetes: contexts off-limits to agents, the shims that watch over
+	// them, and extra programs that may sign in.
+	KubeProtected []KubeCluster `json:"kube_protected,omitempty"`
+	KubeShims     []string      `json:"kube_shims,omitempty"`
+	KubeClients   []string      `json:"kube_clients,omitempty"`
+	// KubeLost: contexts were protected, but the list of them is missing.
+	KubeLost bool `json:"-"`
+
+	Backend string `json:"backend,omitempty"`  // store for NEW tokens ("" = platform keychain)
+	OPVault string `json:"op_vault,omitempty"` // 1Password vault ("" = op's default)
 	// Repos: folder -> usual token or variable -> token to use there instead.
 	Repos    map[string]map[string]string `json:"repos,omitempty"`
 	MCP      []MCPLaunch                  `json:"mcp,omitempty"`       // servers `mcp-run` may start
@@ -229,6 +270,8 @@ type File struct {
 	Version  int      `json:"version"`
 	Settings Settings `json:"settings"`
 	Tokens   []*Token `json:"tokens"`
+
+	kept kept
 }
 
 // DefaultWarnDays is used when neither token nor settings specify one.
@@ -305,7 +348,7 @@ func (f *File) Commands() []string {
 			set[c] = true
 		}
 	}
-	for _, c := range f.Settings.ExtraShims {
+	for _, c := range append(append([]string{}, f.Settings.ExtraShims...), f.Settings.KubeShims...) {
 		set[c] = true
 	}
 	out := make([]string, 0, len(set))
@@ -334,52 +377,29 @@ func DefaultEnvName(name string) string {
 	return up
 }
 
-// Load reads the metadata file (a missing file is an empty store).
-func Load(path string) (*File, error) {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return &File{Version: 1}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var f File
-	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if f.Version == 0 {
-		f.Version = 1
-	}
-	return &f, nil
-}
+// ErrUnchanged from an update function means there is nothing to save.
+var ErrUnchanged = errors.New("unchanged")
 
-// Save writes atomically with 0600 permissions.
-func Save(path string, f *File) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(f, "", "  ")
+// TryUpdate is Update for something that can wait until next time: if another
+// process is saving, it gives up at once and returns false.
+func TryUpdate(path string, fn func(*File) error) (bool, error) {
+	lf, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return err
+		return false, err
 	}
-	b = append(b, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokens-*.json")
+	defer lf.Close()
+	if syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return false, nil
+	}
+	defer syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+	f, err := Load(path)
 	if err != nil {
-		return err
+		return false, err
 	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
+	if err := fn(f); err != nil {
+		return false, err
 	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return true, Save(path, f)
 }
 
 // Update loads, applies fn and saves under an exclusive file lock, so the

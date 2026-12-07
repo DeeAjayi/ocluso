@@ -155,14 +155,14 @@ func (a *App) planConvert(o convertOptions) (*convertPlan, error) {
 				ch.Action = "keep"
 			case plainKey:
 				ch.Action, ch.value = "store", e.Value
-				if ch.Token = st.names[e.Value]; ch.Token != "" {
+				if ch.Token = st.known(e.Value); ch.Token != "" {
 					ch.Action, ch.Reason = "reuse", "the same key is already stored"
 				} else if ch.Token = freeName(f, filepath.Dir(v.File), e.Var, false, st.planned); ch.Token != "" {
 					st.planned[ch.Token], st.names[e.Value] = true, ch.Token
 				}
 			case emptyKey:
 				ch.Action, ch.Reason = "add", "no value yet"
-				if t := findToken(f, e.Var); t != nil && t.AWSProfile == "" && t.Repo == "" {
+				if t := findToken(f, e.Var); t != nil && t.AWSProfile == "" && t.Kube == nil && t.Repo == "" {
 					ch.Action, ch.Token, ch.Grant = "reuse", t.Name, true
 					ch.Reason = "your stored key of that name; this folder's code gets it"
 					if o.careful && !contains(o.only, e.Var) {
@@ -347,6 +347,9 @@ func (a *App) convertOne(cf *convertFile, st *convertStore) error {
 		if c.value == "" {
 			continue
 		}
+		if l := f.Locked(c.value); l != nil && l.Name == c.Token {
+			continue
+		}
 		if got, err := st.kr.Get(c.Token); err != nil || got != c.value {
 			return same(fmt.Errorf("the stored copy of %s could not be read back", c.Var))
 		}
@@ -432,7 +435,7 @@ func (a *App) newConvertStore(f *store.File, all bool) (*convertStore, error) {
 	s := &convertStore{a: a, kr: kr, names: map[string]string{}, planned: map[string]bool{}}
 	for _, t := range f.Tokens {
 		where := kr.StoreName(t.Name)
-		if t.AWSProfile != "" || where != keyring.PlatformDefault() && !(all && where == keyring.OnePasswordName) {
+		if t.AWSProfile != "" || t.Kube != nil || where != keyring.PlatformDefault() && !(all && where == keyring.OnePasswordName) {
 			continue
 		}
 		// A key you made off-limits to agents is reused first: another copy
@@ -442,6 +445,20 @@ func (a *App) newConvertStore(f *store.File, all bool) (*convertStore, error) {
 		}
 	}
 	return s, nil
+}
+
+// known returns the token that has value already. One behind Touch ID is
+// recognised by its fingerprint: storing a second copy would get round it.
+func (s *convertStore) known(value string) string {
+	if n, ok := s.names[value]; ok && n != "" {
+		return n
+	}
+	if f, err := s.a.load(); err == nil {
+		if t := f.Locked(value); t != nil {
+			return t.Name
+		}
+	}
+	return ""
 }
 
 // folderName puts the folder before a name. API_KEY in a folder called openai
@@ -495,7 +512,7 @@ func freeName(f *store.File, dir, variable string, own bool, taken map[string]bo
 // put returns the name value is stored under, storing it if needed. Nothing
 // that exists is ever overwritten, not even a value ocluso has no record of.
 func (s *convertStore) put(dir, variable, value string, own bool) (name string, isNew bool, err error) {
-	if n := s.names[value]; n != "" {
+	if n := s.known(value); n != "" {
 		return n, false, nil
 	}
 	f, err := s.a.load()
@@ -536,6 +553,9 @@ func (a *App) cmdConvert(in []string) error {
 	}
 	if p.has("json") && !p.has("dry-run") && !p.has("yes") {
 		return usagef("--json needs --dry-run or --yes")
+	}
+	if done, err := a.convertConfig(p); done {
+		return err
 	}
 	if p.has("example") {
 		if p.has("json") || p.has("only") || len(p.pos) > 1 {

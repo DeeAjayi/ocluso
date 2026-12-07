@@ -34,6 +34,8 @@ type envGate struct {
 	named   bool              // the user named the files (--env-file)
 	open    map[string]bool   // approved variables no token stands for yet
 	ignored []string          // lines with an address that can't be used
+	links   []string          // tokens that a linked config file brings in
+	drop    []string          // variables of linked files that are not for this command
 }
 
 type envRequest struct {
@@ -283,7 +285,16 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 		// This folder's own file says something else. Drop the outer folder's
 		// key, unless the variable was changed on the way here: that is a choice.
 		if old := f.Get(t); old != nil && old.AWSProfile == "" && a.barred(old) == "" {
-			if val, err := kr.Fetch(t); standin.Is(now) || err == nil && val == now {
+			read := kr.Fetch
+			if isTouch(old) { // recognised by its fingerprint, not worth a prompt
+				read = func(string) (string, error) {
+					if f.Locked(now) == old {
+						return now, nil
+					}
+					return "", nil
+				}
+			}
+			if val, err := read(t); standin.Is(now) || err == nil && val == now {
 				r.env[v] = runner.Unset
 			}
 		}
@@ -383,6 +394,9 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 		vars = append(vars, v)
 	}
 	sort.Strings(vars)
+	if err := policyBroken(); err != nil && len(vars) > 0 {
+		return err
+	}
 	missing := map[string]bool{}
 	var files []string
 	for _, v := range vars {
@@ -406,6 +420,11 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 		a.eprintf("ocluso: warning: %s\n", msg)
 	}
 	values := map[string]string{}
+	for _, s := range r.secrets { // don't ask twice for one command
+		if isTouch(f.Get(s.Name)) {
+			values[s.Name] = s.Value
+		}
+	}
 	for _, v := range vars {
 		t := f.Get(want[v])
 		if t == nil {
@@ -416,6 +435,8 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 			var err error
 			why := a.barred(t)
 			switch {
+			case t.Kube != nil:
+				err = notKube(t)
 			case t.AWSProfile != "":
 				err = fmt.Errorf("%s is an AWS profile, which can't fill one variable; use `ocluso run -t %s`", t.Name, t.Name)
 			case why != "":

@@ -79,7 +79,9 @@ Other limits:
 - **Metadata leaks names and dates**: which services you use and when tokens expire.
 - **The audit log is evidence, not proof.** `audit.log` is a file you own, so a same-user
   process can edit it. The guard blocks obvious edits by agents. The system-log mirror is
-  harder to rewrite, but a same-user process can still add fake entries to it. The log
+  harder to rewrite: removing entries takes administrator rights, and `ocluso log --verify` shows what
+  is missing from the file. A same-user process can still add fake entries to it, or run a changed
+  ocluso that logs nothing. The system keeps entries for days, not years. The log
   also only sees what goes *through* ocluso: a direct `security find-generic-password`
   call that slips past the guard won't appear. For a trustworthy trail, ship entries
   off-host (see below).
@@ -116,6 +118,16 @@ Other limits:
   certificates (`SSL_CERT_FILE` is ignored). Another process running as you can read the
   stand-in from the program's environment and use it while the command runs. The key itself is
   in ocluso's memory, which a debugger running as you can read.
+- **The search for keys in requests is a safety net.** It finds stored keys as text, in JSON and in
+  base64, and well-known formats. A program that wants to send a key out can change its form or send it
+  elsewhere.
+- **`kube-login` hands a Kubernetes login to kubectl.** It is the only command that outputs a
+  value, and only for logins that `kube move` took out of a kubeconfig. It looks at the program
+  asking and at the cluster that program wants to reach. A determined agent can get round that:
+  with a kubeconfig whose command is a shell that turns into ocluso and sends the answer
+  elsewhere, with a helm plugin (helm then really is the program that asks), or with its own
+  program called `kubectl`. That is harder than `cat ~/.kube/config`
+  was, and no easier than asking the keychain directly. Mark production logins `--no-agents`.
 - **Checks** send the token to its own provider (by design) and only when asked, or by the
   GUI's periodic check if enabled. The metadata file is not integrity-protected, so an
   attacker running as you could point `--api-url` at their server. Again: same-user
@@ -132,11 +144,17 @@ In increasing order of strength and friction:
    for a while, and during that window any process running as you can call `op`. The value
    still ends up in the child process's environment.
 
-1. **Per-read user presence.** Create Keychain items with an empty trusted-application list
-   (`security add-generic-password -T ""`), or better, from a small signed helper using
-   `SecAccessControl` with `.userPresence`/biometry. Every read then needs your Touch ID or
-   a click, and an agent can't press the button. Combine it with a short in-memory cache
-   held by a GUI broker, so `tofu plan` doesn't prompt every time.
+1. **Touch ID at every use (available now, macOS: `--touch-id`).** The value is encrypted with a
+   secret only this Mac's Secure Enclave can work out, after Touch ID or your password. It stops
+   silent reads: `security`, scripts, a detached process, edited settings. It does **not** stop
+   - a command you approve from leaking the key (files, network, scrambled output), or another
+     program from reading that command's environment while it runs;
+   - a program from showing its own prompt with a reassuring text. There is no Apple certificate
+     behind the helper, so any program running as you can load the locked copy and ask;
+   - someone who replaced `ocluso`, its helper or your shell files, and waits for your next approval;
+   - a program running as you from deleting the key.
+
+   Combine it with `--stand-in` where the API allows it, so that the command never has the key.
 2. **A broker process, not your user.** Run a daemon as a separate macOS user (or in the
    GUI app with a hardened runtime) that holds the Keychain items. The agent then asks it to
    *perform* an action, like an HTTP request with an auth header or a git push, and the

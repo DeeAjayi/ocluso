@@ -93,6 +93,7 @@ func (t *Trust) EnvFilesIn(dir string) []string {
 			out = append(out, k)
 		}
 	}
+	out = append(out, t.filesIn(want)...)
 	sort.Strings(out)
 	return out
 }
@@ -102,5 +103,5 @@ func (t *Trust) RevokeEnv(path string) bool {
 	k := trustKey(path)
 	_, ok := t.EnvFiles[k]
 	delete(t.EnvFiles, k)
-	return ok
+	return t.revokeFile(k) || ok
 }

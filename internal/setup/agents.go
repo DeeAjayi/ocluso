@@ -22,10 +22,15 @@ func isOurClaudeEntry(e any) bool {
 	return false
 }
 
+// hookSeconds limits how long a tool waits for ocluso. Claude Code, Codex,
+// Cursor and Devin count in seconds; the default is up to ten minutes.
+const hookSeconds = 10
+
 func claudeHookEntry(matcher, cmd string) *Obj {
 	h := NewObj()
 	h.Set("type", "command")
 	h.Set("command", cmd)
+	h.Set("timeout", hookSeconds)
 	e := NewObj()
 	if matcher != "" {
 		e.Set("matcher", matcher)
@@ -41,6 +46,12 @@ func claudeSettingsAdd(d *jdoc, bin string, ck *keySet) error {
 	if err := d.upsertElem([]string{"hooks", "SessionStart"}, claudeHookEntry("", hookCommand(bin, "claude-session-start")), isOurClaudeEntry, ck.add); err != nil {
 		return err
 	}
+	if err := d.upsertElem([]string{"hooks", "PostToolUseFailure"}, claudeHookEntry("Bash", hookCommand(bin, "claude-post-failure")), isOurClaudeEntry, ck.add); err != nil {
+		return err
+	}
+	if err := d.upsertElem([]string{"hooks", "UserPromptSubmit"}, claudeHookEntry("", hookCommand(bin, "claude-prompt")), isOurClaudeEntry, ck.add); err != nil {
+		return err
+	}
 	if env := d.at("env"); env == nil || func() bool { _, m := env.member("OCLUSO_AGENT"); return m == nil }() {
 		ck.add("env.OCLUSO_AGENT")
 		return d.setMember([]string{"env"}, "OCLUSO_AGENT", "claude-code", ck.add)
@@ -50,7 +61,7 @@ func claudeSettingsAdd(d *jdoc, bin string, ck *keySet) error {
 
 func claudeSettingsRemove(d *jdoc, ck *keySet) bool {
 	changed := false
-	for _, ev := range []string{"PreToolUse", "SessionStart"} {
+	for _, ev := range []string{"PreToolUse", "SessionStart", "PostToolUseFailure", "UserPromptSubmit"} {
 		removed, empty := d.removeElems([]string{"hooks", ev}, isOurClaudeEntry)
 		if removed {
 			changed = true
@@ -97,12 +108,18 @@ func codexHooksAdd(d *jdoc, bin string, ck *keySet) error {
 	if err := d.upsertElem([]string{"hooks", "PreToolUse"}, claudeHookEntry("^Bash$", hookCommand(bin, "codex-pre-tool-use")), isOurCodexEntry, ck.add); err != nil {
 		return err
 	}
-	return d.upsertElem([]string{"hooks", "SessionStart"}, claudeHookEntry("", hookCommand(bin, "codex-session-start")), isOurCodexEntry, ck.add)
+	if err := d.upsertElem([]string{"hooks", "SessionStart"}, claudeHookEntry("", hookCommand(bin, "codex-session-start")), isOurCodexEntry, ck.add); err != nil {
+		return err
+	}
+	if err := d.upsertElem([]string{"hooks", "PostToolUse"}, claudeHookEntry("^Bash$", hookCommand(bin, "codex-post-tool-use")), isOurCodexEntry, ck.add); err != nil {
+		return err
+	}
+	return d.upsertElem([]string{"hooks", "UserPromptSubmit"}, claudeHookEntry("", hookCommand(bin, "codex-prompt")), isOurCodexEntry, ck.add)
 }
 
 func codexHooksRemove(d *jdoc, ck *keySet) bool {
 	changed := false
-	for _, ev := range []string{"PreToolUse", "SessionStart"} {
+	for _, ev := range []string{"PreToolUse", "SessionStart", "PostToolUse", "UserPromptSubmit"} {
 		removed, empty := d.removeElems([]string{"hooks", ev}, isOurCodexEntry)
 		changed = changed || removed
 		if removed && empty && ck.has("hooks."+ev) {
@@ -130,38 +147,45 @@ func (d *jdoc) memberValue(path []string, key string) (any, bool) {
 	if m == nil {
 		return nil, false
 	}
-	v, err := ParseJSON([]byte(d.src[m.val.start:m.val.end]))
+	v, err := ParseJSON([]byte(d.plain()[m.val.start:m.val.end]))
 	return v, err == nil
 }
 
-func mcpAdd(d *jdoc, bin, agentName string, ck *keySet) (string, error) {
-	if existing, ok := d.memberValue([]string{"mcpServers"}, "ocluso"); ok && !isOurMCP(existing) {
+func mcpAdd(d *jdoc, kind, bin, agentName string, ck *keySet) (string, error) {
+	root := mcpRoot(kind, d)
+	existing, ok := d.memberValue([]string{root}, "ocluso")
+	if ok && !isOurMCP(existing) {
 		return "an MCP server named \"ocluso\" already exists; left unchanged", nil
 	}
 	s := NewObj()
-	if agentName == "claude-code" {
+	if agentName == "claude-code" || root == "servers" || kind == "json-mcp-copilot" {
 		s.Set("type", "stdio")
 	}
 	s.Set("command", bin)
 	s.Set("args", []any{"mcp"})
-	env := NewObj()
-	env.Set("OCLUSO_AGENT", agentName)
-	s.Set("env", env)
-	if existing, ok := d.memberValue([]string{"mcpServers"}, "ocluso"); ok &&
-		string(MarshalJSON(existing, "  ")) == string(MarshalJSON(s, "  ")) {
+	if agentName != "" { // otherwise the app says what it is called
+		env := NewObj()
+		env.Set("OCLUSO_AGENT", agentName)
+		s.Set("env", env)
+	}
+	if kind == "json-mcp-copilot" {
+		s.Set("tools", []any{"*"})
+	}
+	if ok && string(MarshalJSON(existing, "  ")) == string(MarshalJSON(s, "  ")) {
 		return "", nil
 	}
-	return "", d.setMember([]string{"mcpServers"}, "ocluso", s, ck.add)
+	return "", d.setMember([]string{root}, "ocluso", s, ck.add)
 }
 
-func mcpRemove(d *jdoc, ck *keySet) bool {
-	v, ok := d.memberValue([]string{"mcpServers"}, "ocluso")
+func mcpRemove(d *jdoc, kind string, ck *keySet) bool {
+	root := mcpRoot(kind, d)
+	v, ok := d.memberValue([]string{root}, "ocluso")
 	if !ok || !isOurMCP(v) {
 		return false
 	}
-	d.removeMember([]string{"mcpServers"}, "ocluso")
-	if d.isEmptyObj("mcpServers") && ck.has("mcpServers") {
-		d.removeMember(nil, "mcpServers")
+	d.removeMember([]string{root}, "ocluso")
+	if d.isEmptyObj(root) && ck.has(root) {
+		d.removeMember(nil, root)
 	}
 	return true
 }
@@ -180,18 +204,33 @@ func cursorHooksAdd(d *jdoc, bin string, ck *keySet) error {
 			return err
 		}
 	}
-	e := NewObj()
-	e.Set("command", hookCommand(bin, "cursor-before-shell"))
-	return d.upsertElem([]string{"hooks", "beforeShellExecution"}, e, isOurCursorHook, ck.add)
+	for _, h := range cursorEvents {
+		e := NewObj()
+		e.Set("command", hookCommand(bin, h[1]))
+		e.Set("timeout", hookSeconds)
+		if h[1] == "cursor-after-tool" {
+			e.Set("matcher", "Shell")
+		}
+		if err := d.upsertElem([]string{"hooks", h[0]}, e, isOurCursorHook, ck.add); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
+var cursorEvents = [][2]string{{"beforeShellExecution", "cursor-before-shell"}, {"beforeSubmitPrompt", "cursor-prompt"}, {"postToolUse", "cursor-after-tool"}, {"postToolUseFailure", "cursor-after-tool"}}
+
 func cursorHooksRemove(d *jdoc, ck *keySet) bool {
-	removed, empty := d.removeElems([]string{"hooks", "beforeShellExecution"}, isOurCursorHook)
-	if !removed {
-		return false
+	changed := false
+	for _, h := range cursorEvents {
+		removed, empty := d.removeElems([]string{"hooks", h[0]}, isOurCursorHook)
+		changed = changed || removed
+		if removed && empty && ck.has("hooks."+h[0]) {
+			d.removeMember([]string{"hooks"}, h[0])
+		}
 	}
-	if empty && ck.has("hooks.beforeShellExecution") {
-		d.removeMember([]string{"hooks"}, "beforeShellExecution")
+	if !changed {
+		return false
 	}
 	if d.isEmptyObj("hooks") && ck.has("hooks") {
 		d.removeMember(nil, "hooks")

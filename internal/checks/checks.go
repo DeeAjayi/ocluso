@@ -6,12 +6,16 @@ package checks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/DeeAjayi/ocluso/internal/dotenv"
@@ -119,7 +123,14 @@ func Run(ctx context.Context, t *store.Token, value string, e Env) Result {
 	}
 	secrets := []redact.Secret{{Name: t.Name, Value: value}}
 	var r Result
-	switch t.Provider {
+	if t.BaseURL != "" && t.Check == nil { // the provider must not get a company gateway's key
+		return Result{Status: "skipped", Message: "a key for " + t.BaseURL + ", which ocluso does not check"}
+	}
+	provider := t.Provider
+	if t.BaseURL != "" {
+		provider = "custom"
+	}
+	switch provider {
 	case "github":
 		r = github(ctx, t, value, e)
 	case "gitlab":
@@ -172,6 +183,30 @@ func api(t *store.Token) string {
 	return DefaultAPI(t.Provider)
 }
 
+// unreachable says in a few words that a provider was not reached. The address
+// itself stays out: it can hold a key.
+func unreachable(err error) error {
+	host := "the provider"
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if u, perr := url.Parse(ue.URL); perr == nil && u.Host != "" {
+			host = u.Hostname()
+		}
+		err = ue.Err
+	}
+	why := err.Error()
+	var dns *net.DNSError
+	switch {
+	case errors.As(err, &dns):
+		why = "its address was not found; are you online"
+	case errors.Is(err, context.DeadlineExceeded) || ue != nil && ue.Timeout():
+		why = "no answer"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		why = "connection refused"
+	}
+	return fmt.Errorf("could not reach %s: %s", host, strings.SplitN(why, "?", 2)[0])
+}
+
 func get(ctx context.Context, e Env, url string, headers map[string]string) (*http.Response, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -184,7 +219,7 @@ func get(ctx context.Context, e Env, url string, headers map[string]string) (*ht
 	resp, err := e.HTTP.Do(req)
 	if err != nil {
 		// Strip the URL's query (some APIs put keys there) from the error.
-		return nil, nil, fmt.Errorf("request failed: %s", strings.SplitN(err.Error(), "?", 2)[0])
+		return nil, nil, unreachable(err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

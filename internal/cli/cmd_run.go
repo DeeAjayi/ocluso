@@ -20,15 +20,24 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/clip"
 	"github.com/DeeAjayi/ocluso/internal/config"
 	"github.com/DeeAjayi/ocluso/internal/dotenv"
+	"github.com/DeeAjayi/ocluso/internal/policy"
 	"github.com/DeeAjayi/ocluso/internal/project"
 	"github.com/DeeAjayi/ocluso/internal/runner"
 	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
+// selfPath is the path written into shims, hooks and app settings.
 func selfPath() (string, error) {
-	if p := os.Getenv("OCLUSO_BIN"); p != "" {
+	if p := testBin(); p != "" {
 		return p, nil
 	}
+	return ownPath()
+}
+
+// ownPath goes by the running program only. Variables and PATH can come from a
+// repository (direnv, a project's agent settings), which must never decide
+// what every later `gh` starts.
+func ownPath() (string, error) {
 	p, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -36,15 +45,17 @@ func selfPath() (string, error) {
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		p = r
 	}
-	// Prefer the stable path on PATH (e.g. ~/.local/bin/ocluso symlink).
-	if lp, err := exec.LookPath("ocluso"); err == nil {
-		if r, err := filepath.EvalSymlinks(lp); err == nil && r == p {
-			if abs, err := filepath.Abs(lp); err == nil {
-				return abs, nil
-			}
+	if s := stablePath(p); s != p {
+		return s, nil
+	}
+	// A link in a usual folder outlives the versioned file it points at.
+	for _, d := range []string{filepath.Join(config.Home(), ".local", "bin"), filepath.Join(config.Home(), "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/bin"} {
+		l := filepath.Join(d, "ocluso")
+		if r, err := filepath.EvalSymlinks(l); err == nil && r == p {
+			return l, nil
 		}
 	}
-	return stablePath(p), nil
+	return p, nil
 }
 
 // stablePath turns Homebrew's versioned path, which an upgrade deletes, into
@@ -62,7 +73,7 @@ func stablePath(p string) string {
 }
 
 func (a *App) cmdRun(in []string) (int, error) {
-	p, err := parse(in, []spec{{"token", "t", kMulti}, {"env", "e", kMulti}, {"no-mask", "", kBool}, {"pty", "", kString}, {"no-project", "", kBool}, {"env-file", "", kString}, {"stand-in", "", kOpt}, {"clean-env", "", kBool}}, true)
+	p, err := parse(in, []spec{{"token", "t", kMulti}, {"env", "e", kMulti}, {"no-mask", "", kBool}, {"pty", "", kString}, {"no-project", "", kBool}, {"env-file", "", kString}, {"stand-in", "", kOpt}, {"clean-env", "", kBool}, {"outgoing", "", kString}, {"file", "", kString}}, true)
 	if err != nil {
 		return exitUsage, err
 	}
@@ -80,12 +91,30 @@ func (a *App) cmdRun(in []string) (int, error) {
 		if !a.stdinTTY() {
 			return exitErr, errors.New("--no-mask is only allowed in an interactive terminal")
 		}
+		if pol, _ := policy.Current(); pol.ForbidNoMask {
+			return exitErr, errors.New("--no-mask is not allowed" + pol.Ask())
+		}
+	}
+	if err := a.outgoingOption(p.str("outgoing")); err != nil {
+		return exitUsage, err
 	}
 	if p.has("no-project") && p.has("env-file") {
 		return exitUsage, usagef("--no-project ignores every env file, so it can't be combined with --env-file")
 	}
+	if p.has("file") {
+		if p.has("no-mask") {
+			return exitUsage, usagef("--file can't be combined with --no-mask")
+		}
+		if _, _, err := checkFileArgs(p.multi("file"), argv); err != nil {
+			return exitUsage, err
+		}
+	}
 	f, err := a.load()
 	if err != nil {
+		return exitErr, err
+	}
+	a.askFor = strings.Join(argv, " ")
+	if err := a.kubeGate(f, argv); err != nil {
 		return exitErr, err
 	}
 	names := p.multi("token")
@@ -125,6 +154,7 @@ func (a *App) cmdRun(in []string) (int, error) {
 		for _, n := range env.ignored {
 			a.eprintf("ocluso: warning: %s\n", n)
 		}
+		a.addLinks(f, &env, "", argv, "run", strings.Join(argv, " "))
 	}
 	var sel selection
 	if explicit {
@@ -153,10 +183,10 @@ func (a *App) cmdRun(in []string) (int, error) {
 		if gate.blocked() {
 			a.denyProject(gate, "run", strings.Join(argv, " "), "")
 		}
-		if len(names)+len(env.refs)+len(env.open) == 0 && (gate.blocked() || len(env.blocked) > 0) {
+		if len(names)+len(env.refs)+len(env.open) == 0 && !p.has("file") && (gate.blocked() || len(env.blocked) > 0) {
 			return exitErr, exitError{exitErr, "ocluso: nothing to inject, so the command was not run (pass -t NAME to choose tokens yourself)"}
 		}
-		if len(names)+len(env.refs)+len(env.open) == 0 {
+		if len(names)+len(env.refs)+len(env.open) == 0 && !p.has("file") {
 			return exitUsage, usagef("no tokens selected: pass -t NAME, bind tokens to %s (ocluso edit NAME --for %s), declare them in %s, or refer to them in .env (ocluso dotenv)",
 				filepath.Base(argv[0]), filepath.Base(argv[0]), project.FileName)
 		}
@@ -171,13 +201,17 @@ func (a *App) cmdRun(in []string) (int, error) {
 	if err != nil {
 		return exitErr, err
 	}
+	files, err := a.fillFiles(f, p.multi("file"), argv)
+	if err != nil {
+		return exitErr, err
+	}
 	only := strings.FieldsFunc(strings.Join(p.multi("stand-in"), ","), func(c rune) bool { return c == ',' })
 	for _, n := range only {
 		if !contains(r.names, n) {
 			return exitErr, fmt.Errorf("--stand-in names %s, which this command does not get; add -t %s", printable(n), printable(n))
 		}
 	}
-	done, err := a.useStandIns(f, r, argv, func(n string) bool { return p.has("stand-in") && (len(only) == 0 || contains(only, n)) })
+	done, err := a.useStandIns(f, r, argv, p.str("outgoing"), func(n string) bool { return p.has("stand-in") && (len(only) == 0 || contains(only, n)) })
 	if err != nil {
 		return exitErr, fmt.Errorf("not run: %w", err)
 	}
@@ -185,6 +219,18 @@ func (a *App) cmdRun(in []string) (int, error) {
 	if r.standIn && p.has("no-mask") {
 		return exitErr, errors.New("not run: a stand-in needs ocluso to stay in between, so it can't be combined with --no-mask")
 	}
+	if err := files.keepStandIns(r, p.has("stand-in") && len(only) == 0); err != nil {
+		return exitErr, fmt.Errorf("not run: %w", err)
+	}
+	fromFiles := append(given(r, env.links), files.names...)
+	if err := a.dataGate(argv, fromFiles); err != nil {
+		return exitErr, err
+	}
+	r.add(files.names, files.secrets)
+	for v, path := range files.env {
+		r.env[v] = path
+	}
+	argv = files.argv
 	pty := p.str("pty")
 	if pty == "" {
 		pty = "auto"
@@ -203,10 +249,23 @@ func (a *App) cmdRun(in []string) (int, error) {
 		base = cleanEnv(os.Environ())
 	}
 	code, err := runner.Run(argv, runner.Options{Hidden: &hidden, Base: base, Env: r.env, Secrets: r.secrets, Mask: !p.has("no-mask"),
-		PTY: pty, ExcludePathDir: config.ShimDir(), Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr})
+		PTY: pty, ExcludePathDir: config.ShimDir(), Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr, Pipes: files.pipes})
+	if err == nil {
+		files.explain(a, code)
+	}
 	a.audit(audit.Entry{ID: id, Event: "end", Via: "run", Tokens: r.names, Command: strings.Join(argv, " "),
 		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load()}, r.secrets...)
 	return code, err
+}
+
+// given returns the tokens of names that r really holds.
+func given(r *resolved, names []string) (out []string) {
+	for _, n := range names {
+		if contains(r.names, n) && !contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // cleanEnv keeps what programs need to run at all, and nothing that could be a
@@ -244,6 +303,16 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 	cmd := in[0]
 	if strings.Contains(cmd, "/") { // shims pass a bare name; a path could be any program called "gh"
 		return exitUsage, usagef("shim-exec takes a command name, not a path")
+	}
+	a.askFor = strings.Join(in, " ")
+	if a.Agent { // first, so that no variable skips it
+		f, err := a.load()
+		if err == nil {
+			err = a.kubeGate(f, in)
+		}
+		if err != nil {
+			return exitErr, err
+		}
 	}
 	if os.Getenv(awsprofile.NoInjectEnv) != "" {
 		return runner.Run(in, runner.Options{ExcludePathDir: config.ShimDir(), PTY: "auto", Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr})
@@ -337,6 +406,18 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 			}
 		}
 	}
+	// What a config file is linked for reaches its own program, installs included:
+	// npm can't fetch a private package without its registry's key.
+	linked := f != nil && a.addLinks(f, &env, filepath.Base(cmd), in[1:], "shim", strings.Join(in, " "))
+	outer := outerRefs()
+	for _, v := range env.drop {
+		if outer[v] != "" && env.refs[v] == "" {
+			if opts.Env == nil {
+				opts.Env = map[string]string{}
+			}
+			opts.Env[v] = runner.Unset
+		}
+	}
 	for v := range env.refs {
 		delete(opts.Env, v) // addEnvRefs sees to an outer value
 	}
@@ -350,12 +431,12 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 		if err != nil {
 			a.eprintf("ocluso: warning: %v\n", err)
 		} else {
-			if useEnv {
+			if useEnv || linked {
 				if err := a.addEnvRefs(f, r, env, false, true, filepath.Base(cmd)); err != nil {
 					return exitErr, err
 				}
 			}
-			done, err := a.useStandIns(f, r, in, nil)
+			done, err := a.useStandIns(f, r, in, "", nil)
 			if err != nil {
 				before := len(r.names)
 				dropStandIns(f, r)
@@ -376,8 +457,13 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 				opts.Env[v] = x
 			}
 			if len(r.names) > 0 {
-				opts.Secrets, opts.Mask = r.secrets, true
+				opts.Secrets, opts.Mask, opts.RawStdout = r.secrets, true, a.kubeHelper(f, in)
 				injected = r.names
+			}
+			if l := given(r, env.links); len(l) > 0 {
+				if err := a.dataGate(in, l); err != nil {
+					return exitErr, err
+				}
 			}
 		}
 	}
@@ -422,7 +508,7 @@ func (a *App) cmdCopy(in []string) error {
 	}
 	t := f.Get(p.pos[0])
 	if t == nil {
-		return fmt.Errorf("unknown token %s", p.pos[0])
+		return noToken(f, p.pos[0])
 	}
 	kr, err := a.keyring()
 	if err != nil {
@@ -431,9 +517,15 @@ func (a *App) cmdCopy(in []string) error {
 	if t.AWSProfile != "" {
 		return fmt.Errorf("%s has no stored value to copy", t.Name)
 	}
+	if err := copyRefused(t, ""); err != nil {
+		return err
+	}
 	v, err := kr.Fetch(t.Name)
 	if err != nil {
 		return fmt.Errorf("cannot read %s from %s: %w", t.Name, storeLabel(kr.StoreName(t.Name)), err)
+	}
+	if err := copyRefused(t, v); err != nil {
+		return err
 	}
 	if err := clip.Set(v); err != nil {
 		return err

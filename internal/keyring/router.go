@@ -10,6 +10,8 @@ import (
 // Router sends each token to the store that holds it, so tokens in the OS
 // keychain and in 1Password can coexist (and be migrated one by one).
 type Router struct {
+	// Fetched, if set, is told each value read from another secret manager.
+	Fetched func(name, value string)
 	// NewName is where new tokens go (settings), Legacy where tokens with no
 	// recorded store live (the platform keychain).
 	NewName, Legacy string
@@ -76,6 +78,9 @@ func (r *Router) Set(name, value string) error {
 // ask the user to approve or sign in.
 type external interface{ External() string }
 
+// asks is a store of ours that prompts for every single read.
+type asks interface{ Asks() string }
+
 // IsExternal returns the name of the secret manager behind b, or "".
 func IsExternal(b Backend) string {
 	if x, ok := b.(external); ok {
@@ -86,9 +91,15 @@ func IsExternal(b Backend) string {
 
 // ErrNotRead means a value was left alone because reading it could have
 // prompted the user.
-type ErrNotRead struct{ Store string }
+type ErrNotRead struct {
+	Store string
+	Why   string // if set, the whole message
+}
 
 func (e ErrNotRead) Error() string {
+	if e.Why != "" {
+		return e.Why
+	}
 	return "kept in " + e.Store + ", which is not read in the background (nobody may be there to approve it)"
 }
 
@@ -100,10 +111,13 @@ func (r *Router) Get(name string) (string, error) {
 		return "", err
 	}
 	if s := IsExternal(b); s != "" {
-		return "", ErrNotRead{s}
+		return "", ErrNotRead{Store: s}
+	}
+	if x, ok := b.(asks); ok { // even with the user there: comparing is not worth a prompt
+		return "", ErrNotRead{Store: x.Asks(), Why: "needs " + x.Asks() + " each time, so it was not read"}
 	}
 	if r.Background && !Quiet(r.StoreName(name)) {
-		return "", ErrNotRead{b.Description()}
+		return "", ErrNotRead{Store: b.Description()}
 	}
 	return b.Get(name)
 }
@@ -117,7 +131,11 @@ func (r *Router) Fetch(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return b.Get(name)
+	v, err := b.Get(name)
+	if err == nil && r.Fetched != nil && (IsExternal(b) != "" || r.StoreName(name) == OnePasswordName) {
+		r.Fetched(name, v)
+	}
+	return v, err
 }
 
 func (r *Router) Delete(name string) error {

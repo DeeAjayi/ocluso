@@ -304,7 +304,7 @@ func (a *App) cmdUse(in []string) error {
 		}
 		t := f.Get(to)
 		if t == nil {
-			return fmt.Errorf("no token called %s; add it first: ocluso add %s", to, to)
+			return noToken(f, to)
 		}
 		usual := findToken(f, from)
 		if usual == nil && !store.ValidEnvName(from) {

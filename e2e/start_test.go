@@ -93,7 +93,7 @@ echo "GITHUB_TOKEN:$(w "$GITHUB_TOKEN") GH_TOKEN:$(w "$GH_TOKEN")"
 	_, errb, code := in(sub, []string{"CLAUDECODE=1"}, "use", "GITHUB_TOKEN=github-client")
 	must(t, code != 0, "agent: %s", errb)
 	_, errb, code = in(sub, nil, "use", "GITHUB_TOKEN=nope")
-	must(t, code != 0 && strings.Contains(errb, "no token called nope"), "unknown: %s", errb)
+	must(t, code != 0 && strings.Contains(errb, "unknown token nope"), "unknown: %s", errb)
 	out, errb, code := in(sub, nil, "use", "GITHUB_TOKEN=github-client") // from a subfolder: applies to the repo
 	must(t, code == 0 && strings.Contains(out, "GITHUB_TOKEN = github-client"), "use: %s %s", out, errb)
 

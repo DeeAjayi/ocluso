@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestWorkDir(t *testing.T) {
 	t.Setenv("COMPOSE_FILE", "")
+	dir := t.TempDir() // its own repository, wherever the tests run
+	os.Mkdir(filepath.Join(dir, ".git"), 0o755)
+	os.Mkdir(filepath.Join(dir, "x"), 0o755)
+	t.Chdir(dir)
 	here := physical(".")
 	other := filepath.Join(here, "x")
 	for _, c := range []struct {

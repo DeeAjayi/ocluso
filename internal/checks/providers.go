@@ -188,7 +188,7 @@ func generic(ctx context.Context, p *Provider, t *store.Token, value string, e E
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse } // never forward the token
 	resp, err := client.Do(req)
 	if err != nil {
-		return Result{Status: "error", Message: fmt.Sprintf("request failed: %s", strings.SplitN(err.Error(), "?", 2)[0])}
+		return Result{Status: "error", Message: unreachable(err).Error()}
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

@@ -14,6 +14,15 @@ VERSION=$(git describe --tags --always 2>/dev/null || echo 0.1.0)
 go build -trimpath -ldflags "-s -w -X github.com/DeeAjayi/ocluso/internal/cli.Version=$VERSION" -o build/ocluso ./cmd/ocluso
 install -m 0755 build/ocluso "$PREFIX/bin/ocluso"
 echo "installed $PREFIX/bin/ocluso"
+if [ "$(uname -s)" = Darwin ]; then
+  # For keys added with --touch-id. An existing helper is kept if this fails.
+  if command -v swiftc >/dev/null 2>&1 && touchid/build.sh build/ocluso-touch-id >/dev/null; then
+    install -m 0755 build/ocluso-touch-id "$PREFIX/bin/ocluso-touch-id"
+  else
+    echo "swiftc not found: keys can't ask for Touch ID (xcode-select --install)" >&2
+  fi
+fi
+mkdir -p "$PREFIX/share/man/man1" && "$PREFIX/bin/ocluso" help --man > "$PREFIX/share/man/man1/ocluso.1"
 if [ "$GUI" = 1 ]; then
   if command -v swiftc >/dev/null 2>&1; then
     gui/build-app.sh build/ocluso

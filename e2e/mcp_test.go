@@ -279,7 +279,7 @@ func TestMCPRemindersProjectAndChecks(t *testing.T) {
 	step(44, "set_reminder", map[string]any{"name": "VENDOR", "rotate_every_days": 30}, "ok")
 	step(45, "set_reminder", map[string]any{"name": "VENDOR", "warn_days": 3}, "rejected") // narrower window = weaker
 	step(46, "set_reminder", map[string]any{"name": "VENDOR", "warn_days": 30}, "ok")
-	out, _, _ := s.tw("", nil, "list")
+	out, _, _ := s.tw("", nil, "list", "--all")
 	must(t, strings.Contains(out, "2027-03-01") && strings.Contains(out, "/30d"), "reminders not applied: %s", out)
 
 	repo := filepath.Join(s.root, "svc")

@@ -1,10 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -46,14 +48,34 @@ func (f *File) ensureKey() {
 	}
 }
 
+// Seen reports whether v is the value noted last, or can't be told apart.
+func (f *File) Seen(t *Token, v string) bool {
+	if len(v) < 20 || !strings.ContainsAny(v, "0123456789") {
+		return t.LastPrint == ordinary
+	}
+	p := f.fingerprint(v)
+	return p != "" && p == t.LastPrint
+}
+
+// ordinary as a LastPrint means: seen, and too short or simple to look for.
+const ordinary = "-"
+
+// Remember notes v as t's value, for recognising it without reading it again.
+func (f *File) Remember(t *Token, v string) {
+	f.ensureKey()
+	if t.LastPrint = f.fingerprint(v); t.LastPrint == "" {
+		t.LastPrint = ordinary
+	}
+}
+
 // Note records v as the value t has now in another secret manager. changed
 // reports whether it differs from the one noted before; known is false if
 // that can't be told.
 func (f *File) Note(t *Token, v string, now time.Time) (changed, known bool) {
 	f.ensureKey()
 	old := t.LastPrint
-	t.LastPrint = f.fingerprint(v)
-	if old == "" || t.LastPrint == "" {
+	f.Remember(t, v)
+	if old == "" || old == ordinary || t.LastPrint == ordinary {
 		return false, false
 	}
 	if old == t.LastPrint {
@@ -62,6 +84,53 @@ func (f *File) Note(t *Token, v string, now time.Time) (changed, known bool) {
 	f.Unretire(v)
 	t.retire(old, now)
 	return true, true
+}
+
+// Locked finds the Touch ID token whose value is v, without asking for it.
+func (f *File) Locked(v string) *Token {
+	p := f.fingerprint(v)
+	for _, t := range f.Tokens {
+		if p != "" && t.Store == "touch-id" && t.LastPrint == p {
+			return t
+		}
+	}
+	return nil
+}
+
+var wordRe = regexp.MustCompile(`[A-Za-z0-9_.+/=~@%:!$&*-]{20,400}`)
+
+// Printed finds values of keys that are kept behind Touch ID or in another
+// manager, by their fingerprint: start, end and name of each.
+func (f *File) Printed(b []byte, found func(start, end int, name string)) {
+	names := map[string]string{}
+	for _, t := range f.Tokens {
+		if t.LastPrint != "" && t.LastPrint != ordinary {
+			names[t.LastPrint] = t.Name
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	for _, m := range wordRe.FindAllIndex(b, -1) {
+		w := b[m[0]:m[1]]
+		if !bytes.ContainsAny(w, "0123456789") {
+			continue
+		}
+		// The word itself, after NAME= or user:, and before a full stop.
+		for _, from := range []int{0, bytes.IndexByte(w, '=') + 1, bytes.LastIndexByte(w, ':') + 1} {
+			for _, to := range []int{len(w), len(bytes.TrimRight(w, ".:!,"))} {
+				if from < to {
+					if n := names[f.fingerprint(string(w[from:to]))]; n != "" {
+						found(m[0]+from, m[0]+to, n)
+						from = len(w)
+					}
+				}
+			}
+			if from == len(w) {
+				break
+			}
+		}
+	}
 }
 
 func (t *Token) retire(p string, now time.Time) {

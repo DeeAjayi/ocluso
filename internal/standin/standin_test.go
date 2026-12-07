@@ -45,6 +45,8 @@ func cert(t *testing.T, hosts ...string) (tls.Certificate, *x509.CertPool, []byt
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}, pool, p
 }
 
+var testOptions Options
+
 // start runs a fake provider and a listener in front of it.
 func start(t *testing.T, provider string, h http.HandlerFunc) (*Server, string) {
 	t.Helper()
@@ -56,7 +58,7 @@ func start(t *testing.T, provider string, h http.HandlerFunc) (*Server, string) 
 	up.StartTLS()
 	testUpstream = func() (string, *x509.CertPool) { return up.Listener.Addr().String(), pool }
 	testProxyOff = true
-	s, err := Start(p, []Key{{"K", real}})
+	s, err := Start(p, []Key{{"K", real}}, testOptions)
 	if err != nil {
 		t.Fatal(err)
 	}

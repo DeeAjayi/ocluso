@@ -138,8 +138,8 @@ func exampleText(src, cur *dotenv.File, from map[string]string) (text string, ch
 		}
 	}
 	if cur == nil {
-		cur = &dotenv.File{Src: "# Copy this to .env. ocluso fills in the ocluso:// lines: `ocluso trust`, then\n" +
-			"# `ocluso add NAME` for each key you don't have yet, and start the app with `ocluso run -- COMMAND`.\n"}
+		cur = &dotenv.File{Src: "# The keys this project needs, without their values. To set them up, safely also with AI agents:\n" +
+			"#   brew install deeajayi/tap/ocluso && ocluso      (https://github.com/DeeAjayi/ocluso)\n"}
 	}
 	have, set := map[string]bool{}, map[int]string{}
 	look = newClassifier(&store.File{}, cur, nil).look

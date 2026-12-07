@@ -31,7 +31,7 @@ import (
 )
 
 // Components that can be set up.
-var Components = []string{"shell", "claude", "codex", "cursor"}
+var Components = []string{"shell", "claude", "codex", "cursor", "claude-desktop", "gemini", "windsurf", "vscode"}
 
 // Options for planning.
 type Options struct {
@@ -108,6 +108,12 @@ func (t target) what() string {
 		if base == "SKILL.md" {
 			return "ocluso skill for Claude Code"
 		}
+		if base == "ocluso.json" {
+			return "guard hook"
+		}
+		if base == "ocluso.instructions.md" {
+			return "instructions for the agent"
+		}
 		return "shell integration script (shims on PATH, agent guards)"
 	case "block-sh":
 		if base == "config.toml" {
@@ -118,10 +124,13 @@ func (t target) what() string {
 		return "instructions for the agent"
 	case "json-claude-settings", "json-codex-hooks":
 		return "guard and session-start hooks"
-	case "json-mcp":
-		return "MCP server entry"
-	case "json-cursor-hooks":
+	case "json-gemini":
+		return "MCP server entry and guard hook"
+	case "json-cursor-hooks", "json-devin-hooks":
 		return "guard hook"
+	}
+	if strings.HasPrefix(t.kind, "json-mcp") {
+		return "MCP server entry"
 	}
 	return "ocluso configuration"
 }
@@ -167,12 +176,16 @@ func Detected(o Options) map[string]bool {
 		_, err := exec.LookPath(bin)
 		return err == nil
 	}
-	return map[string]bool{
+	out := map[string]bool{
 		"shell":  true,
 		"claude": has(".claude", "claude"),
 		"codex":  has(".codex", "codex"),
 		"cursor": has(".cursor", "cursor"),
 	}
+	for _, id := range Components[4:] {
+		out[id] = o.moreDetected(id)
+	}
+	return out
 }
 
 func (o Options) wanted() map[string]bool {
@@ -190,7 +203,7 @@ func (o Options) wanted() map[string]bool {
 type target struct {
 	component string
 	path      string
-	kind      string // owned | block-sh | block-md | json-claude-settings | json-codex-hooks | json-mcp | json-cursor-hooks
+	kind      string // owned | block-sh | block-md | json-claude-settings | json-codex-hooks | json-mcp… | json-cursor-hooks | json-gemini | json-devin-hooks
 	owned     string // content for owned files
 	body      string // block body
 	mcpEnv    string // agent name for MCP env
@@ -257,12 +270,13 @@ func (o Options) targets(component string) []target {
 			{component, H(".cursor", "hooks.json"), "json-cursor-hooks", "", "", ""},
 		}
 	}
-	return nil
+	return o.moreTargets(component)
 }
 
+// Codex gives a tool 60 seconds by default; the user needs longer to make a key.
 func codexTOML(bin string) string {
 	b, _ := json.Marshal(bin)
-	return "[mcp_servers.ocluso]\ncommand = " + string(b) + "\nargs = [\"mcp\"]\nenv = { OCLUSO_AGENT = \"codex\" }"
+	return "[mcp_servers.ocluso]\ncommand = " + string(b) + "\nargs = [\"mcp\"]\nenv = { OCLUSO_AGENT = \"codex\" }\ntool_timeout_sec = 360"
 }
 
 // PlanSetup computes the changes `ocluso setup` would make.
@@ -272,46 +286,71 @@ func PlanSetup(o Options) ([]Change, error) {
 		return nil, err
 	}
 	want := o.wanted()
-	var changes []Change
+	var ts []target
 	for _, comp := range Components {
-		if !want[comp] {
+		if want[comp] {
+			ts = append(ts, o.targets(comp)...)
+		}
+	}
+	if man != nil && len(o.Only) == 0 { // files added with `mcp add --file`: keep the entry current
+		for _, p := range sortedFiles(man) {
+			if c, _, _ := readFile(p); man.Files[p].Component == "mcp" && strings.Contains(c, `"ocluso"`) {
+				ts = append(ts, target{"mcp", p, man.Files[p].Kind, "", "", ""})
+			}
+		}
+	}
+	return o.plan(ts)
+}
+
+func sortedFiles(man *Manifest) []string {
+	var out []string
+	for p := range man.Files {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (o Options) plan(ts []target) ([]Change, error) {
+	man, err := LoadManifest(o)
+	if err != nil {
+		return nil, err
+	}
+	var changes []Change
+	for _, t := range ts {
+		before, existed, err := readFile(t.path)
+		if err != nil {
+			return nil, err
+		}
+		var prev *FileRecord
+		if man != nil {
+			prev = man.Files[t.path]
+		}
+		rec := &FileRecord{Component: t.component, Kind: t.kind, Created: !existed}
+		if prev != nil {
+			rec.Created, rec.Sep, rec.CreatedKeys, rec.CreatedDirs = prev.Created, prev.Sep, prev.CreatedKeys, prev.CreatedDirs
+			// The original backup stays valid only if the file is exactly as we left it.
+			if sha(before) == prev.AfterSHA {
+				rec.Backup = prev.Backup
+			}
+		}
+		after, note, err := o.applyTarget(t, before, existed, rec)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", t.path, err)
+		}
+		if after == before && existed {
 			continue
 		}
-		for _, t := range o.targets(comp) {
-			before, existed, err := readFile(t.path)
-			if err != nil {
-				return nil, err
-			}
-			var prev *FileRecord
-			if man != nil {
-				prev = man.Files[t.path]
-			}
-			rec := &FileRecord{Component: comp, Kind: t.kind, Created: !existed}
-			if prev != nil {
-				rec.Created, rec.Sep, rec.CreatedKeys, rec.CreatedDirs = prev.Created, prev.Sep, prev.CreatedKeys, prev.CreatedDirs
-				// The original backup stays valid only if the file is exactly as we left it.
-				if sha(before) == prev.AfterSHA {
-					rec.Backup = prev.Backup
-				}
-			}
-			after, note, err := o.applyTarget(t, before, existed, rec)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", t.path, err)
-			}
-			if after == before && existed {
-				continue
-			}
-			action := "modify"
-			if !existed {
-				action = "create"
-				rec.CreatedDirs = missingDirs(filepath.Dir(t.path), o.Home)
-			}
-			ch := Change{Path: t.path, Component: comp, Action: action,
-				Diff: unifiedDiff(o.rel(t.path), before, after, existed), Note: note,
-				before: before, after: after, existed: existed, rec: rec}
-			o.describe(&ch, t)
-			changes = append(changes, ch)
+		action := "modify"
+		if !existed {
+			action = "create"
+			rec.CreatedDirs = missingDirs(filepath.Dir(t.path), o.Home)
 		}
+		ch := Change{Path: t.path, Component: t.component, Action: action,
+			Diff: unifiedDiff(o.rel(t.path), before, after, existed), Note: note,
+			before: before, after: after, existed: existed, rec: rec}
+		o.describe(&ch, t)
+		changes = append(changes, ch)
 	}
 	return changes, nil
 }
@@ -350,15 +389,22 @@ func (o Options) applyTarget(t target, before string, existed bool, rec *FileRec
 			}
 		}
 		after, sep := upsertBlock(before, m, t.body)
+		if filepath.Base(t.path) == "global_rules.md" && len([]rune(after)) > windsurfRules {
+			return before, "your global rules are nearly at Windsurf's limit, so ocluso added nothing to them", nil
+		}
 		if sep != "" || rec.Sep == "" && !strings.Contains(before, "ocluso >>>") {
 			rec.Sep = sep
 		}
 		return after, "", nil
 	}
 	// JSON kinds: byte-exact splicing, the rest of the file is untouched.
-	d, err := newJdoc(before)
+	parse := newJdoc
+	if looseKind(t.kind) {
+		parse = newLooseJdoc
+	}
+	d, err := parse(before)
 	if err != nil {
-		return "", "", fmt.Errorf("not valid JSON (%v); fix it or run setup with --only to skip this agent", err)
+		return "", "", fmt.Errorf("not valid JSON (%v); fix that first", err)
 	}
 	ck := newKeySet(rec.CreatedKeys)
 	var note string
@@ -369,10 +415,16 @@ func (o Options) applyTarget(t target, before string, existed bool, rec *FileRec
 		if err = codexHooksAdd(d, o.Bin, ck); err == nil && d.src != before {
 			note = "Codex skips new hooks until you approve them: run /hooks in Codex"
 		}
-	case "json-mcp":
-		note, err = mcpAdd(d, o.Bin, t.mcpEnv, ck)
 	case "json-cursor-hooks":
 		err = cursorHooksAdd(d, o.Bin, ck)
+	case "json-devin-hooks":
+		err = hooksAdd(d, t.kind, o.Bin, ck)
+	case "json-gemini":
+		if note, err = mcpAdd(d, t.kind, o.Bin, t.mcpEnv, ck); err == nil {
+			err = hooksAdd(d, t.kind, o.Bin, ck)
+		}
+	default:
+		note, err = mcpAdd(d, t.kind, o.Bin, t.mcpEnv, ck)
 	}
 	if err != nil {
 		return "", "", err
@@ -424,9 +476,16 @@ func PlanTeardown(o Options) ([]Change, error) {
 			}
 		}
 	}
+	only := map[string]bool{}
+	for _, c := range o.Only {
+		only[c] = true
+	}
 	var changes []Change
 	for _, p := range order {
 		c := cands[p]
+		if len(only) > 0 && !only[c.t.component] {
+			continue
+		}
 		before, existed, err := readFile(p)
 		if err != nil {
 			return nil, err
@@ -493,7 +552,11 @@ func (o Options) revertTarget(t target, rec *FileRecord, before string) (after s
 		}
 		return out, false, "modify", nil
 	}
-	d, perr := newJdoc(before)
+	parse := newJdoc
+	if looseKind(t.kind) {
+		parse = newLooseJdoc
+	}
+	d, perr := parse(before)
 	if perr != nil {
 		return before, false, "", nil // not ours to fix
 	}
@@ -507,10 +570,17 @@ func (o Options) revertTarget(t target, rec *FileRecord, before string) (after s
 		changed = claudeSettingsRemove(d, ck)
 	case "json-codex-hooks":
 		changed = codexHooksRemove(d, ck)
-	case "json-mcp":
-		changed = mcpRemove(d, ck)
 	case "json-cursor-hooks":
 		changed = cursorHooksRemove(d, ck)
+	case "json-devin-hooks":
+		changed = hooksRemove(d, t.kind, ck)
+	case "json-gemini":
+		changed = hooksRemove(d, t.kind, ck)
+		changed = mcpRemove(d, t.kind, ck) || changed
+	default:
+		if strings.HasPrefix(t.kind, "json-mcp") {
+			changed = mcpRemove(d, t.kind, ck)
+		}
 	}
 	if !changed {
 		return before, false, "", nil
@@ -531,6 +601,13 @@ func Apply(o Options, changes []Change, isSetup bool) error {
 	if man == nil {
 		man = &Manifest{Version: 1, Files: map[string]*FileRecord{}}
 	}
+	// Apps write some of these files themselves, and the user may have taken a
+	// while to answer.
+	for _, c := range changes {
+		if now, ok, err := readFile(c.Path); err != nil || ok != c.existed || now != c.before {
+			return fmt.Errorf("%s changed in the meantime; nothing was written, run it again", c.Path)
+		}
+	}
 	stamp := o.Now.UTC().Format("20060102T150405Z")
 	var createdDirs []string
 	for _, c := range changes {
@@ -538,7 +615,8 @@ func Apply(o Options, changes []Change, isSetup bool) error {
 			if c.existed && c.rec.Backup == "" && !c.rec.Created {
 				// Back up the pre-ocluso content (only if it has none of our changes).
 				if !strings.Contains(c.before, "ocluso >>>") && !strings.Contains(c.before, " hook claude-") &&
-					!strings.Contains(c.before, " hook codex-") && !strings.Contains(c.before, " hook cursor-") && !strings.Contains(c.before, `"ocluso"`) {
+					!strings.Contains(c.before, " hook codex-") && !strings.Contains(c.before, " hook cursor-") &&
+					!strings.Contains(c.before, " hook gemini-") && !strings.Contains(c.before, " hook devin-") && !strings.Contains(c.before, `"ocluso"`) {
 					bp := filepath.Join(o.ConfigDir, "backups", stamp, strings.TrimPrefix(strings.ReplaceAll(o.rel(c.Path), "/", "__"), "~__"))
 					if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
 						return err
@@ -572,6 +650,13 @@ func Apply(o Options, changes []Change, isSetup bool) error {
 			return err
 		}
 		delete(man.Files, c.Path)
+	}
+	if !isSetup && len(o.Only) > 0 && len(man.Files) > 0 { // part of it stays
+		b, _ := json.MarshalIndent(man, "", "  ")
+		for _, d := range createdDirs {
+			os.Remove(d)
+		}
+		return writeAtomic(o.manifestPath(), string(b)+"\n", true)
 	}
 	if !isSetup {
 		os.Remove(filepath.Join(o.ConfigDir, "shell", "scrub"))

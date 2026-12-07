@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DeeAjayi/ocluso/internal/audit"
@@ -17,6 +18,7 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/rcscan"
 	"github.com/DeeAjayi/ocluso/internal/redact"
 	"github.com/DeeAjayi/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/touchid"
 )
 
 // exitNotChecked is for a check that could not run. The git hook lets the
@@ -56,9 +58,10 @@ func (a *App) cmdCommitCheck(in []string) error {
 		skipped = append(skipped, "your stored keys: "+err.Error())
 		f = &store.File{}
 	}
-	secrets, names, unread := a.quietSecrets(f, p.has("quiet"))
-	skipped = append(skipped, unread...)
-	finder := commitcheck.NewFinder(secrets)
+	q := a.quietSecrets(f, quietWait)
+	secrets, names := q.secrets, q.names
+	skipped = append(skipped, q.skipped(p.has("quiet"))...)
+	finder := commitcheck.NewFinder(commitcheck.Lines(secrets))
 	scan, partial, err := git.Staged(finder, func(v string) string {
 		if t, _ := f.Retired(v); t != nil {
 			return t.Name
@@ -164,82 +167,92 @@ func shorten(l []string, n int) string {
 	return fmt.Sprintf("%s and %d more", strings.Join(l[:n], ", "), len(l)-n)
 }
 
+// quiet is what could be read without asking the user.
+type quiet struct {
+	secrets []redact.Secret
+	names   []string
+	failed  []string            // the keychain gave no value
+	slow    bool                // because it did not answer
+	plain   []string            // too short or too ordinary to search for
+	asking  map[string][]string // store -> tokens it would ask for
+}
+
 // quietSecrets reads the stored values worth searching for, from stores that
-// never ask the user. brief leaves out what is no news at every commit.
-func (a *App) quietSecrets(f *store.File, brief bool) (secrets []redact.Secret, names, skipped []string) {
+// never ask the user, for at most wait.
+func (a *App) quietSecrets(f *store.File, wait time.Duration) quiet {
+	q := quiet{asking: map[string][]string{}}
 	kr, err := a.keyring()
 	if err != nil {
-		return nil, nil, nil // the metadata can't be read; the caller says so
-	}
-	type answer struct {
-		name, value string
-		err         error
+		return q // the metadata can't be read; the caller says so
 	}
 	var ask []string
-	asking := map[string][]string{} // store -> tokens
 	for _, t := range f.Tokens {
 		if t.AWSProfile != "" {
 			continue // nothing is stored
 		}
 		if s := kr.StoreName(t.Name); !keyring.Quiet(s) {
-			asking[s] = append(asking[s], t.Name)
+			q.asking[s] = append(q.asking[s], t.Name)
 			continue
 		}
 		ask = append(ask, t.Name)
 	}
-	answers := make(chan answer, len(ask))
+	values, errs := make([]string, len(ask)), make([]error, len(ask))
+	end := time.Now().Add(wait)
 	slots := make(chan struct{}, 8)
-	for _, n := range ask {
+	var wg sync.WaitGroup
+	for i, n := range ask {
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			slots <- struct{}{}
-			v, err := kr.Get(n)
-			<-slots
-			answers <- answer{n, v, err}
+			defer func() { <-slots }()
+			left := time.Until(end)
+			b, err := kr.For(n)
+			if err == nil && left <= 0 {
+				err = keyring.ErrSlow
+			}
+			if err == nil {
+				values[i], err = keyring.GetWithin(b, n, left)
+			}
+			errs[i] = err
 		}()
 	}
-	waiting := map[string]bool{}
-	for _, n := range ask {
-		waiting[n] = true
-	}
-	var failed, plain []string
-	late := time.After(quietWait)
-	for len(waiting) > 0 {
-		select {
-		case r := <-answers:
-			delete(waiting, r.name)
-			switch {
-			case r.err != nil:
-				failed = append(failed, r.name)
-			case rcscan.Searchable(r.value):
-				secrets = append(secrets, redact.Secret{Name: r.name, Value: r.value})
-				names = append(names, r.name)
-			default:
-				plain = append(plain, r.name)
-			}
-			continue
-		case <-late:
+	wg.Wait()
+	for i, n := range ask {
+		switch {
+		case errs[i] != nil:
+			q.failed = append(q.failed, n)
+			q.slow = q.slow || errors.Is(errs[i], keyring.ErrSlow)
+		case rcscan.Searchable(values[i]):
+			q.secrets = append(q.secrets, redact.Secret{Name: n, Value: values[i]})
+			q.names = append(q.names, n)
+		default:
+			q.plain = append(q.plain, n)
 		}
-		failed = append(failed, keys(waiting)...)
-		break
 	}
-	sort.Slice(secrets, func(i, j int) bool { return secrets[i].Name < secrets[j].Name })
-	sort.Strings(names)
-	sort.Strings(failed)
-	sort.Strings(plain)
-	for _, s := range sortedStores(asking) {
-		why := "kept in " + s
+	return q
+}
+
+// skipped says what was not searched for. brief leaves out what is no news
+// each time.
+func (q quiet) skipped(brief bool) (out []string) {
+	for _, s := range sortedStores(q.asking) {
+		why := "kept in " + storeLabel(s)
 		if s == keyring.OnePasswordName {
 			why = "1Password would ask for Touch ID"
 		}
-		skipped = append(skipped, fmt.Sprintf("%s (%s)", shorten(asking[s], 4), why))
+		if s == touchid.StoreName {
+			why = "it asks for Touch ID"
+		}
+		out = append(out, fmt.Sprintf("%s (%s)", shorten(q.asking[s], 4), why))
 	}
-	if len(failed) > 0 {
-		skipped = append(skipped, shorten(failed, 4)+" (the keychain gave no value; see: ocluso doctor)")
+	if len(q.failed) > 0 {
+		out = append(out, shorten(q.failed, 4)+" (the keychain gave no value; see: ocluso doctor)")
 	}
-	if len(plain) > 0 && !brief {
-		skipped = append(skipped, shorten(plain, 4)+" (too short or too ordinary to search for)")
+	if len(q.plain) > 0 && !brief {
+		out = append(out, shorten(q.plain, 4)+" (too short or too ordinary to search for)")
 	}
-	return secrets, names, skipped
+	return out
 }
 
 func sortedStores(m map[string][]string) []string {

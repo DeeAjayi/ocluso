@@ -258,6 +258,9 @@ func (s *mcpStore) put(server string, k setup.MCPKey) (string, error) {
 	if n := s.names[k.Value]; n != "" {
 		return n, nil
 	}
+	if f, err := s.a.load(); err == nil && f.Locked(k.Value) != nil {
+		return f.Locked(k.Value).Name, nil // a second copy would get round Touch ID
+	}
 	clean := func(x string) string {
 		return strings.Trim(strings.ToUpper(notNameRe.ReplaceAllString(x, "_")), "_")
 	}
@@ -504,6 +507,7 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 			return exitErr, err
 		}
 		logged = mcpLogged(f, argv)
+		a.askFor = strings.Join(argv, " ") // still with placeholders
 		if !allowedMCP(f, argv, keyed) {
 			a.audit(audit.Entry{Event: "denied", Via: "mcp-server", Tokens: names, Command: logged, Result: "not an approved MCP server"})
 			return exitErr, errors.New("this is not an MCP server you approved, or its settings changed. Review it yourself with: ocluso mcp-keys approve")
@@ -511,6 +515,8 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 		for _, n := range names {
 			if t := f.Get(n); t == nil || t.AWSProfile != "" {
 				return exitErr, fmt.Errorf("this MCP server needs the token %s, which is not stored; add it: ocluso add %s", n, n)
+			} else if err := copyRefused(t, ""); err != nil {
+				return exitErr, fmt.Errorf("%w, and MCP servers need the real key. Give the server a key of its own", err)
 			} else if wantsStandIn(t) {
 				return exitErr, fmt.Errorf("this MCP server needs the real %s, but that key is only used through a stand-in here. Give the server its own key, or allow it: ocluso edit %s --no-stand-in", n, n)
 			}
@@ -518,6 +524,13 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 		r, err := a.resolveTokens(f, names, nil, true, "")
 		if err != nil {
 			return exitErr, err
+		}
+		for _, s := range r.secrets {
+			if t := f.Get(s.Name); t != nil {
+				if err := copyRefused(t, s.Value); err != nil {
+					return exitErr, fmt.Errorf("%w, and MCP servers need the real key. Give the server a key of its own", err)
+				}
+			}
 		}
 		for _, s := range r.secrets {
 			values[s.Name] = s.Value
@@ -564,7 +577,42 @@ func (a *App) noteConverted() {
 	if len(files) > 0 {
 		a.printf("These files hold ocluso://NAME instead of keys, and their apps need ocluso:\n  %s\n", strings.Join(files, "\n  "))
 	}
-	if f, err := a.load(); err == nil && len(f.Tokens) > 0 {
+	f, err := a.load()
+	if err != nil {
+		return
+	}
+	for _, t := range f.Tokens {
+		if t.Kube == nil {
+			continue
+		}
+		for _, p := range kubeFilesUsing(t) {
+			a.printf("kubectl still gets a login in %s from ocluso. Put it back: ocluso kube restore %s\n", printable(tilde(p)), t.Name)
+		}
+	}
+	var linked, filled []string
+	for p, g := range tr.Files {
+		names := strings.Join(g.Names(), ", ")
+		if _, err := os.Lstat(p); err != nil && configKind(p, &dotenv.File{}) != kindTfvars {
+			continue
+		}
+		if len(g.Env) > 0 {
+			linked = append(linked, fmt.Sprintf("%s  (%s)", printable(tilde(p)), names))
+		} else {
+			filled = append(filled, fmt.Sprintf("%s  (%s)", printable(tilde(p)), names))
+		}
+	}
+	sort.Strings(linked)
+	sort.Strings(filled)
+	if len(linked) > 0 {
+		a.printf("These files take keys from variables that only ocluso sets. Their programs stop without it:\n  %s\n", strings.Join(linked, "\n  "))
+	}
+	if len(filled) > 0 {
+		a.printf("These files hold ocluso://NAME and are used with `ocluso run --file`:\n  %s\n", strings.Join(filled, "\n  "))
+	}
+	if len(linked)+len(filled) > 0 {
+		a.printf("To put a key back into such a file: ocluso copy NAME, paste it, then ocluso untrust FILE\n")
+	}
+	if len(f.Tokens) > 0 {
 		a.printf("Deleting ocluso? First put back what you need with: ocluso copy NAME\nKeep %s, or the list of key names is gone and ocluso can't find their values again.\n", tilde(config.Dir()))
 	}
 }

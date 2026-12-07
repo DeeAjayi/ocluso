@@ -45,6 +45,9 @@ type masker struct {
 	held []byte // not yet out
 	out  []byte // ready to be read
 	err  error
+	hit  func() // called when something was masked
+
+	patient bool // nobody watches: never let bytes go early
 }
 
 func newMasker(src io.Reader, forms [][]byte) io.Reader {
@@ -77,7 +80,7 @@ func (m *masker) Read(p []byte) (int, error) {
 			}()
 		}
 		var timer <-chan time.Time
-		if len(m.held) > 0 {
+		if len(m.held) > 0 && !m.patient {
 			timer = time.After(idle)
 		}
 		select {
@@ -103,6 +106,9 @@ func (m *masker) take(b []byte, all bool) {
 	sent := len(m.sent)
 	plain := append(append(append([]byte{}, m.sent...), m.held...), b...)
 	shown := mask(bytes.Clone(plain), m.forms)
+	if m.hit != nil && !bytes.Equal(shown, plain) {
+		m.hit()
+	}
 	tail := m.partial(shown)
 	end := len(shown) - tail
 	if end < sent {

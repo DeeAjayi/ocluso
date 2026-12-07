@@ -65,6 +65,9 @@ func AskSecret(ctx context.Context, r Request) (string, error) {
 	if prog := os.Getenv("OCLUSO_DIALOG"); prog != "" {
 		return run(ctx, exec.CommandContext(ctx, prog, r.Title, r.Message), map[int]error{1: ErrCancelled, 2: ErrTimeout})
 	}
+	if os.Getenv("SSH_CONNECTION") != "" || runtime.GOOS != "darwin" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return "", ErrUnavailable // nobody would see it
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		script := []string{
@@ -90,6 +93,8 @@ func AskSecret(ctx context.Context, r Request) (string, error) {
 				return "", ErrCancelled
 			case strings.Contains(msg, "ocluso-timeout"):
 				return "", ErrTimeout
+			case strings.Contains(msg, "-1713"), strings.Contains(strings.ToLower(msg), "interaction is not allowed"): // no desktop session
+				return "", ErrUnavailable
 			}
 		}
 		return v, err

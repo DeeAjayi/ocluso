@@ -28,7 +28,7 @@ func fakeAPI(t *testing.T, s *sandbox) (env []string, auths func() []string) {
 	t.Helper()
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	c := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "fake"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		DNSNames: []string{"api.openai.com", "api.anthropic.com"}, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign}
+		DNSNames: []string{"api.openai.com", "api.anthropic.com", "ai.corp.example"}, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign}
 	der, err := x509.CreateCertificate(rand.Reader, c, c, &k.PublicKey, k)
 	must(t, err == nil, "cert: %v", err)
 	ca := filepath.Join(s.root, "fake-ca.pem")
@@ -91,8 +91,8 @@ func TestStandIn(t *testing.T) {
 		args []string
 		says string
 	}{
-		{"OPENAI_BASE_URL=https://gateway.example/v1", []string{"--stand-in", "-t", "OPENAI_API_KEY"}, "$OPENAI_BASE_URL is already set"},
-		{"OPENAI_API_BASE=https://gateway.example/v1", []string{"--stand-in", "-t", "OPENAI_API_KEY"}, "$OPENAI_API_BASE is already set"},
+		{"OPENAI_BASE_URL=https://gateway.example/v1", []string{"--stand-in", "-t", "OPENAI_API_KEY"}, "$OPENAI_BASE_URL is set to"},
+		{"OPENAI_API_BASE=https://gateway.example/v1", []string{"--stand-in", "-t", "OPENAI_API_KEY"}, "$OPENAI_API_BASE is set to"},
 		{"X=1", []string{"--stand-in", "-t", "GITHUB_TOKEN"}, "only works for openai, anthropic, gemini, groq"},
 		{"X=1", []string{"--stand-in=NOPE", "-t", "OPENAI_API_KEY"}, "add -t NOPE"},
 	} {

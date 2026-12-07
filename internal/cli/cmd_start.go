@@ -81,6 +81,9 @@ func (a *App) cmdStart(in []string) error {
 	mcpMove, mcpLeft := a.planStartMCP(f)
 	mcpCount := len(mcpMove)
 	notMoved = append(notMoved, mcpLeft...)
+	if dir, ok := startDir(); ok {
+		notMoved = append(notMoved, a.configKeys(f, dir)...)
+	}
 	for _, k := range looseKeys(config.Home()) {
 		notMoved = append(notMoved, fmt.Sprintf("a key in %s:%d, inside a function, alias or command", tilde(k.file), k.line))
 	}

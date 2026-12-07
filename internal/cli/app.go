@@ -22,16 +22,18 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/config"
 	"github.com/DeeAjayi/ocluso/internal/dotenv"
 	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/policy"
 	"github.com/DeeAjayi/ocluso/internal/project"
 	"github.com/DeeAjayi/ocluso/internal/redact"
 	"github.com/DeeAjayi/ocluso/internal/runner"
 	"github.com/DeeAjayi/ocluso/internal/sources"
 	"github.com/DeeAjayi/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/touchid"
 	"golang.org/x/term"
 )
 
 // Version is set at build time.
-var Version = "0.3.1"
+var Version = "0.4.0"
 
 // App holds process-wide state; tests construct it directly.
 type App struct {
@@ -44,7 +46,9 @@ type App struct {
 	parent         *agent.Parent // the agent process that started this one, if any
 	byParent       bool          // only the process tree says this is an agent
 	Client         string        // what an MCP client calls itself, for the audit log
+	plain          bool          // --no-color
 	kr             *keyring.Router
+	askFor, askDir string   // the command a key is for and its folder, shown in a Touch ID prompt
 	toolDirs       []string // where to look for secret managers' tools besides PATH
 }
 
@@ -132,11 +136,18 @@ func (a *App) keyring() (*keyring.Router, error) {
 	}
 	vault := f.Settings.OPVault
 	a.kr = keyring.NewRouter(newName, legacy, byToken, func(name string) (keyring.Backend, error) {
+		if (&store.Token{Store: name}).Incomplete() {
+			return nil, errors.New("its details are missing from " + store.ExtraFile + ", so it is not used. A key for your company's gateway: ocluso edit NAME --base-url URL. A Kubernetes login: ocluso kube")
+		}
 		if s := sources.ByID(name); s != nil {
 			return sources.NewBackend(s, refs, a.sourceOptions()), nil
 		}
+		if name == touchid.StoreName {
+			return a.touchBackend()
+		}
 		return keyring.OpenNamed(name, config.KeychainService(), vault)
 	})
+	a.kr.Fetched = a.noteFetched
 	a.kr.Background = os.Getenv(checks.BackgroundEnv) != ""
 	return a.kr, nil
 }
@@ -165,6 +176,9 @@ func (a *App) refuseAgent(what string) error {
 
 // barred returns why the current agent may not use t, or "" if it may.
 func (a *App) barred(t *store.Token) string {
+	if pol, _ := policy.Current(); a.Agent && pol.NotForAgents(t.Name) {
+		return "off-limits to agents" + pol.Ask()
+	}
 	switch {
 	case !a.Agent || t.AllowsAgent(a.AgentName):
 		return ""
@@ -237,7 +251,26 @@ func (p *args) str(name string) string {
 func (p *args) multi(name string) []string { return p.vals[name] }
 func (p *args) has(name string) bool       { return p.set[name] }
 
+func unknownOption(word string, specs []spec) error {
+	word, _, _ = strings.Cut(word, "=")
+	names := []string{}
+	for _, s := range specs {
+		names = append(names, s.long)
+	}
+	msg := "unknown option" + typed(word)
+	if n := nearest(strings.TrimLeft(word, "-"), names); n != "" {
+		msg += ". Did you mean --" + n + "?"
+	}
+	return usageError{msg}
+}
+
+// onParse lets a test compare the options with the table in commands.go.
+var onParse func([]spec)
+
 func parse(in []string, specs []spec, stopAtPos bool) (*args, error) {
+	if onParse != nil {
+		onParse(specs)
+	}
 	p := &args{vals: map[string][]string{}, set: map[string]bool{}}
 	find := func(name string) *spec {
 		for i := range specs {
@@ -268,7 +301,7 @@ func parse(in []string, specs []spec, stopAtPos bool) (*args, error) {
 		}
 		s := find(name)
 		if s == nil {
-			return nil, usagef("unknown option %s", a)
+			return nil, unknownOption(a, specs)
 		}
 		p.set[s.long] = true
 		switch s.k {
@@ -430,6 +463,9 @@ type resolved struct {
 // cmd (basename of the program, "" if unknown) selects per-command env names.
 func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]string, explicit bool, cmd string) (*resolved, error) {
 	r := &resolved{env: map[string]string{}}
+	if err := policyBroken(); err != nil && len(names) > 0 {
+		return nil, err
+	}
 	if err := a.sameConfig(); err != nil && len(names) > 0 {
 		return nil, err
 	}
@@ -450,16 +486,26 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			t = f.ByEnv(n) // allow referring to a token by its env var name
 		}
 		if t == nil {
-			msg := fmt.Sprintf("unknown token %q (see `ocluso list`; the user can add it with `ocluso add %s`)", n, n)
+			msg := noToken(f, n).Error()
+			if a.Agent && !looksLikeKey(n) {
+				msg = fmt.Sprintf("no token called %q is stored; `ocluso list` shows the names. ", n) + askFor(displayName(n))
+			}
 			if explicit {
 				return nil, errors.New(msg)
 			}
 			a.eprintf("ocluso: warning: %s\n", msg)
 			continue
 		}
+		if err := notKube(t); err != nil {
+			if explicit {
+				return nil, err
+			}
+			a.eprintf("ocluso: %v (not injected)\n", err)
+			continue
+		}
 		if why := a.barred(t); why != "" {
 			msg := fmt.Sprintf("token %s is marked off-limits to AI agents; ask the user to run this command", t.Name)
-			if len(t.AgentsAllowed) > 0 {
+			if len(t.AgentsAllowed) > 0 || strings.Contains(why, "policy") {
 				msg = fmt.Sprintf("token %s is %s; ask the user to run this command", t.Name, why)
 			}
 			a.audit(audit.Entry{Event: "denied", Via: "cli", Tokens: []string{t.Name}, Command: cmdline(), Result: why})
@@ -526,6 +572,9 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 				where = storeLabel(t.Store)
 			}
 			msg := fmt.Sprintf("cannot read %s from %s: %v", t.Name, where, err)
+			if isTouch(t) {
+				msg = fmt.Sprintf("%s was not used: %v", t.Name, err)
+			}
 			if explicit {
 				return nil, errors.New(msg)
 			}

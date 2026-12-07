@@ -11,7 +11,10 @@ ARCH=$(uname -m)
 swiftc -O -parse-as-library -target "$ARCH-apple-macos14.0" \
   -o "$OUT/Contents/MacOS/Ocluso" gui/Sources/*.swift
 cp gui/AppIcon.icns "$OUT/Contents/Resources/"
-if [ -x "$CLI" ]; then cp "$CLI" "$OUT/Contents/Resources/ocluso"; fi
+if [ -x "$CLI" ]; then
+  cp "$CLI" "$OUT/Contents/Resources/ocluso"
+  touchid/build.sh "$OUT/Contents/Resources/ocluso-touch-id" # must sit next to the CLI
+fi
 cat > "$OUT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -22,7 +25,7 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Ocluso</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.3.1</string>
+  <key>CFBundleShortVersionString</key><string>0.4.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>

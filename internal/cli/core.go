@@ -9,6 +9,7 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/checks"
 	"github.com/DeeAjayi/ocluso/internal/keyring"
 	"github.com/DeeAjayi/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/touchid"
 )
 
 // storeNewToken writes value to the token's store and records metadata.
@@ -43,6 +44,11 @@ func (a *App) storeNewToken(t *store.Token, value, storeName string, detect bool
 		if err := f.Conflict(t); err != nil {
 			return err
 		}
+		if t.Store == touchid.StoreName {
+			f.Note(t, value, a.Now().UTC())
+		} else if t.Store == keyring.OnePasswordName {
+			f.Remember(t, value)
+		}
 		f.Put(t)
 		f.Unretire(value)
 		a.syncShims(f)
@@ -73,14 +79,22 @@ func (a *App) rotateValue(name, value string, expires *time.Time, via string) (t
 		return time.Time{}, err
 	}
 	old, err := kr.Get(name)
-	if err == nil && old == value {
+	f, lerr := a.load()
+	if lerr != nil {
+		return time.Time{}, lerr
+	}
+	if l := f.Locked(value); err == nil && old == value || l != nil && l.Name == name {
 		return time.Time{}, errors.New("the new value is identical to the stored one; nothing rotated")
 	}
 	if err := kr.Set(name, value); err != nil {
 		return time.Time{}, err
 	}
 	now := a.Now().UTC()
-	return now, a.recordRotation(name, old, value, expires, now, via)
+	if err := a.recordRotation(name, old, value, expires, now, via); err != nil {
+		return now, err
+	}
+	a.updateSpare(f.Get(name), value)
+	return now, nil
 }
 
 // recordRotation updates the metadata after a new value was stored.
@@ -90,8 +104,18 @@ func (a *App) recordRotation(name, old, value string, expires *time.Time, now ti
 		if t == nil {
 			return fmt.Errorf("token %s disappeared", name)
 		}
+		if kr, err := a.keyring(); err == nil && (kr.StoreName(name) == touchid.StoreName) != isTouch(t) {
+			return fmt.Errorf("%s was moved by another command just now, so the new value may not be in use; run the rotation again", name)
+		}
 		f.Unretire(value)
-		f.Retire(t, old, now)
+		if isTouch(t) {
+			f.Note(t, value, now) // retires the one before by its fingerprint
+		} else {
+			f.Retire(t, old, now)
+			if t.Store == keyring.OnePasswordName {
+				f.Remember(t, value)
+			}
+		}
 		t.RotatedAt = &now
 		t.LastCheck = nil
 		if t.ExpirySource != "manual" {

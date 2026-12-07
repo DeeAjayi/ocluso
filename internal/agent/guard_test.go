@@ -165,3 +165,17 @@ func TestGuardInjectedEnvironmentDump(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardTakingFilesAway(t *testing.T) {
+	for _, c := range []string{"mv ~/.config/ocluso/tokens.json /tmp/x", "mv ~/.config/ocluso/tokens-extra.json .", "mv $HOME/.config/ocluso /tmp/o", "rm ~/.config/ocluso/tokens.json /tmp/y", "cp /tmp/x ~/.config/ocluso/tokens.json",
+		"cp -t ~/.config/ocluso /tmp/tokens.json", "true && mv \"$HOME/.config/ocluso/shims/gh\" /tmp", "sh -c 'mv ~/.config/ocluso/tokens.json /tmp'"} {
+		if !Evaluate(c, GuardContext{}).Deny {
+			t.Errorf("allowed: %s", c)
+		}
+	}
+	for _, c := range []string{"ls ~/.config/ocluso", "mv a.txt b.txt", "git mv docs/ocluso.md docs/x.md", "rm -rf build && echo ~/.config/ocluso", "mv ocluso/a ocluso/b", "cat ~/.config/ocluso-notes.txt", "mv ~/.config/ocluso-notes.txt x"} {
+		if d := Evaluate(c, GuardContext{}); d.Deny {
+			t.Errorf("denied: %s (%s)", c, d.Rule)
+		}
+	}
+}

@@ -14,7 +14,7 @@ struct MainView: View {
             }
             .confirmationDialog("Delete \(store.deleting?.name ?? "")?", isPresented: Binding(get: { store.deleting != nil }, set: { if !$0 { store.deleting = nil } }),
                                 presenting: store.deleting) { t in
-                Button(t.isElsewhere || !t.hasValue ? "Remove from Ocluso" : "Delete from \(t.storeLabel)", role: .destructive) { Task { await delete(t) } }
+                Button(t.isElsewhere || !t.hasValue ? "Remove from Ocluso" : t.asksTouchID ? "Delete" : "Delete from \(t.storeLabel)", role: .destructive) { Task { await delete(t) } }
             } message: { t in Text(deleteWarning(t)) }
             .onAppear { store.openMainWindow = { openWindow(id: "main") } }
             .task { await store.refresh() }
@@ -126,6 +126,7 @@ struct SheetContent: View {
         case .edit(let t): TokenForm(mode: .edit(t))
         case .rotate(let t): ReplaceFlow(token: t)
         case .agents: AgentSetupView()
+        case .connect(let t): AgentSetupView(tool: t)
         case .importRC: ImportView()
         case .awsProfile: AWSProfileForm()
         case .importFile(let url): ImportFileView(url: url)
@@ -537,7 +538,7 @@ struct ActionBar: View {
             if let a = nav.mainAction { item(a.title, "↩", strong: true, enabled: a.enabled) { nav.runMain() } }
             if let t = nav.selectedToken {
                 if nav.mainAction(t).title != "Check" { item("Check", "⌘K", enabled: !store.busy) { Task { await store.check(t.name) } } }
-                if t.canCopy { item("Copy", "⇧⌘C", hint: "Puts it on the clipboard for \(Clipboard.seconds) seconds") { Task { await store.copy(t) } } }
+                if store.canCopy(t) { item("Copy", "⇧⌘C", hint: "Puts it on the clipboard for \(Clipboard.seconds) seconds") { Task { await store.copy(t) } } }
             }
             item("More", "⌘.") { nav.popUpActions() }
         }

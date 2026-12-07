@@ -321,6 +321,11 @@ func (pl *repoPlan) usedElsewhere(t *store.Token) bool {
 			return true
 		}
 	}
+	for _, g := range pl.tr.Files {
+		if contains(g.Names(), t.Name) {
+			return true
+		}
+	}
 	for _, set := range pl.f.Settings.Repos {
 		for _, to := range set {
 			if to == t.Name {

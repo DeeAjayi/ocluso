@@ -154,6 +154,10 @@ struct ActorMark: View {
         case "claude-code": letters("CC", 0xC8623F)
         case "codex": letters("CX", 0x0F8F73)
         case "cursor": letters("CU", 0x2B2B33)
+        case "claude-desktop": letters("CD", 0xC8623F)
+        case "gemini-cli": letters("G", 0x2F6FE4)
+        case "windsurf", "devin": letters("W", 0x0E7F86)
+        case "vscode", "copilot": letters("VS", 0x1F6FB8)
         default: round(Image(systemName: "sparkles").font(.system(size: size * 0.46, weight: .semibold)), Theme.agent)
         }
     }

@@ -10,6 +10,8 @@ import (
 // to a command is what agents are supposed to do, so $(...) and a pipe into
 // --password-stdin are allowed. Like the rest of the guard, this stops
 // accidents, not a determined agent.
+const kubeOutput = `(?:-o|--output)[=\s]*["']?(?:ya?ml|json|jsonpath|go-template|template|custom-columns)`
+
 var secretStores = []struct{ name, pattern string }{
 	{"HashiCorp Vault", `(?:vault|bao)\s+(?:kv\s+get|print\s+token|read\s[^|;&\n]*\b(?:secret|creds|kv)/)`},
 	{"AWS", `aws\s(?:[^|;&\n]*\s)?(?:secretsmanager\s+(?:batch-)?get-secret-value|ssm\s+get-parameters?(?:-by-path)?\s[^|;&\n]*--with-decryption|configure\s+export-credentials|configure\s+get\s+\S*(?:aws_secret_access_key|aws_session_token)|ecr(?:-public)?\s+get-login-password)\b`},
@@ -23,6 +25,9 @@ var secretStores = []struct{ name, pattern string }{
 	{"GitHub CLI", `gh\s+auth\s+(?:token\b|status\b[^|;&\n]*\s(?:-t|--show-token)\b)`},
 	{"GitLab CLI", `glab\s+auth\s+status\b[^|;&\n]*\s(?:-t|--show-token)\b`},
 	{"git", `git\s(?:-c\s+\S+\s+)*(?:credential\s+fill|credential-\w+\s+get)\b`},
+	{"Kubernetes", `(?:kubectl|oc)\s(?:[^|;&\n]*\s)?(?:config\s+view\s(?:[^|;&\n]*\s)?--raw(?:=true)?(?:$|[\s|;&)"'])|create\s+token\b` +
+		`|get\s(?:[^|;&\n]*\s)?(?:[a-z.,]*,)?secrets?(?:[/,\s][^|;&\n]*)?\s` + kubeOutput + `|get\s(?:[^|;&\n]*\s)?` + kubeOutput + `[^|;&\n]*\s(?:[a-z.,]*,)?secrets?(?:$|[/,\s|;&)"']))`},
+	{"Amazon EKS", `aws\s(?:[^|;&\n]*\s)?eks\s+get-token\b`},
 	{"Heroku", `heroku\s+auth:token\b`},
 	{"Fly.io", `(?:fly|flyctl)\s+auth\s+token\b`},
 }

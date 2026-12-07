@@ -56,6 +56,8 @@ struct Token: Codable, Identifiable, Hashable {
 
     var lastRotated: Date? { rotated_at ?? created_at }
     var inOnePassword: Bool { store == "1password" }
+    /// Locked by the Secure Enclave: every use asks, and only `ocluso` can open it.
+    var asksTouchID: Bool { store == "touch-id" }
     /// "$GITHUB_TOKEN", "$GH_TOKEN (gh)"…
     var envLabels: [String] {
         var out = (env ?? [name]).map { "$" + $0 }
@@ -93,13 +95,14 @@ struct Token: Codable, Identifiable, Hashable {
         switch store {
         case "1password": return "1Password"
         case "aws-profile": return "AWS profile"
+        case "touch-id": return "Touch ID on this Mac"
         case nil, "", "keychain", "macos-keychain": return "macOS Keychain"
         case let other?: return other
         }
     }
     /// False for AWS profiles, which have no value to copy or replace.
     var hasValue: Bool { aws_profile == nil }
-    var canCopy: Bool { hasValue && !isElsewhere }
+    var canCopy: Bool { hasValue && !isElsewhere && !asksTouchID } // in a terminal: ocluso copy NAME
     var canReplace: Bool { hasValue && !isElsewhere }
     /// Something the user has to act on. A check that could not run is usually
     /// just being offline, so it is not enough on its own.
@@ -138,6 +141,12 @@ struct Token: Codable, Identifiable, Hashable {
 }
 
 struct ListResponse: Codable { var tokens: [Token] }
+
+/// Mirrors `ocluso policy --json`, as far as the app needs it.
+struct PolicyResponse: Decodable {
+    let status: String // none | active | ignored | error
+    let no_copy: [String]
+}
 
 /// Mirrors `ocluso check --json`.
 struct CheckResponse: Codable {
@@ -313,13 +322,14 @@ struct ImportResponse: Codable {
 struct BackendResponse: Codable { var `default`: String }
 
 enum SheetKind: Identifiable {
-    case add, edit(Token), rotate(Token), agents, importRC, awsProfile, importFile(URL), start, moveMCP(IntegrationsResponse.Server), convert(URL), addFor(name: String, file: URL)
+    case add, edit(Token), rotate(Token), agents, connect(IntegrationsResponse.Tool), importRC, awsProfile, importFile(URL), start, moveMCP(IntegrationsResponse.Server), convert(URL), addFor(name: String, file: URL)
     var id: String {
         switch self {
         case .add: return "add"
         case .edit(let t): return "edit-\(t.name)"
         case .rotate(let t): return "rotate-\(t.name)"
         case .agents: return "agents"
+        case .connect(let t): return "connect-\(t.id)"
         case .importRC: return "import"
         case .awsProfile: return "aws-profile"
         case .importFile(let u): return "import-\(u.path)"
@@ -333,12 +343,18 @@ enum SheetKind: Identifiable {
 
 enum Agents {
     /// The agents `ocluso setup` connects.
-    static let known = ["claude-code", "codex", "cursor"]
+    static let known = ["claude-code", "codex", "cursor", "claude-desktop", "gemini-cli", "windsurf", "vscode"]
     static func label(_ name: String) -> String {
         switch name {
         case "claude-code": return "Claude Code"
         case "codex": return "Codex"
         case "cursor": return "Cursor"
+        case "claude-desktop": return "Claude Desktop"
+        case "gemini-cli": return "Gemini CLI"
+        case "windsurf": return "Windsurf"
+        case "devin": return "Devin"
+        case "vscode": return "VS Code"
+        case "copilot": return "Copilot"
         case "mcp-client": return "Unknown MCP app"
         default: return name.hasPrefix("mcp:") ? "\(name.dropFirst(4)) (MCP)" : name
         }
@@ -601,6 +617,7 @@ final class TokenStore: ObservableObject {
     func refresh() async {
         asked += 1
         let turn = asked
+        await loadPolicy() // first, so that Copy is not offered for a moment
         let r = await CLI.run(["list", "--json"])
         guard turn > answered else { return } // a later question was answered first
         answered = turn
@@ -799,6 +816,13 @@ final class TokenStore: ObservableObject {
         if r.ok { succeeded("Signed in to \(t.aws_profile ?? t.name).") } else { failed("Could not sign in: \(r.message)") }
     }
 
+    /// Turns the question before every use on or off. macOS asks once here, to
+    /// prove that the key can be opened before the copy that doesn't ask goes.
+    func setTouchID(_ t: Token, _ on: Bool) async {
+        let r = await perform(["edit", t.name, on ? "--touch-id" : "--no-touch-id"])
+        if r.ok { succeeded(on ? "\(t.name) now asks every time it is used." : "\(t.name) no longer asks.") } else { failed(r.message) }
+    }
+
     // MARK: Clipboard
 
     /// Touch ID, Apple Watch or the login password. False if the user cancels.
@@ -810,8 +834,26 @@ final class TokenStore: ObservableObject {
         return (try? await c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 
+    /// Keys the company's policy keeps off the clipboard.
+    @Published private(set) var noCopy: Set<String> = []
+    func canCopy(_ t: Token) -> Bool { t.canCopy && !noCopy.contains(t.name) }
+
+    /// False if it can't be told what the policy says.
+    @discardableResult func loadPolicy() async -> Bool {
+        let r = await CLI.run(["policy", "--json"], timeout: 20)
+        if let p = r.json(PolicyResponse.self) {
+            let names = Set(p.no_copy)
+            if names != noCopy { noCopy = names }
+            return true
+        }
+        // A CLI from before there were policies.
+        return r.code == 64 && r.stderr.contains("unknown command")
+    }
+
     func copy(_ t: Token) async {
         notice = nil
+        guard await loadPolicy() else { return failed("Not copied, because ocluso could not say whether your company allows it. Try again.") }
+        guard !noCopy.contains(t.name) else { return failed("Your company's policy doesn't allow copying \(t.name). Programs can still use it. For details, type: ocluso policy") }
         // 1Password asks by itself.
         if authBeforeCopy, !t.inOnePassword, await !Self.authenticate("copy \(t.name) to the clipboard") { return }
         switch await Clipboard.copyToken(t.name, onePassword: t.inOnePassword) {

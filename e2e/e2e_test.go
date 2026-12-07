@@ -530,21 +530,21 @@ func TestExpiryRotationWarningsAndCronExitCodes(t *testing.T) {
 		must(t, code == 0, "add %s: %s", name, errb)
 	}
 	add("FINE", "--expires", "120d")
-	_, _, code := s.tw("", nil, "list", "--exit-code")
+	_, _, code := s.tw("", nil, "list", "--all", "--exit-code")
 	must(t, code == 0, "ok -> 0, got %d", code)
 
 	add("SOON", "--expires", "5d")
-	out, _, code := s.tw("", nil, "list", "--exit-code")
+	out, _, code := s.tw("", nil, "list", "--all", "--exit-code")
 	must(t, code == 1 && strings.Contains(out, "WARN expiring") && strings.Contains(out, "expires in"), "warning -> 1, got %d: %s", code, out)
 
 	add("ROTATE", "--rotate-every", "0d")
 	_, errb, _ := s.tw("", nil, "edit", "ROTATE", "--rotate-every", "1d")
 	must(t, errb == "", "edit: %s", errb)
-	out, _, code = s.tw("", nil, "list", "--exit-code")
+	out, _, code = s.tw("", nil, "list", "--all", "--exit-code")
 	must(t, code == 1 && strings.Contains(out, "rotation_due"), "rotation due -> 1: %d %s", code, out)
 
 	add("OLD", "--expires", "2020-01-01")
-	out, _, code = s.tw("", nil, "list", "--exit-code")
+	out, _, code = s.tw("", nil, "list", "--all", "--exit-code")
 	must(t, code == 2 && strings.Contains(out, "CRIT expired"), "expired -> 2, got %d: %s", code, out)
 
 	// JWT: expiry read from the token itself, no network.
@@ -553,7 +553,7 @@ func TestExpiryRotationWarningsAndCronExitCodes(t *testing.T) {
 	jwt := enc(`{"alg":"RS256"}`) + "." + enc(fmt.Sprintf(`{"sub":"ci","exp":%d}`, exp)) + ".sig"
 	_, errb, code = s.tw(jwt, nil, "add", "CI_JWT")
 	must(t, code == 0, "jwt add: %s", errb)
-	out, _, _ = s.tw("", nil, "list")
+	out, _, _ = s.tw("", nil, "list", "--all")
 	must(t, regexp.MustCompile(`CI_JWT\s+CI_JWT\s+jwt`).MatchString(out) && strings.Contains(out, time.Unix(exp, 0).Format("2006-01-02")), "jwt expiry: %s", out)
 }
 
@@ -574,7 +574,7 @@ func TestCheckCommandRecordsProviderExpiry(t *testing.T) {
 	must(t, code == 0, "add: %s", errb)
 	out, _, code := s.tw("", nil, "check", "GH")
 	must(t, code == 1 && strings.Contains(out, "platform-bot") && strings.Contains(out, "expires in"), "check -> warning (expires in 9d): %d %s", code, out)
-	out, _, _ = s.tw("", nil, "list")
+	out, _, _ = s.tw("", nil, "list", "--all")
 	must(t, strings.Contains(out, time.Now().Add(9*24*time.Hour).Format("2006-01-02")), "expiry not recorded: %s", out)
 
 	_, _, code = s.tw(randomToken("github_pat_", 40), nil, "rotate", "GH")

@@ -36,7 +36,7 @@ struct AppCommands: Commands {
         CommandMenu("Key") {
             Button("Replace…") { key { if $0.canReplace { store.show(.key($0.name), sheet: .rotate($0)) } } }.keyboardShortcut("r", modifiers: [.command, .shift])
             Button("Check") { key { t in if !store.busy { Task { await store.check(t.name) } } } }.keyboardShortcut("k")
-            Button("Copy for \(Clipboard.seconds) Seconds") { key { t in if t.canCopy { Task { await store.copy(t) } } } }.keyboardShortcut("c", modifiers: [.command, .shift])
+            Button("Copy for \(Clipboard.seconds) Seconds") { key { t in if store.canCopy(t) { Task { await store.copy(t) } } } }.keyboardShortcut("c", modifiers: [.command, .shift])
             Button("Edit…") { key { store.show(.key($0.name), sheet: .edit($0)) } }.keyboardShortcut("e")
             Button("Delete…") { key { store.show(.key($0.name)); store.deleting = $0 } }
             Divider()

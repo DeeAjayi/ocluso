@@ -222,34 +222,13 @@ func TestIntegrationsTools(t *testing.T) {
 	}
 	must(t, servers["x"] == "check", "dead program: %v", servers)
 	out, _, _ := s.tw("", nil, "integrations")
-	must(t, strings.Contains(out, "0 added, 0 partly added, 8 missing") && strings.Contains(out, "To add Shell, Claude Code, Codex, Cursor:\n    ocluso setup\n"), "text:\n%s", out)
+	must(t, strings.Contains(out, "0 added, 0 partly added, 8 missing") && strings.Contains(out, "To add Shell, Claude Code, Codex, Cursor, Claude Desktop, Gemini CLI, Windsurf, VS Code:\n    ocluso setup\n"), "text:\n%s", out)
 
 	_, errb, code := s.tw("", nil, "setup", "--yes")
 	must(t, code == 0, "setup: %s", errb)
-	tools, _, raw := s.integrations()
-	for _, id := range []string{"shell", "claude", "codex", "cursor"} {
-		must(t, tools[id] == "connected", "after setup %s: %s", id, tools[id])
-	}
-	// Do what it says for the others, literally.
-	for _, x := range raw.Tools {
-		switch x.ID {
-		case "claude-desktop", "windsurf":
-			s.write(x.File, `{"mcpServers": {`+x.Snippet+`}}`)
-		case "gemini", "vscode": // stand-ins that store what they are given, as the real ones do
-			s.write(filepath.Join(s.fakebin, "gemini"), `#!/bin/sh
-[ "$1 $2 $3 $4 $5 $7 $9" = "mcp add --scope user -e ocluso mcp" ] || exit 1
-echo "{\"mcpServers\":{\"$7\":{\"command\":\"$8\",\"args\":[\"$9\"],\"env\":{\"${6%%=*}\":\"${6#*=}\"}}}}" > ~/.gemini/settings.json
-`)
-			s.write(filepath.Join(s.fakebin, "code"), "#!/bin/sh\n[ \"$1\" = --add-mcp ] && echo \"{\\\"servers\\\":{\\\"ocluso\\\":$2}} // x\" > ~/.config/Code/User/mcp.json\n")
-			os.Chmod(filepath.Join(s.fakebin, "gemini"), 0o755)
-			os.Chmod(filepath.Join(s.fakebin, "code"), 0o755)
-			o, e, c := s.run(s.home, "", s.env(), "/bin/sh", "-c", x.Fix)
-			must(t, c == 0, "%s: %s %s", x.Fix, o, e)
-		}
-	}
-	tools, servers, _ = s.integrations()
+	tools, servers, raw := s.integrations()
 	for id, st := range tools {
-		must(t, st == "connected", "following the advice, %s: %s", id, st)
+		must(t, st == "connected", "after setup %s: %s", id, st)
 	}
 	must(t, len(servers) == 1, "ocluso's own server is not listed again: %v", servers)
 
@@ -271,7 +250,7 @@ echo "{\"mcpServers\":{\"$7\":{\"command\":\"$8\",\"args\":[\"$9\"],\"env\":{\"$
 	must(t, raw.Tools[1].Status == "partial" && raw.Tools[1].Fix == "" && strings.Contains(raw.Tools[1].Note, "switched off"), "hooks off: %+v", raw.Tools[1])
 	s.write(p, "{ broken")
 	_, _, raw = s.integrations()
-	must(t, raw.Tools[2].Fix == "ocluso setup --only codex" && raw.Tools[1].Fix == "" && strings.Contains(raw.Tools[1].Note, "can't be read"), "broken: %+v", raw.Tools[1])
+	must(t, raw.Tools[2].Fix == "ocluso setup --only codex" && raw.Tools[1].Fix == "" && strings.Contains(raw.Tools[1].Note, "can't be changed"), "broken: %+v", raw.Tools[1])
 }
 
 func TestIntegrationsMCP(t *testing.T) {

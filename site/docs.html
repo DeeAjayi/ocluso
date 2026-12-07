@@ -67,6 +67,9 @@
       <li><a href="#env-files">Keys in .env files</a></li>
       <li><a href="#managers">1Password, Vault and others</a></li>
       <li><a href="#stand-in">Stand-in keys</a></li>
+      <li><a href="#touch-id">Touch ID</a></li>
+      <li><a href="#config-files">Other config files</a></li>
+      <li><a href="#kubernetes">Kubernetes</a></li>
       <li><a href="#store">Store and manage tokens</a></li>
       <li><a href="#use">Run commands with tokens</a></li>
       <li><a href="#env">Variable names</a></li>
@@ -259,7 +262,45 @@ GITHUB_TOKEN  GITHUB_TOKEN  github    tofu, terraform, gh  -        just now  ne
 <span class="p">$ </span>ocluso edit OPENAI_API_KEY --stand-in     <span class="cm"># always</span></code></pre>
     </figure>
     <p>It gets a random stand-in and talks to ocluso on your own machine, which puts in the real key and passes the request on to that provider only. When the command ends, the stand-in is worthless. While it runs, the program can still use the key and spend money. Code that sets its own API address won't work with it.</p>
+    <p>Each request is searched for your other keys before it leaves, and any it finds are removed (<code>--outgoing block</code> stops the request instead). Keys that only 1Password or another manager holds are found by their format or fingerprint where possible. <code>ocluso guard-ai -t ANTHROPIC_API_KEY -- claude</code> runs Claude Code that way with your own API key.</p>
     <p><code>ocluso run --clean-env</code> goes another way: the command gets the keys you name and the basics, and nothing else from your shell.</p>
+  </section>
+
+  <!-- ================= TOUCH ID ================= -->
+  <section id="touch-id" aria-labelledby="h-touch-id">
+    <h2 id="h-touch-id">Touch ID for dangerous keys</h2>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso edit PROD_KEY --touch-id      <span class="cm"># undo: --no-touch-id</span></code></pre>
+    </figure>
+    <p>On a Mac, every use of that key then asks for your finger or Mac password, and says who wants it: you or an AI agent, for which command, in which folder. The value is locked by the Mac's security chip, so a script that asks the keychain gets only scrambled text.</p>
+    <ul>
+      <li>Use it for the few keys that matter most. Being asked for every <code>gh</code> command gets old fast.</li>
+      <li>Read the prompt before you approve. A command you approve has the key and can leak it, and malware can show a prompt of its own.</li>
+      <li>The key works only on that Mac. If the Mac is lost, make a new key, or keep a spare with <code>--keep-in 1password</code>.</li>
+      <li>It is refused over SSH, with the screen locked and when nobody is there.</li>
+    </ul>
+  </section>
+
+  <!-- ================= CONFIG FILES ================= -->
+  <section id="config-files" aria-labelledby="h-config-files">
+    <h2 id="h-config-files">Keys in other config files</h2>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso convert terraform.tfvars              <span class="cm"># also a project's .npmrc, .yarnrc.yml, compose.yaml</span>
+<span class="p">$ </span>ocluso run --file config.yml -- myapp --config {}</code></pre>
+    </figure>
+    <p><code>convert</code> moves the key and leaves what that tool understands, such as <code>${NPM_TOKEN}</code>. The key goes only to that tool, in that folder. For any other file, write <code>ocluso://NAME</code> as the value and start the program with <code>--file</code>: it gets the filled-in file through a private pipe, and nothing is saved to disk. Programs that need a real file, or read it twice, don't work with that.</p>
+  </section>
+
+  <!-- ================= KUBERNETES ================= -->
+  <section id="kubernetes" aria-labelledby="h-kubernetes">
+    <h2 id="h-kubernetes">Kubernetes</h2>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso kube                     <span class="cm"># which cluster logins are in plain text?</span>
+<span class="p">$ </span>ocluso kube move                <span class="cm"># take them out of your kubeconfig (back: kube restore)</span>
+<span class="p">$ </span>ocluso kube protect prod        <span class="cm"># AI agents can't use this cluster through ocluso</span>
+<span class="p">$ </span>ocluso run --file secret.yaml -- kubectl apply -f {}</code></pre>
+    </figure>
+    <p>After <code>kube move</code>, kubectl and Helm ask ocluso for the login when they need it. <code>secret.yaml</code> can hold <code>password: ocluso://DB_PASSWORD</code> under <code>stringData:</code>, so it is safe to commit. A determined agent can still imitate kubectl; give agents a read-only login of their own.</p>
   </section>
 
   <!-- ================= STORE ================= -->
@@ -541,7 +582,7 @@ Apply?  [y] yes   [d] show every changed line   [N] no:</code></pre>
         <tbody>
           <tr><td class="nw"><code>--dry-run</code></td><td>Show the summary and change nothing.</td></tr>
           <tr><td class="nw"><code>--diff</code></td><td>Also print a unified diff of every changed line. Pressing <code>d</code> at the prompt does the same.</td></tr>
-          <tr><td class="nw"><code>--only shell,claude</code></td><td>Limit to some of <code>shell</code>, <code>claude</code>, <code>codex</code>, <code>cursor</code>.</td></tr>
+          <tr><td class="nw"><code>--only shell,claude</code></td><td>Limit to some of <code>shell</code>, <code>claude</code>, <code>codex</code>, <code>cursor</code>, <code>claude-desktop</code>, <code>gemini</code>, <code>windsurf</code>, <code>vscode</code>.</td></tr>
           <tr><td class="nw"><code>--yes</code></td><td>Apply without asking. Needed when there is no terminal.</td></tr>
           <tr><td class="nw"><code>--status</code></td><td>Show which integrations are in place.</td></tr>
         </tbody>
@@ -549,6 +590,9 @@ Apply?  [y] yes   [d] show every changed line   [N] no:</code></pre>
     </div>
     <h3 id="integrations">What is connected, and what is missing?</h3>
     <p><code>ocluso integrations</code> shows your tools (added, partly added, missing) and every MCP server (protected, key in plain text, needs a look), each with its fix.</p>
+    <h3 id="missing-key">When an agent needs a key you don't have</h3>
+    <p>Agents are told never to ask for a key in the chat. They open a window on your screen instead; you paste the key there and it goes straight into your keychain. Over SSH they tell you the command to type.</p>
+    <p>If you paste a key into the chat anyway, Claude Code, Codex, Cursor and Gemini CLI stop the message before it is sent. It knows common key formats and the stored keys it can recognise without asking you. The text can still be saved on your computer, so replace the key. Not a key? Add <code>ocluso:allow</code> to the message.</p>
     <h3 id="setup-adds">What setup adds</h3>
     <div class="table-wrap">
       <table>
@@ -650,7 +694,8 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
     </figure>
     <p>The file is readable only by you and rotates at 10 MB to <code>audit.log.1</code>. Each event is also mirrored to the system log, where it is harder to rewrite quietly; on macOS:</p>
     <figure class="code">
-<pre><code><span class="p">$ </span>log show --last 1d --predicate 'eventMessage CONTAINS "ocluso audit"'</code></pre>
+<pre><code><span class="p">$ </span>log show --last 1d --predicate 'eventMessage CONTAINS "ocluso audit"'
+<span class="p">$ </span>ocluso log --verify     <span class="cm"># was anything removed or changed?</span></code></pre>
     </figure>
     <div class="note">
       <p>The log is evidence, not proof. It records what went through ocluso on this machine. A process running as you could edit the file, and a direct keychain read that slips past the guard will not appear in it.</p>
@@ -722,7 +767,7 @@ ocluso run -- make deploy</code></pre>
     <dl class="kv">
       <dt>OCLUSO_HOME</dt><dd>Use this directory instead of <code>~/.config/ocluso</code>.</dd>
       <dt>OCLUSO_AGENT</dt><dd>Marks the process as an agent session and names the agent. Setup sets it for the agents it configures. ocluso also recognises the markers agents set themselves, such as <code>CLAUDECODE</code> and <code>CODEX_CI</code>.</dd>
-      <dt>OCLUSO_NO_SYSLOG</dt><dd>Set to <code>1</code> to stop mirroring audit events to the system log.</dd>
+      <dt>OCLUSO_NO_SYSLOG</dt><dd>Set to <code>1</code> to stop mirroring audit events to the system log. Ignored for AI agents.</dd>
       <dt>OCLUSO_SERVICE</dt><dd>The keychain service name items are stored under. Default <code>ocluso</code>.</dd>
       <dt>OP_SERVICE_ACCOUNT_TOKEN</dt><dd>Read by the 1Password CLI, for the 1Password store in CI.</dd>
     </dl>
@@ -803,6 +848,10 @@ ocluso run -- make deploy</code></pre>
           <tr><td class="nw"><code>mcp-keys [move]</code></td><td>Find keys in MCP server settings and move them.</td></tr>
           <tr><td class="nw"><code>commit-check [--install]</code></td><td>Stop a commit that contains a key.</td></tr>
           <tr><td class="nw"><code>completion zsh|bash|fish</code></td><td>Tab completion.</td></tr>
+          <tr><td class="nw"><code>kube</code></td><td>Cluster logins: what is in plain text, move, restore, protect.</td></tr>
+          <tr><td class="nw"><code>guard-ai -t NAME -- CMD</code></td><td>Run an AI tool with its requests searched for your keys.</td></tr>
+          <tr><td class="nw"><code>policy</code></td><td>Which company rules apply here.</td></tr>
+          <tr><td class="nw"><code>mcp add [TOOL]</code></td><td>Connect another AI app.</td></tr>
           <tr><td class="nw"><code>add NAME</code></td><td>Store a value from a hidden prompt, standard input, <code>--from-env</code> or <code>--from-rc</code>, or stand for an AWS profile with <code>--aws-profile</code>.</td></tr>
           <tr><td class="nw"><code>import [FILE…]</code></td><td>Copy credentials from <code>.env</code>, <code>.npmrc</code> or <code>~/.aws/credentials</code>.</td></tr>
           <tr><td class="nw"><code>login NAME</code> / <code>aws-profiles</code></td><td>Sign in to an AWS profile, or list the profiles.</td></tr>
@@ -822,7 +871,7 @@ ocluso run -- make deploy</code></pre>
           <tr><td class="nw"><code>setup</code> / <code>teardown</code></td><td>Integrate the shell and agents, or undo it.</td></tr>
           <tr><td class="nw"><code>scan-rc</code></td><td>Report tokens exported in shell rc files. Never edits them.</td></tr>
           <tr><td class="nw"><code>cleanup [FILE:LINE…]</code></td><td>Remove shell-file lines and history entries whose value is already stored. Asks first. People only.</td></tr>
-          <tr><td class="nw"><code>log</code></td><td>Read the audit trail.</td></tr>
+          <tr><td class="nw"><code>log [--verify]</code></td><td>Read the audit trail, or check that nothing was removed from it.</td></tr>
           <tr><td class="nw"><code>guard -- 'CMD'</code></td><td>Show whether the agent guard would block a command.</td></tr>
           <tr><td class="nw"><code>mcp</code></td><td>Run the MCP server.</td></tr>
           <tr><td class="nw"><code>version</code> / <code>help</code></td><td>Version and usage.</td></tr>

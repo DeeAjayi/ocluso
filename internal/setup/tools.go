@@ -1,7 +1,6 @@
 package setup
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,9 +24,7 @@ type Tool struct {
 	Status    string `json:"status"`    // connected | partial | missing | not_installed
 	Automatic bool   `json:"automatic"` // `ocluso setup` does it
 	Parts     []Part `json:"parts"`
-	Fix       string `json:"fix"`               // a command, or what to do with Snippet
-	File      string `json:"file,omitempty"`    // where Snippet goes
-	Snippet   string `json:"snippet,omitempty"` // goes inside "mcpServers"
+	Fix       string `json:"fix"` // a command
 	Note      string `json:"note,omitempty"`
 }
 
@@ -114,6 +111,95 @@ func serves(home, app string) bool {
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
+func listed(d *jdoc, name string, path ...string) (found, any bool) {
+	vals, arr := d.elements(path...)
+	for _, v := range vals {
+		found = found || v == name
+	}
+	return found, arr != nil
+}
+
+func gemini(o Options, shell bool) []Part {
+	p := filepath.Join(o.Home, ".gemini", "settings.json")
+	guard, mcp, read := false, serves(o.Home, "Gemini CLI"), true
+	if d := readJdoc(p); d != nil {
+		es, _ := d.elements("hooks", "BeforeTool")
+		guard = hooked(es, "gemini-before-tool")
+		if on := d.at("hooksConfig", "enabled"); on != nil && on.kind == 'f' {
+			guard = false
+		}
+		if off, _ := listed(d, "ocluso-guard", "hooksConfig", "disabled"); off {
+			guard = false
+		}
+		if off, _ := listed(d, "ocluso", "mcp", "excluded"); off {
+			mcp = false
+		}
+		if ok, limited := listed(d, "ocluso", "mcp", "allowed"); limited && !ok {
+			mcp = false
+		}
+		if n := d.at("context", "fileName"); n != nil { // it may have been told to read other files instead
+			read = strings.Contains(d.src[n.start:n.end], `"GEMINI.md"`)
+		}
+	}
+	return []Part{{partCommands, shell}, {partGuard, guard}, {partInstructions, read && hasBlock(filepath.Join(o.Home, ".gemini", "GEMINI.md"), mdMarkers)}, {partMCP, mcp}}
+}
+
+// each reports whether every file of the tool that lists servers has ocluso's.
+func (o Options) each(id string) bool {
+	ok, n := true, 0
+	for _, t := range o.targets(id) {
+		if !strings.HasPrefix(t.kind, "json-mcp") {
+			continue
+		}
+		n++
+		here := false
+		es, _ := ListMCP(MCPConfig{Path: t.path})
+		for _, e := range es {
+			here = here || e.For == "" && IsOclusoMCP(e)
+		}
+		ok = ok && here
+	}
+	return ok && n > 0
+}
+
+// windsurf: the guard exists only since Devin, whose hooks are documented.
+func windsurf(o Options, shell bool) []Part {
+	ps := []Part{{partCommands, shell}}
+	for _, t := range o.targets("windsurf") {
+		switch t.kind {
+		case "json-devin-hooks":
+			ok := false
+			if d := readJdoc(t.path); d != nil {
+				es, _ := d.elements("hooks", "PreToolUse")
+				ok = hooked(es, "devin-pre-tool-use")
+			}
+			ps = append(ps, Part{partGuard, ok})
+		case "block-md":
+			if ch, err := o.plan([]target{t}); err == nil && len(ch) == 0 && !hasBlock(t.path, mdMarkers) {
+				continue // no room for them
+			}
+			ps = append(ps, Part{partInstructions, hasBlock(t.path, mdMarkers)})
+		}
+	}
+	return append(ps, Part{partMCP, o.each("windsurf")})
+}
+
+// vscode: guard and instructions live in Copilot's own folder.
+func vscode(o Options, shell bool) []Part {
+	ps := []Part{{partCommands, shell}}
+	for _, t := range o.targets("vscode") {
+		if t.kind == "owned" {
+			c, _, _ := readFile(t.path)
+			name := partInstructions
+			if strings.HasSuffix(t.path, ".json") {
+				name = partGuard
+			}
+			ps = append(ps, Part{name, c != "" && (c == t.owned || strings.Contains(c, "ocluso")) && runnable(o.Bin)})
+		}
+	}
+	return append(ps, Part{partMCP, o.each("vscode")})
+}
+
 // Tools reports every tool ocluso knows, connected or not.
 func Tools(o Options) []Tool {
 	H := func(p ...string) string { return filepath.Join(append([]string{o.Home}, p...)...) }
@@ -160,8 +246,11 @@ func Tools(o Options) []Tool {
 			{partCommands, shell},
 			{partGuard, hooked(entries(H(".cursor", "hooks.json"), "beforeShellExecution"), "cursor-before-shell")},
 			{partMCP, serves(o.Home, "Cursor")}}},
+		{ID: "claude-desktop", Name: "Claude Desktop", Parts: []Part{{partMCP, serves(o.Home, "Claude Desktop")}}},
+		{ID: "gemini", Name: "Gemini CLI", Parts: gemini(o, shell)},
+		{ID: "windsurf", Name: "Windsurf", Parts: windsurf(o, shell)},
+		{ID: "vscode", Name: "VS Code", Parts: vscode(o, shell)},
 	}
-	broken, fixable := false, []string{}
 	for i := range tools {
 		t := &tools[i]
 		t.Automatic = true
@@ -169,18 +258,18 @@ func Tools(o Options) []Tool {
 		for _, p := range t.Parts {
 			if p.OK {
 				ok++
-				if p.Name != partCommands || t.ID == "claude" || t.ID == "shell" { // Codex and Cursor use the shell's
+				if p.Name != partCommands || t.ID == "claude" || t.ID == "shell" { // the others use the shell's
 					own++
 				}
 			}
 		}
 		switch {
+		case !det[t.ID] && own == 0:
+			t.Status = "not_installed"
 		case ok == len(t.Parts):
 			t.Status = "connected"
 		case own > 0:
 			t.Status = "partial"
-		case !det[t.ID]:
-			t.Status = "not_installed"
 		default:
 			t.Status = "missing"
 		}
@@ -194,67 +283,18 @@ func Tools(o Options) []Tool {
 		only := o
 		only.Only = []string{t.ID}
 		ch, err := PlanSetup(only)
-		if len(ch) == 0 && err == nil && !shell {
-			only.Only = []string{"shell"}
+		if usesShell := t.Parts[0].Name == partCommands && t.ID != "claude" && t.ID != "shell"; usesShell && !shell && err == nil {
+			only.Only = []string{"shell", t.ID}
 			ch, err = PlanSetup(only)
 		}
 		switch {
 		case err != nil:
-			broken = true
-			t.Note = "one of its settings files can't be read; `ocluso setup --only " + t.ID + " --dry-run` says which"
+			t.Note = "one of its settings files can't be changed; `ocluso setup --only " + t.ID + " --dry-run` says which"
 		case len(ch) == 0:
 			t.Note = "setup has nothing to add: hooks or the ocluso entry were switched off or changed in " + t.Name + "'s settings"
 		default:
-			t.Fix = "ocluso setup"
-			fixable = append(fixable, t.ID)
+			t.Fix = "ocluso setup --only " + strings.Join(only.Only, ",")
 		}
 	}
-	for i := range tools { // plain `setup` stops at a file it can't read
-		if broken && tools[i].Fix != "" {
-			tools[i].Fix = "ocluso setup --only " + strings.Join(fixable, ",")
-		}
-	}
-
-	manual := func(id, name, agent string, installed bool, file string) Tool {
-		t := Tool{ID: id, Name: name, Status: "not_installed", Parts: []Part{{partMCP, installed && serves(o.Home, name)}}}
-		switch {
-		case !installed:
-			return t
-		case t.Parts[0].OK:
-			t.Status = "connected"
-			return t
-		}
-		t.Status, t.File = "missing", file
-		bin, _ := json.Marshal(o.Bin)
-		entry := `{"command": ` + string(bin) + `, "args": ["mcp"], "env": {"OCLUSO_AGENT": "` + agent + `"}}`
-		t.Snippet = `"ocluso": ` + entry
-		t.Fix = `In ` + o.rel(file) + `, add this inside "mcpServers", then restart ` + name
-		return t
-	}
-	desktop := H("Library", "Application Support", "Claude")
-	if !exists(desktop) {
-		desktop = H(".config", "Claude")
-	}
-	tools = append(tools, manual("claude-desktop", "Claude Desktop", "claude-desktop", exists(desktop), filepath.Join(desktop, "claude_desktop_config.json")))
-
-	// ~/.gemini alone proves nothing: other Google tools use it too.
-	g := manual("gemini", "Gemini CLI", "gemini-cli", exists(H(".gemini", "settings.json")) || runnable("gemini"), H(".gemini", "settings.json"))
-	if g.Status == "missing" {
-		g.File, g.Snippet = "", ""
-		g.Fix = "gemini mcp add --scope user -e OCLUSO_AGENT=gemini-cli ocluso " + shQuote(o.Bin) + " mcp"
-	}
-	tools = append(tools, g)
-	tools = append(tools, manual("windsurf", "Windsurf", "windsurf", exists(H(".codeium", "windsurf")), H(".codeium", "windsurf", "mcp_config.json")))
-
-	code := false
-	for _, d := range VSCodeDirs(o.Home) {
-		code = code || exists(d)
-	}
-	v := manual("vscode", "VS Code", "vscode", code, "")
-	if v.Status == "missing" {
-		v.Snippet = ""
-		bin, _ := json.Marshal(o.Bin)
-		v.Fix = "code --add-mcp " + shQuote(`{"name":"ocluso","type":"stdio","command":`+string(bin)+`,"args":["mcp"],"env":{"OCLUSO_AGENT":"vscode"}}`)
-	}
-	return append(tools, v)
+	return tools
 }

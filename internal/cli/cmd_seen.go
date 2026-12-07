@@ -30,7 +30,7 @@ func (a *App) cmdSeen(in []string) error {
 	}
 	for _, n := range p.pos {
 		if f.Get(n) == nil {
-			return fmt.Errorf("unknown token %s", n)
+			return noToken(f, n)
 		}
 	}
 	plan := &cleanupPlan{Skipped: []string{}}

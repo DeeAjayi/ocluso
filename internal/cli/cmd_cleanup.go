@@ -207,7 +207,7 @@ func (a *App) storedValues(f *store.File, plan *cleanupPlan, ask func(name strin
 			continue // stands for an AWS profile: there is no stored value
 		}
 		read := kr.Get
-		if t.From != "" && ask != nil && ask(t.Name) {
+		if (t.From != "" || isTouch(t)) && ask != nil && ask(t.Name) {
 			read = kr.Fetch
 		}
 		v, err := read(t.Name)
@@ -459,7 +459,7 @@ func plural(n int, word string) string {
 	if n == 1 {
 		return "1 " + word
 	}
-	if strings.HasSuffix(word, "y") && !strings.HasSuffix(word, "ey") {
+	if strings.HasSuffix(word, "y") && !strings.HasSuffix(word, "ey") && !strings.HasSuffix(word, "ay") {
 		return fmt.Sprintf("%d %sies", n, strings.TrimSuffix(word, "y"))
 	}
 	if strings.HasSuffix(word, "s") {
@@ -470,6 +470,9 @@ func plural(n int, word string) string {
 
 func tilde(p string) string {
 	if r, err := filepath.Rel(config.Home(), p); err == nil && !strings.HasPrefix(r, "..") {
+		if r == "." {
+			return "~"
+		}
 		return "~/" + r
 	}
 	return p

@@ -95,6 +95,8 @@ func (a *App) cmdImport(in []string) error {
 		switch {
 		case retired != nil:
 			it.Action, it.Reason = "skip", "an old value of "+retired.Name+", replaced on "+at.Local().Format("2 Jan 2006")
+		case f.Locked(it.value) != nil: // a second copy would get round Touch ID
+			it.Action, it.Reason = "skip", "ocluso has it behind Touch ID as "+f.Locked(it.value).Name
 		case keyring.ValidateName(it.Name) != nil:
 			it.Action, it.Reason = "skip", "not a usable token name"
 		case seen[it.Name]:

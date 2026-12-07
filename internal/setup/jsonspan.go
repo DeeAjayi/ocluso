@@ -165,12 +165,13 @@ func (p *spanParser) str() (*jnode, error) {
 
 // jdoc is a JSON document edited in place.
 type jdoc struct {
-	src  string
-	unit string // indentation unit
+	src   string
+	unit  string // indentation unit
+	loose bool   // comments and trailing commas are allowed
 }
 
 func newJdoc(src string) (*jdoc, error) {
-	if strings.TrimSpace(src) == "" {
+	if strings.TrimSpace(strings.TrimPrefix(src, "\xef\xbb\xbf")) == "" {
 		src = "{}\n"
 	}
 	d := &jdoc{src: src, unit: DetectIndent([]byte(src))}
@@ -181,7 +182,17 @@ func newJdoc(src string) (*jdoc, error) {
 }
 
 func (d *jdoc) root() (*jnode, error) {
-	p := &spanParser{s: d.src}
+	s := d.src
+	if d.loose {
+		var err error
+		if s, err = relaxJSON(s); err != nil {
+			return nil, err
+		}
+	}
+	p := &spanParser{s: s}
+	if strings.HasPrefix(s, "\xef\xbb\xbf") { // a byte order mark, which stays where it is
+		p.pos = 3
+	}
 	n, err := p.value()
 	if err != nil {
 		return nil, err
@@ -270,6 +281,10 @@ func (d *jdoc) setMember(path []string, key string, v any, onCreate func(string)
 		d.splice(m.val.start, m.val.end, d.render(v, ind))
 		return nil
 	}
+	if d.noted() && (len(obj.members) > 0 || strings.TrimSpace(d.src[obj.start+1:obj.end-1]) != "") {
+		d.addFirst(obj, key, v)
+		return nil
+	}
 	if len(obj.members) == 0 {
 		outer := d.lineIndent(obj.start)
 		inner := outer + d.unit
@@ -293,6 +308,10 @@ func (d *jdoc) removeMember(path []string, key string) bool {
 		return false
 	}
 	ms := obj.members
+	if d.noted() {
+		d.cut(obj, i)
+		return true
+	}
 	switch {
 	case len(ms) == 1:
 		d.splice(obj.start, obj.end, "{}")
@@ -310,9 +329,9 @@ func (d *jdoc) elements(path ...string) ([]any, *jnode) {
 	if arr == nil || arr.kind != '[' {
 		return nil, nil
 	}
-	out := make([]any, len(arr.elems))
+	out, src := make([]any, len(arr.elems)), d.plain()
 	for i, e := range arr.elems {
-		out[i], _ = ParseJSON([]byte(d.src[e.start:e.end]))
+		out[i], _ = ParseJSON([]byte(src[e.start:e.end]))
 	}
 	return out, arr
 }

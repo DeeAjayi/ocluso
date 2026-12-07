@@ -25,6 +25,51 @@ func Quiet(store string) bool {
 	return ok
 }
 
+// GetWithin reads a value, but not for long. A locked keychain asks for a
+// password; when the time is up, the question goes away with the program that
+// asked. Use it only with Quiet stores.
+func GetWithin(b Backend, name string, wait time.Duration) (string, error) {
+	if err := ValidateName(name); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	var cmd *exec.Cmd
+	switch k := b.(type) {
+	case *macOS:
+		cmd = exec.CommandContext(ctx, k.bin, "find-generic-password", "-s", k.service, "-a", name, "-w")
+	case *secretService:
+		bin, err := k.bin()
+		if err != nil {
+			return "", err
+		}
+		cmd = exec.CommandContext(ctx, bin, "lookup", "service", k.service, "account", name)
+	default:
+		type answer struct {
+			v   string
+			err error
+		}
+		c := make(chan answer, 1)
+		go func() { v, err := b.Get(name); c <- answer{v, err} }()
+		select {
+		case r := <-c:
+			return r.v, r.err
+		case <-ctx.Done():
+			return "", ErrSlow
+		}
+	}
+	cmd.WaitDelay = 100 * time.Millisecond
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", ErrSlow
+	}
+	v := strings.TrimSuffix(string(out), "\n")
+	if err != nil || v == "" {
+		return "", errors.New("the keychain gave no value")
+	}
+	return v, nil
+}
+
 // ErrSlow means that a store did not answer in time.
 var ErrSlow = errors.New("no answer from the keychain")
 

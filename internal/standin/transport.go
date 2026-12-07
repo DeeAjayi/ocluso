@@ -20,11 +20,21 @@ var testUpstream func() (addr string, roots *x509.CertPool)
 // testProxyOff ignores HTTPS_PROXY in tests that set it for the child.
 var testProxyOff bool
 
-// transport connects to host and nothing else.
-func transport(host string) (*http.Transport, error) {
+// transport trusts the system's certificates and those in ca.
+func transport(ca []byte) (*http.Transport, error) {
 	roots, err := systemRoots()
 	if err != nil {
 		return nil, err
+	}
+	if len(ca) > 0 {
+		if roots == nil { // macOS: the system's, and then these
+			if roots, err = x509.SystemCertPool(); err != nil {
+				return nil, err
+			}
+		}
+		if !roots.AppendCertsFromPEM(ca) {
+			return nil, errors.New("the certificate file holds no certificate")
+		}
 	}
 	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	dial := d.DialContext
@@ -39,7 +49,7 @@ func transport(host string) (*http.Transport, error) {
 	return &http.Transport{
 		Proxy:               upstreamProxy,
 		DialContext:         dial,
-		TLSClientConfig:     &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12},
+		TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout: 30 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
 		MaxIdleConnsPerHost: 16,

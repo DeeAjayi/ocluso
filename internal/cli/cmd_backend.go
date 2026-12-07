@@ -10,6 +10,7 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/keyring"
 	"github.com/DeeAjayi/ocluso/internal/sources"
 	"github.com/DeeAjayi/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/touchid"
 )
 
 // normalizeStore maps user-friendly names to backend names ("" if unknown).
@@ -32,11 +33,16 @@ func storeLabel(name string) string {
 	if s := sources.ByID(name); s != nil {
 		return s.Name
 	}
+	if (&store.Token{Store: name}).Incomplete() {
+		return "not usable: details missing"
+	}
 	switch name {
 	case keyring.OnePasswordName:
 		return "1Password"
 	case store.AWSProfileStore:
 		return "AWS profile (nothing stored)"
+	case touchid.StoreName:
+		return "Touch ID on this Mac"
 	case "macos-keychain":
 		return "macOS Keychain"
 	case "secret-service":
@@ -92,7 +98,7 @@ func (a *App) cmdBackend(in []string) error {
 		a.printf("New tokens will be stored in %s.\n", storeLabel(name))
 		var others []string
 		for _, t := range f.Tokens {
-			if t.From != "" {
+			if t.From != "" || isTouch(t) {
 				continue
 			}
 			if s := t.Store; (s == "" && keyring.PlatformDefault() != name) || (s != "" && s != name) {
@@ -177,6 +183,10 @@ func (a *App) cmdMigrate(in []string) error {
 	names := p.pos
 	if len(names) == 0 {
 		for _, t := range f.Tokens {
+			if isTouch(t) { // locked on purpose
+				a.printf("  %-24s stays behind Touch ID (to change that: ocluso edit %s --no-touch-id)\n", t.Name, t.Name)
+				continue
+			}
 			if t.From != "" { // kept elsewhere on purpose
 				a.printf("  %-24s stays in %s (to copy it here: ocluso migrate --to %s %s)\n", t.Name, storeLabel(t.Store), p.str("to"), t.Name)
 				continue
@@ -197,7 +207,7 @@ func (a *App) cmdMigrate(in []string) error {
 	for _, n := range names {
 		t := f.Get(n)
 		if t == nil {
-			return fmt.Errorf("unknown token %s", n)
+			return noToken(f, n)
 		}
 		if t.AWSProfile != "" {
 			continue // nothing stored
@@ -224,7 +234,10 @@ func (a *App) cmdMigrate(in []string) error {
 		}
 		if err := a.update(func(f *store.File) error {
 			if t := f.Get(n); t != nil {
-				t.Store, t.From, t.LastPrint, t.Repo = to, "", "", ""
+				t.Store, t.From, t.LastPrint, t.Repo, t.KeptIn = to, "", "", "", ""
+				if to == keyring.OnePasswordName {
+					f.Remember(t, v)
+				}
 			}
 			return nil
 		}); err != nil {
