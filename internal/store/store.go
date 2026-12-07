@@ -36,6 +36,7 @@ type CheckResult struct {
 	Message  string    `json:"message,omitempty"`
 	Identity string    `json:"identity,omitempty"` // e.g. GitHub login; never a value
 	Scopes   []string  `json:"scopes,omitempty"`
+	NoExpiry bool      `json:"no_expiry,omitempty"` // the provider says it never expires
 }
 
 // Token is one named credential's metadata.
@@ -61,6 +62,7 @@ type Token struct {
 	WarnDays        int                 `json:"warn_days,omitempty"`
 	Check           *CustomCheck        `json:"check,omitempty"`
 	LastCheck       *CheckResult        `json:"last_check,omitempty"`
+	Replaced        []Replaced          `json:"replaced,omitempty"` // fingerprints of values rotated out
 }
 
 // AllowsAgent reports whether the named agent may use t. Agents are
@@ -204,6 +206,16 @@ type Settings struct {
 	ExtraShims []string `json:"extra_shims,omitempty"` // shim these even if no token binds them
 	Backend    string   `json:"backend,omitempty"`     // store for NEW tokens ("" = platform keychain)
 	OPVault    string   `json:"op_vault,omitempty"`    // 1Password vault ("" = op's default)
+	// Repos: folder -> usual token or variable -> token to use there instead.
+	Repos    map[string]map[string]string `json:"repos,omitempty"`
+	MCP      []MCPLaunch                  `json:"mcp,omitempty"`       // servers `mcp-run` may start
+	PrintKey string                       `json:"print_key,omitempty"` // random key for the fingerprints of replaced values
+}
+
+// MCPLaunch is an approved MCP server start, with {{ocluso:NAME}} in place of keys.
+type MCPLaunch struct {
+	Argv []string          `json:"argv"`
+	Env  map[string]string `json:"env,omitempty"` // only variables that hold a placeholder
 }
 
 // File is the on-disk document.

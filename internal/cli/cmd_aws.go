@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/audit"
-	"github.com/oladipupo/ocluso/internal/awsprofile"
-	"github.com/oladipupo/ocluso/internal/checks"
-	"github.com/oladipupo/ocluso/internal/config"
-	"github.com/oladipupo/ocluso/internal/keyring"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/awsprofile"
+	"github.com/DeeAjayi/ocluso/internal/checks"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // addAWSProfile adds a token that stands for an AWS profile: every use gets

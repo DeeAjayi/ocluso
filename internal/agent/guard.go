@@ -69,6 +69,8 @@ var staticRules = []rule{
 		"Reading the OS keychain programmatically is blocked for agents."},
 	{"ocluso-reveal", regexp.MustCompile(`\bocluso\s+(copy|get|show|reveal|export|print|cat|value)\b`),
 		"ocluso never reveals values to agents."},
+	{"mcp-run", regexp.MustCompile(runPos + `(?:\S*/)?ocluso["']?\s+["']?mcp-run\b|ocluso["']?\s+["']?mcp-run["']?\s+(?:-\S*\s+\S+\s+)?--\s`),
+		"ocluso mcp-run only starts the MCP servers in the user's app settings. Use: ocluso run -t NAME -- <command>"},
 	{"ocluso-nomask", regexp.MustCompile(`\bocluso\b[^|;&\n]*\s--(no-mask|unmasked)\b`),
 		"Disabling output masking is not allowed for agents."},
 	{"audit-tamper", regexp.MustCompile(`(\b(rm|mv|cp|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*ocluso/audit\.log|\blog\s+erase\b`),

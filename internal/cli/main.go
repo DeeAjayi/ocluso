@@ -8,6 +8,8 @@ import (
 
 const usage = `ocluso - keep API tokens in the OS keychain; let you and your AI agents USE them, never READ them.
 
+New here? Run: ocluso start   (moves the keys in your shell files into the keychain and sets everything up)
+
 Tokens
   add NAME [opts]          store a token (hidden prompt, piped stdin, or --from-env[=VAR])
       --env VAR              env var name(s) to inject as (default: NAME uppercased)
@@ -51,6 +53,8 @@ Env var mapping (which secret becomes which variable)
   add/edit NAME --env VAR,... --command-env gh=GH_TOKEN,...   set them all at once
   copy NAME                copy to clipboard (humans only; auto-clears after 30s)
   project init NAME...     write .ocluso.toml (names only) | project check | project show
+  use GITHUB_TOKEN=other   in this folder, use token "other" as GITHUB_TOKEN (private to this machine)
+                           use: show | use --all | use --remove GITHUB_TOKEN
   trust [DIR] [--yes]      approve a repo's .ocluso.toml on this machine; until then nothing
                            it declares is injected, and a changed file must be approved again
   trust --list [--json]    approved files  |  untrust [DIR]   withdraw an approval
@@ -63,6 +67,9 @@ Agents & shell
   teardown [--dry-run] [--diff] [--yes]   undo everything setup did
   setup --status           what is integrated
   scan-rc                  report tokens exported in shell rc files (never edits them)
+  mcp-keys [move [SERVER...]] [--file FILE] [--dry-run] [--yes]
+                           find keys written in MCP server configs (Cursor, Claude…); move stores
+                           them and starts those servers through ocluso
   cleanup [FILE:LINE...] [--dry-run] [--yes] [--json]
                            remove shell-file lines and history entries whose value ocluso
                            already stores; list programs that still hold them (humans only)
@@ -140,6 +147,14 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdImport(rest)
 	case "project":
 		err = a.cmdProject(rest)
+	case "start":
+		err = a.cmdStart(rest)
+	case "use":
+		err = a.cmdUse(rest)
+	case "mcp-run":
+		code, err = a.cmdMCPRun(rest)
+	case "mcp-keys":
+		err = a.cmdMCPKeys(rest)
 	case "cleanup":
 		err = a.cmdCleanup(rest)
 	case "trust":

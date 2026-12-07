@@ -39,7 +39,7 @@ var (
 	fishRe       = regexp.MustCompile(`^\s*set\s+(?:-[a-zA-Z]+\s+)*([A-Za-z_][A-Za-z0-9_]*)\s+(.+)$`)
 	fishExportRe = regexp.MustCompile(`\s-[a-zA-Z]*x`) // -x, -gx, -Ux…
 	sourceRe     = regexp.MustCompile(`^\s*(?:source|\.)\s+["']?([^"'\s;]+)`)
-	nameRe       = regexp.MustCompile(`(?i)(TOKEN|SECRET|API_?KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD|CREDENTIAL|_PAT$|^PAT_|AUTH)`)
+	nameRe       = regexp.MustCompile(`(?i)(TOKEN|SECRET|API_?KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD|CREDENTIAL|_PAT$|^PAT_|AUTH(?:[^Oo]|$))`)
 	valueRe      = regexp.MustCompile(`^(ghp_|github_pat_|gho_|ghs_|glpat-|sk-ant-|sk-proj-|sk-|xox[abpr]-|AKIA|ASIA|AIza|eyJ[A-Za-z0-9_-]+\.)`)
 	benignRe     = regexp.MustCompile(`(?i)^(SSH_AUTH_SOCK|GPG_TTY|.*_TOKEN_PATH|.*_KEY_PATH|.*_FILE)$`)
 )
@@ -189,6 +189,9 @@ func classify(name, raw string) (Finding, bool) {
 	case valueRe.MatchString(val):
 		f.Kind, f.Value = "literal", val
 		f.Reason = "value has a known token format"
+	case name == "AWS_SECRET_ACCESS_KEY" && len(val) == 40 && !strings.ContainsAny(val, " $"): // may contain "/"
+		f.Kind, f.Value = "literal", val
+		f.Reason = "AWS secret key"
 	case nameRe.MatchString(name) && len(val) >= 8 && !strings.ContainsAny(val, " /$"):
 		f.Kind, f.Value = "literal", val
 		f.Reason = "variable name suggests a secret"
@@ -223,3 +226,29 @@ func Names(fs []Finding) []string {
 	}
 	return out
 }
+
+// InBlock reports whether the finding sits inside a function, `if` or loop,
+// so it may apply only sometimes. It errs towards true.
+func InBlock(f Finding) bool {
+	lines, _, err := readLines(f.File)
+	if err != nil || f.Line > len(lines) {
+		return true
+	}
+	if l := lines[f.Line-1]; l != strings.TrimLeft(l, " \t") {
+		return true
+	}
+	depth := 0
+	for _, l := range lines[:f.Line-1] {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "#") {
+			continue
+		}
+		depth += len(openRe.FindAllString(l, -1)) - len(closeRe.FindAllString(l, -1))
+	}
+	return depth != 0
+}
+
+var (
+	openRe  = regexp.MustCompile(`(?:^|[\s;])\{(?:\s|$)|\)\s*\{$|(?:^|;\s*|&&\s*|\|\|\s*)(?:if|for|while|until|case|select)\s`)
+	closeRe = regexp.MustCompile(`(?:^|[\s;])\}(?:[\s;]|$)|(?:^|[\s;])(?:fi|done|esac)(?:[\s;)]|$)`)
+)

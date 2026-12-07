@@ -292,6 +292,23 @@ func ScrubBackups(dir, home string, secrets map[string]string, dryRun bool) (int
 	return n, nil
 }
 
+// DropBackups deletes setup's copies of file. Teardown then removes only
+// ocluso's own entry instead of restoring the copy.
+func DropBackups(dir, home, file string) error {
+	rel, err := filepath.Rel(home, file)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return nil
+	}
+	copies, _ := filepath.Glob(filepath.Join(dir, "*", "*"))
+	var errs []error
+	for _, c := range copies {
+		if filepath.Base(c) == strings.ReplaceAll(rel, "/", "__") {
+			errs = append(errs, os.Remove(c))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func readLines(path string) (lines []string, trailingNL bool, err error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -316,6 +333,9 @@ func joinLines(lines []string, trailingNL bool) string {
 	}
 	return s
 }
+
+// ReplaceFile is replaceFile for other packages.
+func ReplaceFile(path, orig, data string) error { return replaceFile(path, orig, data) }
 
 // replaceFile swaps path's content through a temporary file beside it,
 // keeping the permissions. It gives up if the content is no longer orig, so a

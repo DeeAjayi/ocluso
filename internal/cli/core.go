@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/audit"
-	"github.com/oladipupo/ocluso/internal/checks"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/checks"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // storeNewToken writes value to the token's store and records metadata.
@@ -40,6 +40,7 @@ func (a *App) storeNewToken(t *store.Token, value, storeName string, detect bool
 			return err
 		}
 		f.Put(t)
+		f.Unretire(value)
 		a.syncShims(f)
 		return nil
 	}); err != nil {
@@ -56,23 +57,26 @@ func (a *App) rotateValue(name, value string, expires *time.Time, via string) (t
 	if err != nil {
 		return time.Time{}, err
 	}
-	if old, err := kr.Get(name); err == nil && old == value {
+	old, err := kr.Get(name)
+	if err == nil && old == value {
 		return time.Time{}, errors.New("the new value is identical to the stored one; nothing rotated")
 	}
 	if err := kr.Set(name, value); err != nil {
 		return time.Time{}, err
 	}
 	now := a.Now().UTC()
-	return now, a.recordRotation(name, value, expires, now, via)
+	return now, a.recordRotation(name, old, value, expires, now, via)
 }
 
 // recordRotation updates the metadata after a new value was stored.
-func (a *App) recordRotation(name, value string, expires *time.Time, now time.Time, via string) error {
+func (a *App) recordRotation(name, old, value string, expires *time.Time, now time.Time, via string) error {
 	err := a.update(func(f *store.File) error {
 		t := f.Get(name)
 		if t == nil {
 			return fmt.Errorf("token %s disappeared", name)
 		}
+		f.Unretire(value)
+		f.Retire(t, old, now)
 		t.RotatedAt = &now
 		t.LastCheck = nil
 		if t.ExpirySource != "manual" {
@@ -88,4 +92,17 @@ func (a *App) recordRotation(name, value string, expires *time.Time, now time.Ti
 		a.audit(audit.Entry{Event: "rotate", Via: via, Tokens: []string{name}})
 	}
 	return err
+}
+
+// refuseRetired stops a value that was already rotated out from being stored
+// again: pasting the old key instead of the new one is an easy mistake.
+func (a *App) refuseRetired(value string) error {
+	f, err := a.load()
+	if err != nil {
+		return err
+	}
+	if t, at := f.Retired(value); t != nil {
+		return fmt.Errorf("that is an old value of %s, replaced on %s; nothing was stored. If you really want it back, add --force", t.Name, at.Local().Format("2 Jan 2006"))
+	}
+	return nil
 }

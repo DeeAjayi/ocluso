@@ -30,15 +30,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/agent"
-	"github.com/oladipupo/ocluso/internal/audit"
-	"github.com/oladipupo/ocluso/internal/checks"
-	"github.com/oladipupo/ocluso/internal/config"
-	"github.com/oladipupo/ocluso/internal/dialog"
-	"github.com/oladipupo/ocluso/internal/keyring"
-	"github.com/oladipupo/ocluso/internal/project"
-	"github.com/oladipupo/ocluso/internal/runner"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/agent"
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/checks"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/dialog"
+	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/project"
+	"github.com/DeeAjayi/ocluso/internal/runner"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 const mcpLatest = "2025-06-18"
@@ -464,7 +464,11 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 			a.denyProject(gate, "mcp", args.Command, args.Cwd)
 		}
 	}
-	r, err := a.resolveTokens(f, names, aliases, explicit, "")
+	sel := applyUses(f, firstNonEmpty(args.Cwd, "."), "", names, aliases, explicit, false)
+	r, err := a.resolveTokens(f, sel.names, sel.aliases, explicit, "")
+	if err == nil {
+		err = sel.enforce(r)
+	}
 	if err != nil {
 		return cmdFail(err.Error())
 	}
@@ -695,7 +699,11 @@ func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMes
 	if err := validateValue(v); err != nil {
 		return requestStatus("error", t.Name, "the entered value was rejected: "+err.Error())
 	}
-	if _, err := a.rotateValue(t.Name, v, nil, "dialog"); err != nil {
+	err = a.refuseRetired(v)
+	if err == nil {
+		_, err = a.rotateValue(t.Name, v, nil, "dialog")
+	}
+	if err != nil {
 		return requestStatus("error", t.Name, err.Error())
 	}
 	result := map[string]any{"status": "rotated", "name": t.Name, "message": "Rotated; re-run the command that failed."}

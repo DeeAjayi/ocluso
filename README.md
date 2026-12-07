@@ -23,12 +23,12 @@ Requires Go 1.26.3 or later (Go 1.21+ downloads the right toolchain automaticall
 app also needs the Xcode Command Line Tools (`swiftc`).
 
 ```bash
-git clone https://github.com/oladipupo/ocluso ~/Projects/ocluso && cd ~/Projects/ocluso
+git clone https://github.com/DeeAjayi/ocluso ~/Projects/ocluso && cd ~/Projects/ocluso
 ./install.sh            # CLI → ~/.local/bin/ocluso, app → ~/Applications/Ocluso.app
 ```
 
 Prebuilt CLI binaries for macOS and Linux (amd64/arm64) are attached to each
-[GitHub release](https://github.com/oladipupo/ocluso/releases). The app isn't signed or
+[GitHub release](https://github.com/DeeAjayi/ocluso/releases). The app isn't signed or
 notarized yet, so build it from source with `./install.sh`.
 
 Use `./install.sh --no-gui` for the CLI only. Linux always installs the CLI only and needs
@@ -49,6 +49,17 @@ ocluso migrate --from-tokenward --remove-old # once all is well: delete the old 
 Rename any `.tokenward.toml` to `.ocluso.toml` and run `ocluso trust` in that repository.
 
 ## Quick start
+
+```bash
+ocluso start
+```
+
+It finds the API keys exported in your shell files, stores them in the keychain, links each one
+to the programs that use it, connects your shell and coding agents, checks the keys with their
+providers and takes the lines out. It shows the plan first. Anything unclear (a key set twice,
+inside a function, or with no known program) is left where it is. `--dry-run` only previews.
+
+Or step by step:
 
 ```bash
 ocluso add GITHUB_TOKEN --for tofu,terraform,gh   # paste at the hidden prompt
@@ -119,6 +130,40 @@ ocluso cleanup ~/.zshrc:19        # just this line
 
 Programs that relied on the export stop getting it. Bind them first with
 `ocluso edit NAME --for COMMAND`. Then rotate the value, because it was in plain text.
+
+### A different token in one repo
+
+```bash
+ocluso add github-client
+cd ~/client-repo && ocluso use GITHUB_TOKEN=github-client
+```
+
+In that repo (and its worktrees), everything that would get `GITHUB_TOKEN` or `GH_TOKEN` gets
+the client's token. The choice stays on this machine. If that token can't be used, the command
+doesn't run, so your usual account never steps in. It goes by the folder you are in, so
+`tofu -chdir=client-repo` from elsewhere uses your usual token. For AWS, store each account as a
+profile and choose between those. `ocluso use` shows what applies; `--remove NAME` undoes it.
+
+### Keys in MCP server settings
+
+Many MCP servers are set up with a key written in a file such as `~/.cursor/mcp.json`.
+
+```bash
+ocluso mcp-keys                 # list them (Cursor, Claude Code, Claude Desktop, Windsurf, Gemini)
+ocluso mcp-keys move [SERVER…]  # store the keys; quit the app first
+```
+
+The file then holds a placeholder, `{{ocluso:API_KEY}}`, and the server starts through
+`ocluso mcp-run`, which fills it in and becomes the server. Remote servers are only listed,
+because the app sends that key itself. `mcp-run` starts only servers recorded by `move`; if you
+edit one by hand, run `ocluso mcp-keys approve`. Codex's `config.toml` isn't covered.
+
+### Old keys
+
+When you rotate a key, ocluso keeps a fingerprint of the old one, never the value. If the old
+key turns up again, in a shell file, an import, an MCP setting or your own paste, it is
+recognised: "that is an old value of GITHUB_TOKEN, replaced on 3 Nov". Add `--force` to store it anyway. `rotate --check` also
+tells you if the old key still works and needs revoking.
 
 ### Env var mapping: which secret becomes which variable
 

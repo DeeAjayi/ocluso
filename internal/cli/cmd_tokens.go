@@ -11,13 +11,13 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/audit"
-	"github.com/oladipupo/ocluso/internal/checks"
-	"github.com/oladipupo/ocluso/internal/config"
-	"github.com/oladipupo/ocluso/internal/health"
-	"github.com/oladipupo/ocluso/internal/keyring"
-	"github.com/oladipupo/ocluso/internal/shims"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/checks"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/health"
+	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/shims"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 var metaSpecs = []spec{
@@ -263,6 +263,18 @@ func (a *App) cmdAdd(in []string) error {
 	if err := validateValue(value); err != nil {
 		return err
 	}
+	if !p.has("force") {
+		if err := a.refuseRetired(value); err != nil {
+			return err
+		}
+	}
+	old := "" // --force: what is being overwritten
+	if prev := f.Get(name); prev != nil && prev.AWSProfile == "" {
+		t.Replaced = prev.Replaced
+		if kr, err := a.keyring(); err == nil {
+			old, _ = kr.Get(name)
+		}
+	}
 	storeName := ""
 	if st := p.str("store"); st != "" {
 		if storeName = normalizeStore(st); storeName == "" {
@@ -272,6 +284,16 @@ func (a *App) cmdAdd(in []string) error {
 	backendDesc, detected, err := a.storeNewToken(t, value, storeName, !p.has("provider"), "cli")
 	if err != nil {
 		return err
+	}
+	if old != "" && old != value {
+		if err := a.update(func(f *store.File) error {
+			if t := f.Get(name); t != nil {
+				f.Retire(t, old, a.Now().UTC())
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	a.printf("Stored %s in %s.\n", name, backendDesc)
 	if detected != "" {
@@ -355,7 +377,7 @@ func (a *App) cmdRotate(in []string) error {
 	if err := a.refuseAgent("rotating a token"); err != nil {
 		return err
 	}
-	p, err := parse(in, append([]spec{{"expires", "", kString}, {"auto", "", kBool}, {"yes", "y", kBool}}, valueSpecs...), false)
+	p, err := parse(in, append([]spec{{"expires", "", kString}, {"auto", "", kBool}, {"yes", "y", kBool}, {"force", "f", kBool}}, valueSpecs...), false)
 	if err != nil {
 		return err
 	}
@@ -384,6 +406,11 @@ func (a *App) cmdRotate(in []string) error {
 	if err := validateValue(value); err != nil {
 		return err
 	}
+	if !p.has("force") {
+		if err := a.refuseRetired(value); err != nil {
+			return err
+		}
+	}
 	var expires *time.Time
 	if p.has("expires") {
 		if expires, err = parseExpiry(p.str("expires"), a.Now()); err != nil {
@@ -395,11 +422,13 @@ func (a *App) cmdRotate(in []string) error {
 	// conclusive (HTTP 403), or needs a companion token that may have to be
 	// rotated too (an AWS key pair).
 	var checked *checks.Result
+	old := ""
 	if p.has("check") {
 		kr, err := a.keyring()
 		if err != nil {
 			return err
 		}
+		old, _ = kr.Get(name)
 		r := a.checkValue(f, kr, t, value, config.ShimDir())
 		if r.Status == "invalid" && !r.Unsure && (t.Check == nil || len(t.Check.With) == 0) {
 			return fmt.Errorf("the new value was rejected, so %s was not changed: %s. To store it anyway, rotate without the check", name, strings.TrimRight(r.Message, ": "))
@@ -414,11 +443,28 @@ func (a *App) cmdRotate(in []string) error {
 	if expires == nil && t.ExpirySource == "manual" && t.ExpiresAt != nil {
 		a.printf("  expiry is still the date you set, %s; update it with: ocluso edit %s --expires DATE\n", fmtDate(t.ExpiresAt), name)
 	}
+	page := ""
+	for _, x := range checks.All() {
+		if x.Name == t.Provider && t.APIURL == "" && x.Page != "" {
+			page = ": " + x.Page
+		}
+	}
 	if checked == nil {
 		a.printf("Verify it: ocluso check %s\n", name)
+		a.printf("If the old one is still active, revoke it%s\n", page)
 		return nil
 	}
 	a.printf("%s: %s\n", checked.Status, checked.Message)
+	if old != "" {
+		if kr, err := a.keyring(); err == nil {
+			switch a.checkValue(f, kr, t, old, config.ShimDir()).Status {
+			case "valid":
+				a.printf("The OLD value still works. Revoke it%s\n", page)
+			case "invalid":
+				a.printf("The old value no longer works.\n")
+			}
+		}
+	}
 	return a.update(func(f *store.File) error {
 		if t := f.Get(name); t != nil {
 			a.recordCheck(t, *checked, a.Now().UTC())
@@ -458,7 +504,7 @@ func (a *App) recordCheck(t *store.Token, r checks.Result, now time.Time) {
 	if r.Status == "skipped" {
 		return
 	}
-	t.LastCheck = &store.CheckResult{At: now, Status: r.Status, Message: r.Message, Identity: r.Identity, Scopes: r.Scopes}
+	t.LastCheck = &store.CheckResult{At: now, Status: r.Status, Message: r.Message, Identity: r.Identity, Scopes: r.Scopes, NoExpiry: r.NoExpiry}
 	if r.ExpiresAt != nil && t.ExpirySource != "manual" {
 		src := "provider"
 		if t.Provider == "jwt" {
@@ -525,6 +571,9 @@ func (a *App) views(f *store.File) []tokenView {
 	now := a.Now()
 	out := make([]tokenView, 0, len(f.Tokens))
 	for _, t := range f.Tokens {
+		c := *t
+		c.Replaced = nil // only for recognising old values, not for output
+		t = &c
 		out = append(out, tokenView{Token: t, Health: health.Evaluate(t, now, f.EffectiveWarnDays(t))})
 	}
 	return out
@@ -566,6 +615,7 @@ func (a *App) printTable(views []tokenView) {
 	}
 	now := a.Now()
 	tw := tabwriter.NewWriter(a.Stdout, 0, 0, 2, ' ', 0)
+	var silent []string // nothing would ever warn about these
 	fmt.Fprintln(tw, "NAME\tENV\tPROVIDER\tFOR\tEXPIRES\tROTATED\tCHECKED\tHEALTH")
 	for _, v := range views {
 		t := v.Token
@@ -577,12 +627,25 @@ func (a *App) printTable(views []tokenView) {
 			forCmds += " (no agents)"
 		}
 		exp := fmtDate(t.ExpiresAt)
+		if t.ExpiresAt == nil && t.AWSProfile == "" {
+			exp = "unknown"
+			if t.LastCheck != nil && t.LastCheck.NoExpiry {
+				exp = "never"
+			}
+		}
 		if v.Health.ExpiresInDays != nil {
 			exp += fmt.Sprintf(" (%dd)", *v.Health.ExpiresInDays)
 		}
-		rot := ago(t.LastRotated(), now)
+		rot := "-"
+		if t.RotatedAt != nil {
+			rot = ago(*t.RotatedAt, now)
+		} else if t.AWSProfile == "" {
+			rot = "never, added " + ago(t.CreatedAt, now)
+		}
 		if t.RotateEveryDays > 0 {
 			rot += fmt.Sprintf(" /%dd", t.RotateEveryDays)
+		} else if t.ExpiresAt == nil && t.AWSProfile == "" {
+			silent = append(silent, t.Name)
 		}
 		checked := "never"
 		if t.LastCheck != nil {
@@ -597,6 +660,9 @@ func (a *App) printTable(views []tokenView) {
 				a.printf("  %s: %s\n", v.Name, r)
 			}
 		}
+	}
+	if len(silent) > 0 {
+		a.printf("\nNo expiry date or reminder: %s\n  Add one: ocluso edit NAME --rotate-every 90d\n", strings.Join(silent, ", "))
 	}
 }
 

@@ -11,10 +11,18 @@ import (
 
 const header = "# ocluso shim"
 
-// Script returns the shim content for cmd.
+// Script returns the shim content for cmd. If ocluso is gone (deleted without
+// a teardown), the shim runs the real command instead of breaking it.
 func Script(bin, cmd string) string {
 	return "#!/bin/sh\n" + header + " for " + cmd + " (generated; manage with `ocluso shims`)\n" +
-		"exec " + shq(bin) + " shim-exec " + shq(cmd) + " \"$@\"\n"
+		"if [ -x " + shq(bin) + " ]; then exec " + shq(bin) + " shim-exec " + shq(cmd) + ` "$@"; fi
+here=$(cd "$(dirname "$0")" && pwd -P); IFS=:; set -f
+for d in $PATH; do
+  [ "$(cd "${d:-.}" 2>/dev/null && pwd -P)" = "$here" ] && continue
+  if [ -f "${d:-.}/"` + shq(cmd) + ` ] && [ -x "${d:-.}/"` + shq(cmd) + ` ]; then unset IFS; exec "${d:-.}/"` + shq(cmd) + ` "$@"; fi
+done
+echo "ocluso: "` + shq(cmd) + `" not found" >&2; exit 127
+`
 }
 
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

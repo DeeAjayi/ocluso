@@ -1,0 +1,492 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"syscall"
+
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/rcscan"
+	"github.com/DeeAjayi/ocluso/internal/runner"
+	"github.com/DeeAjayi/ocluso/internal/setup"
+	"github.com/DeeAjayi/ocluso/internal/store"
+)
+
+type mcpKeyView struct {
+	File   string   `json:"file"`
+	Server string   `json:"server"`
+	Keys   []string `json:"keys"`   // variable names or flags, never values
+	Action string   `json:"action"` // move | keep
+	Reason string   `json:"reason,omitempty"`
+	Tokens []string `json:"tokens,omitempty"` // where they are stored, once moved
+	InGit  bool     `json:"in_git,omitempty"`
+}
+
+// cmdMCPKeys finds keys written in MCP server configs and moves them into the store.
+func (a *App) cmdMCPKeys(in []string) error {
+	p, err := parse(in, []spec{{"file", "", kMulti}, {"dry-run", "n", kBool}, {"yes", "y", kBool}, {"json", "", kBool}}, false)
+	if err != nil {
+		return err
+	}
+	move := len(p.pos) > 0 && p.pos[0] == "move"
+	if len(p.pos) == 1 && p.pos[0] == "approve" {
+		return a.approveMCP(p)
+	}
+	if len(p.pos) > 0 && !move {
+		return usagef("usage: ocluso mcp-keys [--file FILE] [--json] | mcp-keys approve | mcp-keys move [SERVER...] [--file FILE] [--dry-run] [--yes]")
+	}
+	if move && !p.has("dry-run") {
+		if err := a.refuseAgent("moving keys out of MCP configs"); err != nil {
+			return err
+		}
+	}
+	files := setup.MCPFiles(config.Home())
+	if p.has("file") {
+		files = nil
+		for _, f := range p.multi("file") {
+			abs, err := filepath.Abs(f)
+			if err != nil {
+				return err
+			}
+			if _, err := os.Stat(abs); err != nil {
+				return err
+			}
+			files = append(files, abs)
+		}
+	}
+	want := map[string]bool{}
+	if move {
+		for _, n := range p.pos[1:] {
+			want[n] = true
+		}
+	}
+	limited := len(want) > 0
+	f0, err := a.load()
+	if err != nil {
+		return err
+	}
+	byFile := map[string][]setup.MCPServer{}
+	views := []*mcpKeyView{}
+	viewOf := map[string][]*mcpKeyView{}
+	var unread []string
+	n := 0
+	for _, f := range files {
+		servers, err := setup.ScanMCP(f)
+		if err != nil {
+			unread = append(unread, err.Error())
+			continue
+		}
+		for _, s := range servers {
+			if limited && !want[s.Name] {
+				continue
+			}
+			want[s.Name] = false
+			v := &mcpKeyView{File: f, Server: s.Name, Action: "move", Reason: s.Reason, InGit: rcscan.InGitRepo(f)}
+			for _, k := range s.Keys {
+				v.Keys = append(v.Keys, k.Name)
+				if t, at := f0.Retired(k.Value); t != nil && s.Reason == "" {
+					s.Reason = fmt.Sprintf("holds an old value of %s, replaced on %s. Put the right key in the file, then move it", t.Name, at.Local().Format("2 Jan 2006"))
+				}
+			}
+			v.Reason = s.Reason
+			if s.Reason != "" {
+				v.Action = "keep"
+			} else {
+				byFile[f] = append(byFile[f], s)
+				viewOf[f] = append(viewOf[f], v)
+				n++
+			}
+			views = append(views, v)
+		}
+	}
+	for name, missing := range want {
+		if missing {
+			return fmt.Errorf("no server called %q holds a key in these files (see `ocluso mcp-keys`)", name)
+		}
+	}
+	if !p.has("json") {
+		a.printMCPKeys(views, unread)
+	}
+	if !move || p.has("dry-run") || n == 0 {
+		if p.has("json") {
+			return json.NewEncoder(a.Stdout).Encode(map[string]any{"servers": views, "unread": append([]string{}, unread...)})
+		}
+		if n > 0 && !move {
+			a.printf("\nMove them into ocluso: ocluso mcp-keys move [SERVER...]\n")
+		}
+		return nil
+	}
+	if !p.has("yes") {
+		if !a.stdinTTY() {
+			return errors.New("nothing changed: review with `ocluso mcp-keys`, then re-run with --yes")
+		}
+		if !a.confirm(fmt.Sprintf("\nQuit the apps above first: an open one can write its old settings back.\nStore these keys and start %s through ocluso?", plural(n, "server"))) {
+			return errors.New("aborted; nothing changed")
+		}
+	}
+	bin, err := selfPath()
+	if err != nil {
+		return err
+	}
+	st, err := a.newMCPStore()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	moved := map[string]string{} // token -> value, to blank setup's backups
+	for _, f := range files {
+		if len(byFile[f]) == 0 {
+			continue
+		}
+		used, err := a.moveMCPFile(f, bin, byFile[f], st)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", tilde(f), err))
+			continue
+		}
+		errs = append(errs, rcscan.DropBackups(config.BackupDir(), config.Home(), f)) // setup's copies hold the keys
+		for i, s := range byFile[f] {
+			for _, k := range s.Keys {
+				moved[used[k.Value]] = k.Value
+				viewOf[f][i].Tokens = append(viewOf[f][i].Tokens, used[k.Value])
+			}
+			a.audit(audit.Entry{Event: "edit", Via: "cli", Tokens: viewOf[f][i].Tokens, Result: "moved keys of MCP server " + s.Name + " out of " + f})
+			if !p.has("json") {
+				a.printf("Moved %s in %s (stored as %s)\n", printable(s.Name), tilde(f), strings.Join(viewOf[f][i].Tokens, ", "))
+			}
+		}
+	}
+	if p.has("json") {
+		return errors.Join(append(errs, json.NewEncoder(a.Stdout).Encode(map[string]any{"servers": views, "unread": append([]string{}, unread...)}))...)
+	}
+	if len(moved) > 0 {
+		a.printf("\nOpen the app and check each server still connects. It may ask you to approve the changed ones.\nApps can keep their own older copies, such as ~/.claude.json.backup and ~/.claude/backups.\nThese keys were in plain text: replace each one at its provider, then: ocluso rotate NAME\n")
+	}
+	return errors.Join(errs...)
+}
+
+func (a *App) printMCPKeys(views []*mcpKeyView, unread []string) {
+	if len(views) == 0 {
+		a.printf("No keys found in MCP server configs.\n")
+	} else {
+		a.printf("Keys written in MCP server configs:\n")
+	}
+	file := ""
+	for _, v := range views {
+		if v.File != file {
+			file = v.File
+			a.printf("\n%s\n", printable(tilde(file)))
+			if v.InGit {
+				a.printf("  (in a git repository: the keys may stay in its history, and teammates would need ocluso too)\n")
+			}
+		}
+		a.printf("  %-5s %-22s %s\n", v.Action, printable(v.Server), strings.Join(v.Keys, ", "))
+		if v.Reason != "" {
+			a.printf("        %s\n", v.Reason)
+		}
+	}
+	for _, u := range unread {
+		a.printf("\nNot checked: %s\n", printable(u))
+	}
+}
+
+// mcpStore finds or creates a stored token for each value.
+type mcpStore struct {
+	a     *App
+	names map[string]string // value -> token name
+}
+
+func (a *App) newMCPStore() (*mcpStore, error) {
+	f, err := a.load()
+	if err != nil {
+		return nil, err
+	}
+	kr, err := a.keyring()
+	if err != nil {
+		return nil, err
+	}
+	s := &mcpStore{a: a, names: map[string]string{}}
+	for _, t := range f.Tokens {
+		// An off-limits token would not be given to an app's server.
+		if t.AWSProfile != "" || t.AgentDenied {
+			continue
+		}
+		if v, err := kr.Get(t.Name); err == nil && v != "" {
+			s.names[v] = t.Name
+		}
+	}
+	return s, nil
+}
+
+var notNameRe = regexp.MustCompile(`[^A-Za-z0-9]+`)
+
+// put returns the name the value is stored under, storing it if needed. An
+// existing token is never overwritten.
+func (s *mcpStore) put(server string, k setup.MCPKey) (string, error) {
+	if n := s.names[k.Value]; n != "" {
+		return n, nil
+	}
+	clean := func(x string) string {
+		return strings.Trim(strings.ToUpper(notNameRe.ReplaceAllString(x, "_")), "_")
+	}
+	short, long := clean(k.Name), clean(server+"_"+k.Name)
+	cands := []string{short, long}
+	if len(short) < 8 || !strings.Contains(short, "_") { // "TOKEN" alone says nothing
+		cands = []string{long}
+	}
+	for i := 2; i < 50; i++ {
+		cands = append(cands, fmt.Sprintf("%s_%d", long, i))
+	}
+	f, err := s.a.load()
+	if err != nil {
+		return "", err
+	}
+	for _, name := range cands {
+		t := &store.Token{Name: name, Env: []string{store.DefaultEnvName(name)}, CreatedAt: s.a.Now().UTC()}
+		if len(name) > 100 || f.Get(name) != nil || f.ByEnv(name) != nil || f.Conflict(t) != nil {
+			continue
+		}
+		if _, _, err := s.a.storeNewToken(t, k.Value, "", true, "cli"); err != nil {
+			return "", err
+		}
+		s.names[k.Value] = name
+		return name, nil
+	}
+	return "", fmt.Errorf("no free name for %s", k.Name)
+}
+
+// moveMCPFile stores the keys, then rewrites the file in one step, so a
+// failure can leave a spare stored copy but never a server without its key.
+func (a *App) moveMCPFile(file, bin string, servers []setup.MCPServer, st *mcpStore) (map[string]string, error) {
+	real, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(real)
+	if err != nil {
+		return nil, err
+	}
+	// The app may start servers with another HOME or without this shell's settings.
+	launch := []string{"mcp-run", "--home=" + config.Dir(), "--"}
+	used := map[string]string{}
+	for _, s := range servers {
+		for _, k := range s.Keys {
+			used[k.Value] = "x"
+		}
+	}
+	if _, err := setup.MoveMCP(string(b), bin, launch, servers, used); err != nil { // before storing anything
+		return nil, err
+	}
+	for _, s := range servers {
+		for _, k := range s.Keys {
+			if used[k.Value], err = st.put(s.Name, k); err != nil {
+				return nil, fmt.Errorf("%s, %s: %w", s.Name, k.Name, err)
+			}
+		}
+	}
+	out, err := setup.MoveMCP(string(b), bin, launch, servers, used)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.recordMCP(setup.Launches(out)); err != nil {
+		return nil, err
+	}
+	return used, rcscan.ReplaceFile(real, string(b), out)
+}
+
+// recordMCP remembers which servers mcp-run may start. Without this, anything
+// could ask it to put a key into any command.
+func (a *App) recordMCP(ls []store.MCPLaunch) error {
+	return a.update(func(f *store.File) error {
+		for _, l := range ls {
+			known := false
+			for _, o := range f.Settings.MCP {
+				known = known || fmt.Sprint(o) == fmt.Sprint(l)
+			}
+			if !known {
+				f.Settings.MCP = append(f.Settings.MCP, l)
+			}
+		}
+		return nil
+	})
+}
+
+// approveMCP accepts servers whose settings the user changed by hand.
+func (a *App) approveMCP(p *args) error {
+	if err := a.refuseAgent("approving MCP servers"); err != nil {
+		return err
+	}
+	var ls []store.MCPLaunch
+	for _, file := range append(setup.MCPFiles(config.Home()), p.multi("file")...) {
+		if b, err := os.ReadFile(file); err == nil {
+			ls = append(ls, setup.Launches(string(b))...)
+		}
+	}
+	for _, l := range ls {
+		a.printf("  %s  (%s)\n", printable(strings.Join(l.Argv, " ")), strings.Join(placeholders(l), ", "))
+	}
+	if len(ls) == 0 {
+		a.printf("No MCP server starts through ocluso.\n")
+		return nil
+	}
+	if !p.has("yes") && !a.confirm("\nLet these servers start with those tokens?") {
+		return errors.New("aborted; nothing changed")
+	}
+	return a.recordMCP(ls)
+}
+
+func placeholders(l store.MCPLaunch) []string {
+	set := map[string]bool{}
+	for _, s := range l.Argv {
+		for _, m := range setup.PlaceholderRe.FindAllStringSubmatch(s, -1) {
+			set[m[1]] = true
+		}
+	}
+	for _, s := range l.Env {
+		for _, m := range setup.PlaceholderRe.FindAllStringSubmatch(s, -1) {
+			set[m[1]] = true
+		}
+	}
+	return keys(set)
+}
+
+// allowedMCP reports whether this start matches a recorded server.
+func allowedMCP(f *store.File, argv []string, env map[string]string) bool {
+	same := func(tmpl, got string) bool {
+		if !strings.Contains(tmpl, "${") {
+			return tmpl == got
+		}
+		// The app fills in ${workspaceFolder} and the like before starting it.
+		re := regexp.MustCompile(`\\\$\\\{[^}]*\\\}`).ReplaceAllString(regexp.QuoteMeta(tmpl), ".*")
+		ok, _ := regexp.MatchString("^(?s:"+re+")$", got)
+		return ok && len(setup.PlaceholderRe.FindAllString(tmpl, -1)) == len(setup.PlaceholderRe.FindAllString(got, -1))
+	}
+next:
+	for _, l := range f.Settings.MCP {
+		if len(l.Argv) != len(argv) {
+			continue
+		}
+		for i := range argv {
+			if !same(l.Argv[i], argv[i]) {
+				continue next
+			}
+		}
+		for k, v := range env {
+			if t, ok := l.Env[k]; !ok || !same(t, v) {
+				continue next
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// cmdMCPRun starts an MCP server from an app's settings: it fills the
+// {{ocluso:NAME}} placeholders in its environment and arguments and then
+// becomes the server.
+func (a *App) cmdMCPRun(in []string) (int, error) {
+	p, err := parse(in, []spec{{"home", "", kString}}, true)
+	if err != nil || len(p.after) == 0 {
+		return exitUsage, usagef("usage: ocluso mcp-run -- COMMAND [ARGS...] (written by `ocluso mcp-keys move`)")
+	}
+	environ := os.Environ() // what the server gets, before the changes below
+	if h := p.str("home"); h != "" {
+		os.Setenv("OCLUSO_HOME", h)
+		if u, err := user.Current(); err == nil && u.HomeDir != "" {
+			os.Setenv("HOME", u.HomeDir) // the keychain is found through it
+		}
+		audit.SetPath(filepath.Join(config.Dir(), "audit.log"))
+	}
+	// Apps may start servers with almost no environment; secret-tool needs the bus.
+	if run := fmt.Sprintf("/run/user/%d", os.Getuid()); runtime.GOOS == "linux" && os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+		if _, err := os.Stat(run + "/bus"); err == nil {
+			os.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+run+"/bus")
+			os.Setenv("XDG_RUNTIME_DIR", firstNonEmpty(os.Getenv("XDG_RUNTIME_DIR"), run))
+		}
+	}
+	argv, env := append([]string{}, p.after...), environ
+	set, keyed := map[string]bool{}, map[string]string{}
+	for _, s := range argv {
+		for _, m := range setup.PlaceholderRe.FindAllStringSubmatch(s, -1) {
+			set[m[1]] = true
+		}
+	}
+	for _, s := range env {
+		k, v, _ := strings.Cut(s, "=")
+		for _, m := range setup.PlaceholderRe.FindAllStringSubmatch(v, -1) {
+			set[m[1]] = true
+			keyed[k] = v
+		}
+	}
+	names := keys(set)
+	values := map[string]string{}
+	if len(names) > 0 {
+		f, err := a.load()
+		if err != nil {
+			return exitErr, err
+		}
+		if !allowedMCP(f, argv, keyed) {
+			a.audit(audit.Entry{Event: "denied", Via: "mcp-server", Tokens: names, Command: strings.Join(argv, " "), Result: "not an approved MCP server"})
+			return exitErr, errors.New("this is not an MCP server you approved, or its settings changed. Review it yourself with: ocluso mcp-keys approve")
+		}
+		for _, n := range names {
+			if t := f.Get(n); t == nil || t.AWSProfile != "" {
+				return exitErr, fmt.Errorf("this MCP server needs the token %s, which is not stored; add it: ocluso add %s", n, n)
+			}
+		}
+		r, err := a.resolveTokens(f, names, nil, true, "")
+		if err != nil {
+			return exitErr, err
+		}
+		for _, s := range r.secrets {
+			values[s.Name] = s.Value
+		}
+	}
+	fill := func(s string) string {
+		return setup.PlaceholderRe.ReplaceAllStringFunc(s, func(m string) string {
+			return values[setup.PlaceholderRe.FindStringSubmatch(m)[1]]
+		})
+	}
+	bin, err := exec.LookPath(argv[0])
+	if err != nil {
+		return 127, err
+	}
+	a.audit(audit.Entry{Event: "access", Via: "mcp-server", Tokens: names, Command: strings.Join(argv, " ")})
+	for i := range argv {
+		argv[i] = fill(argv[i])
+	}
+	for i := range env {
+		env[i] = fill(env[i])
+	}
+	env = append(env, runner.ActiveEnv+"=1")
+	err = syscall.Exec(bin, argv, env)
+	if errors.Is(err, syscall.ENOEXEC) { // a script without a #! line
+		err = syscall.Exec("/bin/sh", append([]string{"sh", bin}, argv[1:]...), env)
+	}
+	return exitErr, err
+}
+
+// noteWrappedMCP warns that some servers still start through ocluso.
+func (a *App) noteWrappedMCP() {
+	set := map[string]bool{}
+	for _, f := range setup.MCPFiles(config.Home()) {
+		for _, n := range setup.WrappedMCP(f) {
+			set[printable(n)] = true
+		}
+	}
+	if len(set) == 0 {
+		return
+	}
+	names := keys(set)
+	sort.Strings(names)
+	a.printf("These MCP servers still start through ocluso and stop working if you delete it: %s\n", strings.Join(names, ", "))
+}

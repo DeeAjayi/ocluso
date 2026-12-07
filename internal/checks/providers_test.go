@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 func TestProviderTable(t *testing.T) {

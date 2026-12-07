@@ -10,17 +10,18 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
-	"github.com/oladipupo/ocluso/internal/agent"
-	"github.com/oladipupo/ocluso/internal/audit"
-	"github.com/oladipupo/ocluso/internal/clip"
-	"github.com/oladipupo/ocluso/internal/config"
-	"github.com/oladipupo/ocluso/internal/health"
-	"github.com/oladipupo/ocluso/internal/project"
-	"github.com/oladipupo/ocluso/internal/rcscan"
-	"github.com/oladipupo/ocluso/internal/setup"
-	"github.com/oladipupo/ocluso/internal/shims"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/agent"
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/clip"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/health"
+	"github.com/DeeAjayi/ocluso/internal/project"
+	"github.com/DeeAjayi/ocluso/internal/rcscan"
+	"github.com/DeeAjayi/ocluso/internal/setup"
+	"github.com/DeeAjayi/ocluso/internal/shims"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // --- setup / teardown --------------------------------------------------------
@@ -147,6 +148,7 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 		a.printf("Open a new terminal (or `exec $SHELL`) and restart agents to pick it up. Undo everything: ocluso teardown\n")
 	} else {
 		a.printf("Removed ocluso's shell/agent integration. Your tokens are still in the keychain.\n")
+		a.noteWrappedMCP()
 	}
 	return nil
 }
@@ -308,6 +310,9 @@ func (a *App) agentBriefing() string {
 		}
 		b.WriteString(line + "\n")
 	}
+	for _, c := range usesIn(f, ".") {
+		b.WriteString("In this folder " + c.from + " is the token " + c.to + " (the user's choice; applied automatically).\n")
+	}
 	if gate, _ := a.lookupProject("."); gate.proj != nil {
 		if gate.blocked() {
 			b.WriteString("This repo's " + project.FileName + " requests: " + requestedForAgent(f, gate.proj.TokenNames()) + ". The user has NOT approved it on this machine, so these are not injected. " +
@@ -391,7 +396,9 @@ func (a *App) cmdScanRC(in []string) error {
 	type view struct {
 		rcscan.Finding
 		StoredAs string `json:"stored_as,omitempty"`
-		Match    string `json:"match,omitempty"` // same | different | not-stored | unknown (--no-compare)
+		Match    string `json:"match,omitempty"` // same | replaced | different | not-stored | unknown (--no-compare)
+		// ReplacedAt is when the value on this line was rotated out (match "replaced").
+		ReplacedAt *time.Time `json:"replaced_at,omitempty"`
 	}
 	var views []view
 	f, _ := a.load()
@@ -424,6 +431,11 @@ func (a *App) cmdScanRC(in []string) error {
 				}
 			}
 		}
+		if f != nil && v.Match != "same" && x.Value != "" {
+			if t, at := f.Retired(x.Value); t != nil {
+				v.StoredAs, v.Match, v.ReplacedAt = t.Name, "replaced", &at
+			}
+		}
 		views = append(views, v)
 	}
 	if p.has("json") {
@@ -438,6 +450,8 @@ func (a *App) cmdScanRC(in []string) error {
 		for _, v := range views {
 			a.printf("  %s:%d  %s  (%s: %s)\n", v.File, v.Line, v.Name, v.Kind, v.Reason)
 			switch v.Match {
+			case "replaced":
+				a.printf("      OLD value of %s, replaced on %s -> safe to remove if nothing needs it: ocluso cleanup %s:%d\n", v.StoredAs, v.ReplacedAt.Local().Format("2 Jan 2006"), v.File, v.Line)
 			case "same":
 				a.printf("      already stored in ocluso as %s -> delete this line yourself\n", v.StoredAs)
 			case "unknown":

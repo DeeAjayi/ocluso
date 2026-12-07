@@ -23,7 +23,7 @@ site/
 
 ## Before publishing
 
-Repository links already point to `https://github.com/oladipupo/ocluso`. Replace the
+Repository links already point to `https://github.com/DeeAjayi/ocluso`. Replace the
 remaining placeholder in `index.html`, `docs.html`, `404.html` and `robots.txt`:
 
 | Placeholder | Replace with |

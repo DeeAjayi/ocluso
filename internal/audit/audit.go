@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/redact"
+	"github.com/DeeAjayi/ocluso/internal/redact"
 )
 
 // Entry is one audit record.

@@ -9,11 +9,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/oladipupo/ocluso/internal/audit"
-	"github.com/oladipupo/ocluso/internal/config"
-	"github.com/oladipupo/ocluso/internal/keyring"
-	"github.com/oladipupo/ocluso/internal/project"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/project"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // A repository's .ocluso.toml is a request, written by whoever wrote the

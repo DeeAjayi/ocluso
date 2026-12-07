@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/redact"
-	"github.com/oladipupo/ocluso/internal/runner"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/redact"
+	"github.com/DeeAjayi/ocluso/internal/runner"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // Result of a check. Never contains the value (messages are masked).

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/oladipupo/ocluso/internal/dialog"
-	"github.com/oladipupo/ocluso/internal/setup"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/dialog"
+	"github.com/DeeAjayi/ocluso/internal/setup"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // writeAgentsMD tells every agent working in this repo which tokens it needs.

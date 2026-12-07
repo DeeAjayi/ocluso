@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/oladipupo/ocluso/internal/audit"
-	"github.com/oladipupo/ocluso/internal/keyring"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // normalizeStore maps user-friendly names to backend names ("" if unknown).

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // Provider describes a service tokens belong to. Those with a Path are

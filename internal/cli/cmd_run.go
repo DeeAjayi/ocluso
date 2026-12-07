@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/audit"
-	"github.com/oladipupo/ocluso/internal/awsprofile"
-	"github.com/oladipupo/ocluso/internal/clip"
-	"github.com/oladipupo/ocluso/internal/config"
-	"github.com/oladipupo/ocluso/internal/project"
-	"github.com/oladipupo/ocluso/internal/runner"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/awsprofile"
+	"github.com/DeeAjayi/ocluso/internal/clip"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/project"
+	"github.com/DeeAjayi/ocluso/internal/runner"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 func selfPath() (string, error) {
@@ -80,7 +80,11 @@ func (a *App) cmdRun(in []string) (int, error) {
 		names = append(names, tok)
 	}
 	explicit := len(names) > 0
-	if !explicit {
+	var sel selection
+	if explicit {
+		sel = applyUses(f, ".", filepath.Base(argv[0]), names, aliases, true, false)
+		names, aliases = sel.names, sel.aliases
+	} else {
 		var gate projectGate
 		if !p.has("no-project") {
 			if gate, err = a.lookupProject("."); err != nil {
@@ -95,6 +99,8 @@ func (a *App) cmdRun(in []string) (int, error) {
 			names = append(names, proj.TokenNames()...)
 			aliases = proj.Env
 		}
+		sel = applyUses(f, ".", filepath.Base(argv[0]), names, aliases, false, true)
+		names, aliases = sel.names, sel.aliases
 		if gate.blocked() {
 			a.denyProject(gate, "run", strings.Join(argv, " "), "")
 			if len(names) == 0 {
@@ -107,6 +113,9 @@ func (a *App) cmdRun(in []string) (int, error) {
 		}
 	}
 	r, err := a.resolveTokens(f, names, aliases, true, filepath.Base(argv[0]))
+	if err == nil {
+		err = sel.enforce(r)
+	}
 	if err != nil {
 		return exitErr, err
 	}
@@ -142,6 +151,7 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 		f = nil
 	}
 	var names []string
+	var sel selection
 	aliases := map[string]string{}
 	if f != nil {
 		gate, perr := a.lookupProject(".")
@@ -151,6 +161,8 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 		// Tokens the user bound to this command are always injected; what the
 		// repository's file asks for is injected only once the user trusts it.
 		names, aliases = implicitTokens(f, gate.trusted(), cmd)
+		sel = applyUses(f, ".", filepath.Base(cmd), names, aliases, false, false)
+		names, aliases = sel.names, sel.aliases
 		if gate.blocked() && gate.proj.AppliesTo(filepath.Base(cmd)) {
 			a.denyProject(gate, "shim", strings.Join(in, " "), "")
 		}
@@ -159,6 +171,9 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 	var injected []string
 	if len(names) > 0 {
 		r, err := a.resolveTokens(f, names, aliases, false, filepath.Base(cmd))
+		if e := sel.enforce(r); e != nil {
+			return exitErr, e
+		}
 		if err != nil {
 			a.eprintf("ocluso: warning: %v\n", err)
 		} else if len(r.names) > 0 {

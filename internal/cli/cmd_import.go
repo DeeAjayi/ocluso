@@ -9,10 +9,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/oladipupo/ocluso/internal/checks"
-	"github.com/oladipupo/ocluso/internal/config"
-	"github.com/oladipupo/ocluso/internal/keyring"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/checks"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // importItem is one credential found in a file. The value never leaves this
@@ -90,7 +90,10 @@ func (a *App) cmdImport(in []string) error {
 		}
 		t := &store.Token{Name: it.Name, Env: []string{store.DefaultEnvName(it.Name)}}
 		it.Provider = checks.Detect(it.value, t.Env...)
+		retired, at := f.Retired(it.value)
 		switch {
+		case retired != nil:
+			it.Action, it.Reason = "skip", "an old value of "+retired.Name+", replaced on "+at.Local().Format("2 Jan 2006")
 		case keyring.ValidateName(it.Name) != nil:
 			it.Action, it.Reason = "skip", "not a usable token name"
 		case seen[it.Name]:

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -82,7 +83,12 @@ func TestAWSProfileToken(t *testing.T) {
 func TestGitLabRotatesItself(t *testing.T) {
 	s := newSandbox(t)
 	cur, fail := "glpat-old-0123456789", false
+	var mu sync.Mutex
+	set := func(v bool) { mu.Lock(); fail = v; mu.Unlock() }
+	now := func() string { mu.Lock(); defer mu.Unlock(); return cur }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		if r.Header.Get("PRIVATE-TOKEN") != cur {
 			w.WriteHeader(401)
 			return
@@ -104,13 +110,13 @@ func TestGitLabRotatesItself(t *testing.T) {
 	_, errb, code := s.tw(old, nil, "add", "K", "--provider", "gitlab", "--api-url", srv.URL)
 	must(t, code == 0, "add: %s", errb)
 	_, _, code = s.tw("", []string{"CODEX_CI=1"}, "rotate", "K", "--auto", "--yes")
-	must(t, code != 0 && cur == old, "an agent rotated it")
+	must(t, code != 0 && now() == old, "an agent rotated it")
 	_, _, code = s.tw("", nil, "rotate", "K", "--auto")
-	must(t, code != 0 && cur == old, "rotated without confirmation")
-	fail = true
+	must(t, code != 0 && now() == old, "rotated without confirmation")
+	set(true)
 	_, errb, code = s.tw("", nil, "rotate", "K", "--auto", "--yes")
 	must(t, code != 0 && strings.Contains(errb, "self_rotate") && s.holds("K", old), "refusal: %s", errb)
-	fail = false
+	set(false)
 	out, errb, code := s.tw("", nil, "rotate", "K", "--auto", "--yes")
 	must(t, code == 0 && s.holds("K", "glpat-new-0123456789"), "rotate: %s %s", out, errb)
 	s.assertNoLeak("glpat-new-0123456789")

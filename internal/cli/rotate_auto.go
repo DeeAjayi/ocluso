@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/checks"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/checks"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // rotateAuto has the provider replace the token itself. Only GitLab offers
@@ -112,7 +112,7 @@ func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 		return fmt.Errorf("GitLab rotated %s but the new value could not be stored (%v); create a new token and run: ocluso rotate %s", t.Name, err, t.Name)
 	}
 	now := a.Now().UTC()
-	if err := retry(func() error { return a.recordRotation(t.Name, out.Token, nil, now, "auto") }); err != nil {
+	if err := retry(func() error { return a.recordRotation(t.Name, old, out.Token, nil, now, "auto") }); err != nil {
 		return fmt.Errorf("GitLab rotated %s and the new value is stored, but its dates could not be saved: %w", t.Name, err)
 	}
 	if t.ExpirySource == "manual" {

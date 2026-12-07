@@ -79,6 +79,11 @@ Other limits:
 - **`cleanup` can't reach everything**: terminal scrollback, programs already running with the
   variable, history an open terminal writes back later, and copies in git or other backups.
   Rotating the value is the only complete fix.
+- **Fingerprints of old values.** `tokens.json` keeps a truncated keyed hash of up to 10
+  replaced values per token, so old keys can be recognised. The hash key is in the same file,
+  so someone who can read it could test a guess. Short or simple values are never recorded.
+- **`mcp-run` hands a server its key and gets out of the way**, so that server's output is not
+  masked. A key used as an argument is visible to your own processes, as it was before.
 - **Trusting a project trusts its code.** Once you approve a repo's `.ocluso.toml`, the
   commands it names receive those tokens, and so does any code those commands run. The
   approval doesn't follow later changes to that code, only changes to what the file asks

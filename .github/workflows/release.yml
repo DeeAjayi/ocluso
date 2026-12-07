@@ -30,7 +30,7 @@ jobs:
             name="ocluso_${VERSION#v}_${os}_${arch}"
             mkdir -p "dist/$name"
             GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
-              -ldflags "-s -w -X github.com/oladipupo/ocluso/internal/cli.Version=$VERSION" \
+              -ldflags "-s -w -X github.com/DeeAjayi/ocluso/internal/cli.Version=$VERSION" \
               -o "dist/$name/ocluso" ./cmd/ocluso
             cp LICENSE NOTICE README.md SECURITY.md "dist/$name/"
             tar -C dist -czf "dist/$name.tar.gz" "$name"

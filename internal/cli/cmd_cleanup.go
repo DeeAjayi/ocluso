@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oladipupo/ocluso/internal/audit"
-	"github.com/oladipupo/ocluso/internal/config"
-	"github.com/oladipupo/ocluso/internal/procscan"
-	"github.com/oladipupo/ocluso/internal/rcscan"
-	"github.com/oladipupo/ocluso/internal/store"
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/procscan"
+	"github.com/DeeAjayi/ocluso/internal/rcscan"
+	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
 // rcLine is one exported token found in a shell file and what cleanup does
@@ -28,6 +28,7 @@ type rcLine struct {
 	Reason   string `json:"reason,omitempty"`
 	InGit    bool   `json:"in_git,omitempty"`
 	Unbound  bool   `json:"unbound,omitempty"` // no command gets the stored token automatically
+	Old      string `json:"old,omitempty"`     // set when the line holds a value that was rotated out on this date
 	value    string
 }
 
@@ -243,20 +244,27 @@ func planRC(f *store.File, stored map[string]string, refs []string) ([]rcLine, e
 				}
 			}
 		}
+		retired, at := f.Retired(x.Value)
+		if retired != nil && (t == nil || stored[t.Name] != x.Value) {
+			t = retired
+			l.Old = at.Local().Format("2 Jan 2006")
+		}
 		switch {
 		case x.Kind != "literal":
 			l.Reason = "a command sets it when the shell starts; edit the line by hand"
 		case t == nil:
 			l.Reason = fmt.Sprintf("not stored yet: ocluso add %s --from-rc %s:%d", x.Name, x.File, x.Line)
-		case stored[t.Name] == "":
+		case stored[t.Name] == "" && l.Old == "":
 			l.StoredAs, l.Reason = t.Name, "the stored value could not be compared"
-		case stored[t.Name] != x.Value:
+		case stored[t.Name] != x.Value && l.Old == "":
 			l.StoredAs, l.Reason = t.Name, "ocluso has a different value; check which one is current"
 		default:
 			l.StoredAs, l.InGit = t.Name, rcscan.InGitRepo(x.File)
 			l.Unbound = len(t.Commands) == 0 || !contains(t.AllNames(), x.Name)
 			base := filepath.Base(x.File)
-			if len(refs) == 0 && (strings.HasPrefix(base, ".env") || strings.HasSuffix(base, ".env")) {
+			if l.Old != "" && (len(refs) == 0 || !contains(t.AllNames(), x.Name)) {
+				l.Reason = fmt.Sprintf("an old value of %s, replaced on %s; delete the line if nothing needs it", t.Name, l.Old)
+			} else if len(refs) == 0 && (strings.HasPrefix(base, ".env") || strings.HasSuffix(base, ".env")) {
 				l.Reason = fmt.Sprintf("other programs may read this .env file; to remove it anyway: ocluso cleanup %s:%d", x.File, x.Line)
 			} else if ok, why := rcscan.CanRemove(x, files); ok {
 				l.Action = "remove"
@@ -341,7 +349,11 @@ func (a *App) printCleanup(plan cleanupPlan) {
 			a.printf("  keep    %s:%d  %s  (%s)\n", tilde(l.File), l.Line, l.Name, l.Reason)
 			continue
 		}
-		a.printf("  remove  %s:%d  %s=••••  (same value stored as %s)\n", tilde(l.File), l.Line, l.Name, l.StoredAs)
+		why := "same value stored as " + l.StoredAs
+		if l.Old != "" {
+			why = "old value of " + l.StoredAs + ", replaced on " + l.Old
+		}
+		a.printf("  remove  %s:%d  %s=••••  (%s)\n", tilde(l.File), l.Line, l.Name, why)
 		if l.Unbound {
 			a.printf("          programs that expect $%s will stop getting it; bind them first:\n          ocluso edit %s --for COMMAND   or run them with: ocluso run -t %s -- COMMAND\n", l.Name, l.StoredAs, l.StoredAs)
 		}
@@ -431,7 +443,7 @@ func plural(n int, word string) string {
 	if n == 1 {
 		return "1 " + word
 	}
-	if strings.HasSuffix(word, "y") {
+	if strings.HasSuffix(word, "y") && !strings.HasSuffix(word, "ey") {
 		return fmt.Sprintf("%d %sies", n, strings.TrimSuffix(word, "y"))
 	}
 	if strings.HasSuffix(word, "s") {

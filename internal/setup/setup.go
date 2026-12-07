@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/rcscan"
+	"github.com/DeeAjayi/ocluso/internal/rcscan"
 )
 
 // Components that can be set up.

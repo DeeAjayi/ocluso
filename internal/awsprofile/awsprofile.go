@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oladipupo/ocluso/internal/runner"
+	"github.com/DeeAjayi/ocluso/internal/runner"
 )
 
 // Creds are temporary credentials.

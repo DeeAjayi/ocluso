@@ -47,7 +47,7 @@
         <li><a href="docs.html" aria-current="page">Docs</a></li>
       </ul>
     </nav>
-    <a class="btn btn-sm" href="https://github.com/oladipupo/ocluso"><svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg>GitHub</a>
+    <a class="btn btn-sm" href="https://github.com/DeeAjayi/ocluso"><svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg>GitHub</a>
   </div>
 </header>
 
@@ -119,8 +119,8 @@
     <h2 id="h-install">Install</h2>
     <p>You need Go 1.26.3 or later (Go 1.21 and later download the right toolchain automatically). The macOS app also needs the Xcode Command Line Tools. Linux installs the CLI only and needs <code>secret-tool</code> (<code>apt install libsecret-tools</code>).</p>
     <div class="cmd" role="group" aria-label="Install command">
-      <code><span class="p" aria-hidden="true">$ </span>git clone https://github.com/oladipupo/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh</code>
-      <button class="copy" type="button" data-copy="git clone https://github.com/oladipupo/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh" aria-label="Copy install command">
+      <code><span class="p" aria-hidden="true">$ </span>git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh</code>
+      <button class="copy" type="button" data-copy="git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh" aria-label="Copy install command">
         <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy
       </button>
     </div>
@@ -128,7 +128,7 @@
     <ul>
       <li><code>./install.sh --no-gui</code> installs the CLI only.</li>
       <li><code>PREFIX=/some/dir ./install.sh</code> installs to <code>/some/dir/bin</code> instead of <code>~/.local/bin</code>.</li>
-      <li>Prebuilt CLI binaries for macOS and Linux are attached to each <a href="https://github.com/oladipupo/ocluso/releases">GitHub release</a>. The app is not signed or notarized yet, so build it from source.</li>
+      <li>Prebuilt CLI binaries for macOS and Linux are attached to each <a href="https://github.com/DeeAjayi/ocluso/releases">GitHub release</a>. The app is not signed or notarized yet, so build it from source.</li>
     </ul>
     <h3 id="uninstall">Uninstall</h3>
     <p>Run <code>ocluso teardown</code> to remove the shell and agent integration, then delete <code>~/.local/bin/ocluso</code>, <code>~/Applications/Ocluso.app</code> and <code>~/.config/ocluso</code>. Stored values stay in your keychain until you remove them with <code>ocluso rm NAME</code>.</p>
@@ -137,7 +137,11 @@
   <!-- ================= QUICK START ================= -->
   <section id="quickstart" aria-labelledby="h-quickstart">
     <h2 id="h-quickstart">Quick start</h2>
-    <p>Store a token, bind it to the commands that need it, then wire up your shell and agents.</p>
+    <p>One command finds the API keys in your shell files, stores them, links them to the programs that use them, connects your shell and agents, and takes the lines out. It shows the plan first, and leaves anything unclear alone.</p>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso start             <span class="cm"># add --dry-run to preview only</span></code></pre>
+    </figure>
+    <p>Or step by step: store a token, bind it to the commands that need it, then wire up your shell and agents.</p>
     <figure class="code">
 <pre><code><span class="p">$ </span>ocluso add GITHUB_TOKEN --for tofu,terraform,gh
 <span class="cm">Value for GITHUB_TOKEN (input hidden):</span>
@@ -215,6 +219,16 @@ GITHUB_TOKEN  GITHUB_TOKEN  github    tofu, terraform, gh  -        just now  ne
 <span class="p">$ </span>ocluso login aws-dev                          <span class="cm"># sign in again when the session ends</span></code></pre>
     </figure>
     <p>A shim leaves AWS alone when <code>AWS_PROFILE</code> or <code>AWS_ACCESS_KEY_ID</code> is already set.</p>
+    <h3 id="use">A different token in one repo</h3>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso add github-client
+<span class="p">$ </span>cd ~/client-repo &amp;&amp; ocluso use GITHUB_TOKEN=github-client</code></pre>
+    </figure>
+    <p>In that repo, everything that would get <code>GITHUB_TOKEN</code> or <code>GH_TOKEN</code> gets the client's token. The choice stays on your machine. If that token can't be used, the command doesn't run, so your usual account never steps in. It goes by the folder you are in.</p>
+    <h3 id="mcp-keys">Keys in MCP server settings</h3>
+    <p><code>ocluso mcp-keys</code> lists keys written in the MCP settings of Cursor, Claude, Windsurf and Gemini. <code>ocluso mcp-keys move</code> stores them and leaves a placeholder in the file; each server then gets its key when it starts. Quit the app first. Remote servers are only listed, because the app sends that key itself.</p>
+    <h3 id="old-keys">Old keys</h3>
+    <p>When you rotate a key, ocluso keeps a fingerprint of the old one, never the value. If it turns up again in a shell file, an import or your own paste, ocluso says which token it was and when you replaced it. <code>rotate --check</code> also tells you if the old key still works.</p>
     <h3 id="scan">Find tokens in your shell files</h3>
     <p><code>ocluso scan-rc</code> reports tokens exported in <code>~/.zshrc</code>, <code>~/.bashrc</code> and similar files, by file and line. It never edits those files. Move each one in with <code>--from-rc FILE:LINE</code>, then run <code>ocluso cleanup</code>.</p>
     <h3 id="cleanup">Remove the plain-text copies</h3>
@@ -463,7 +477,7 @@ Apply?  [y] yes   [d] show every changed line   [N] no:</code></pre>
 ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</code></pre>
     </figure>
     <div class="note warn">
-      <p>This is a seatbelt, not a sandbox. An agent with a shell runs as you, so a determined one can still reach the keychain in ways the guard does not recognise. The guard stops accidents and obvious attempts. Read the <a href="https://github.com/oladipupo/ocluso/blob/main/docs/THREAT_MODEL.md">threat model</a> before relying on it for more.</p>
+      <p>This is a seatbelt, not a sandbox. An agent with a shell runs as you, so a determined one can still reach the keychain in ways the guard does not recognise. The guard stops accidents and obvious attempts. Read the <a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/THREAT_MODEL.md">threat model</a> before relying on it for more.</p>
     </div>
   </section>
 
@@ -631,7 +645,7 @@ ocluso run -- make deploy</code></pre>
       <li>Prefer short-lived, narrowly scoped credentials: fine-grained GitHub tokens with an expiry, <code>aws sso</code> sessions, OIDC in CI. ocluso's expiry and rotation tracking makes these easier to live with.</li>
       <li>Run agents in a sandbox or container with no keychain access when the stakes are high.</li>
     </ul>
-    <p>The full analysis is in the <a href="https://github.com/oladipupo/ocluso/blob/main/docs/THREAT_MODEL.md">threat model</a>. Report vulnerabilities privately, as described in <a href="https://github.com/oladipupo/ocluso/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+    <p>The full analysis is in the <a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/THREAT_MODEL.md">threat model</a>. Report vulnerabilities privately, as described in <a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">SECURITY.md</a>.</p>
   </section>
 
   <!-- ================= TROUBLESHOOTING ================= -->
@@ -715,7 +729,7 @@ ocluso run -- make deploy</code></pre>
       <dt>e2e</dt><dd>End-to-end tests against the real binary.</dd>
       <dt>gui</dt><dd>The macOS app.</dd>
     </dl>
-    <p>Design choices and the alternatives that were rejected are in <a href="https://github.com/oladipupo/ocluso/blob/main/docs/DESIGN.md">DESIGN.md</a>. The project is licensed under Apache-2.0.</p>
+    <p>Design choices and the alternatives that were rejected are in <a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/DESIGN.md">DESIGN.md</a>. The project is licensed under Apache-2.0.</p>
   </section>
 </main>
 </div>
@@ -725,11 +739,11 @@ ocluso run -- make deploy</code></pre>
     <a class="brand" href="index.html" aria-label="ocluso home"><svg aria-hidden="true"><use href="#i-logo"/></svg>ocluso</a>
     <nav aria-label="Footer">
       <ul>
-        <li><a href="https://github.com/oladipupo/ocluso">GitHub</a></li>
+        <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
         <li><a href="docs.html">Docs</a></li>
-        <li><a href="https://github.com/oladipupo/ocluso/blob/main/docs/THREAT_MODEL.md">Threat model</a></li>
-        <li><a href="https://github.com/oladipupo/ocluso/blob/main/docs/DESIGN.md">Design decisions</a></li>
-        <li><a href="https://github.com/oladipupo/ocluso/issues">Issues</a></li>
+        <li><a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/THREAT_MODEL.md">Threat model</a></li>
+        <li><a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/DESIGN.md">Design decisions</a></li>
+        <li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li>
       </ul>
     </nav>
     <p>Keychain in, redacted out.</p>
