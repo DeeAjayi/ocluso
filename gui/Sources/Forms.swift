@@ -452,16 +452,16 @@ struct ImportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Keys in your shell files").font(.title2.weight(.bold))
-            Text("Every program you start can read these, including AI agents. Import each one, then remove its line.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            PageHeader(title: "Keys in your shell files", text: "Every program you start can read these, AI agents included. Move each one into Ocluso, then remove its line.") { SymbolMark(symbol: "terminal.fill", tint: Theme.warn, size: 40) } action: { EmptyView() }
             if store.rcFindings.isEmpty {
                 Group {
                     if loading { ProgressView() } else { ContentUnavailableView("No keys found", systemImage: "checkmark.circle", description: Text("Your shell files don't hold any keys.")) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(store.rcFindings) { row($0) }.listStyle(.bordered)
+                ScrollView {
+                    VStack(spacing: 8) { ForEach(store.rcFindings) { row($0) } }
+                }
             }
             if let e = error { InlineError(text: e) }
             HStack {
@@ -470,7 +470,7 @@ struct ImportView: View {
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(MainButton())
             }
         }
-        .padding(22).frame(width: 640, height: 460).background(Theme.paper)
+        .padding(22).frame(width: 640, height: min(460, max(260, 170 + CGFloat(store.rcFindings.count) * 76))).background(Theme.paper)
         .task { await store.refreshSetup(); loading = false }
         .confirmationDialog("Remove \(removing?.finding.name ?? "") from line \(removing?.finding.line ?? 0)?",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { r in
@@ -504,28 +504,34 @@ struct ImportView: View {
     }
 
     private func row(_ f: RCFinding) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(f.name).font(.system(.body, design: .monospaced).weight(.medium))
-                Text(f.location.replacingOccurrences(of: NSHomeDirectory(), with: "~")).font(.caption).foregroundStyle(.secondary)
-                Text(advice(f)).font(.callout).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: f.stored_as == nil ? "eye.fill" : "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(f.stored_as == nil ? Theme.warn : Theme.good).frame(width: 18)
+                .accessibilityLabel(f.stored_as == nil ? "Plain text" : "Stored in Ocluso")
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(f.name).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                    Text("\(Folder.short(f.file)), line \(f.line)").font(.system(size: 12)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle)
+                }
+                Text(advice(f)).font(.system(size: 12.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            Spacer(minLength: 8)
+            Button("Open file") { open(f) }.buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
             if f.stored_as == nil, f.kind == "literal" {
-                Button("Import") { Task { await add(f) } }.disabled(store.busy)
+                Button("Move into Ocluso") { Task { await add(f) } }.buttonStyle(PillButton(strong: true)).disabled(store.busy)
             }
             if f.stored_as != nil, f.kind == "literal" {
-                Button("Remove Line…") { Task { await prepareRemoval(f) } }.disabled(store.busy)
+                Button("Remove line…") { Task { await prepareRemoval(f) } }.buttonStyle(PillButton(strong: true)).disabled(store.busy)
             }
-            Button("Open File") { open(f) }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
     }
 
     private func advice(_ f: RCFinding) -> String {
         if let s = f.stored_as { return "Ocluso has \(s) for this. Check that it works, then remove line \(f.line)." }
         if f.kind != "literal" { return "Set by a command, so there is no value to import. Add the key by hand, then delete line \(f.line)." }
-        return "Not in Ocluso yet."
+        return "Not in Ocluso yet. Its line stays until you remove it."
     }
 
     private func add(_ f: RCFinding) async {

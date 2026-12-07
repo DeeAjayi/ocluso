@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The app's colours: violet paper, and the sunrise from the logo for what matters.
+/// The app's colours, the ones of its icon: ink, paper and one mint. Colour is kept for what
+/// matters: a state, an agent, the one button to press.
 enum Theme {
     private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { a in
@@ -12,27 +13,86 @@ enum Theme {
     }
     static func hex(_ h: UInt32) -> Color { Color(nsColor: ns(h)) }
 
-    static let paper = dynamic(0xFDFCFE, 0x272036)   // pages
-    static let pane = dynamic(0xF5F1FA, 0x211A2F)    // search field and list
-    static let raised = dynamic(0xFFFFFF, 0x332A46)  // buttons, fields
-    static let line = dynamic(0xE6DFEE, 0x3D3352)
-    static let ink = dynamic(0x1C1433, 0xF5F0FC)
-    static let soft = dynamic(0x5E5671, 0xB9AFCC)
-    static let accent = dynamic(0x4A2FD0, 0xB09DFF)
-    static let fill = dynamic(0x4A2FD0, 0x6B4DE6)    // behind white text
-    static let selection = dynamic(0xE3DAFB, 0x463A68)
-    static let hover = dynamic(0xECE6F6, 0x2E2640)
-    static let good = dynamic(0x0B7A57, 0x74DBB0)
-    static let warn = dynamic(0xAD4006, 0xFFB37E)
-    static let bad = dynamic(0xBF2317, 0xFF988E)
+    static let bg = dynamic(0xF2F5F5, 0x070B0D)      // the window, under the glow
+    static let paper = dynamic(0xF7F9F9, 0x0B1114)   // sheets and plain pages
+    static let pane = dynamic(0xECF0F0, 0x0A0F12)    // a quieter surface beside a page
+    static let raised = dynamic(0xFFFFFF, 0x151D21)  // fields, small buttons
+    static let line = dynamic(0xDCE3E2, 0x1F292D)
+    static let ink = dynamic(0x0B1012, 0xEEF4F3)
+    static let soft = dynamic(0x55615F, 0x8FA09E)
+    static let faint = dynamic(0x7B8886, 0x5F6F6D)   // labels in small capitals
+    static let accent = dynamic(0x0A7566, 0x5EEAD4)  // links, and what is chosen
+    static let fill = dynamic(0x0A7566, 0x5EEAD4)    // flat stand-in for the main button's gradient
+    static let onFill = dynamic(0xFFFFFF, 0x04211D)  // text on it
+    static let selection = dynamic(0xD7EFEA, 0x16302F)
+    static let hover = dynamic(0xE6ECEB, 0x131B1F)
+    static let good = dynamic(0x1A7F37, 0x86D98B)
+    static let warn = dynamic(0x9A5B00, 0xF5B36B)
+    static let bad = dynamic(0xBF2317, 0xFF8E84)
 
-    // Activity chart. Checked for contrast and colour blindness on `paper`.
-    static let agent = dynamic(0x5A36DB, 0x9478FF)
-    static let you = dynamic(0x1B8FA6, 0x2E9DB5)
-    static let blocked = dynamic(0xD9481C, 0xE8663C)
+    // Who did it, in the charts. Checked for contrast and colour blindness on the page
+    // (dataviz validator, both modes); a blocked attempt also has its own shape.
+    static let agent = dynamic(0x00897A, 0x22B39F)
+    static let you = dynamic(0x2F6FE4, 0x5B96F2)
+    static let blocked = dynamic(0xD9481C, 0xE66A40)
 
-    static let sunrise = LinearGradient(colors: [hex(0x3A2BD1), hex(0x8A3EE6), hex(0xC8429D)], startPoint: .leading, endPoint: .trailing)
-    static let corner: CGFloat = 8
+    /// The main button: lit from above.
+    static func button(_ scheme: ColorScheme) -> LinearGradient {
+        LinearGradient(colors: scheme == .dark ? [hex(0x8AF5E3), hex(0x3FD6BE)] : [hex(0x14917F), hex(0x0A7566)], startPoint: .top, endPoint: .bottom)
+    }
+    static func glow(_ scheme: ColorScheme) -> Color { hex(0x2EBFA8).opacity(scheme == .dark ? 0.38 : 0.26) }
+    static let corner: CGFloat = 10
+}
+
+/// The window's own light: a mint glow from the top left, a little blue and amber far off.
+struct Aurora: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let dark = scheme == .dark
+        GeometryReader { g in
+            ZStack {
+                Theme.bg
+                RadialGradient(colors: [Theme.hex(0x2EBFA8).opacity(dark ? 0.22 : 0.20), .clear], center: UnitPoint(x: 0.22, y: -0.08), startRadius: 0, endRadius: max(g.size.width * 0.62, 520))
+                RadialGradient(colors: [Theme.hex(0x6FA3F7).opacity(dark ? 0.10 : 0.10), .clear], center: UnitPoint(x: 0.96, y: 0.04), startRadius: 0, endRadius: max(g.size.width * 0.5, 420))
+                RadialGradient(colors: [Theme.hex(0xF5B36B).opacity(dark ? 0.06 : 0.08), .clear], center: UnitPoint(x: 0.6, y: 1.18), startRadius: 0, endRadius: max(g.size.width * 0.55, 460))
+            }
+        }
+        .ignoresSafeArea().accessibilityHidden(true)
+    }
+}
+
+/// A card of glass: a faint fill that is lighter at the top, a hairline, and a shadow under it.
+struct Glass: ViewModifier {
+    var radius: CGFloat = 18
+    var tint: Color? // the edge and a wash of this colour, for the one card that matters
+    var lifted = true
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    shape.fill(LinearGradient(colors: dark ? [.white.opacity(0.060), .white.opacity(0.024)] : [.white.opacity(0.96), .white.opacity(0.74)], startPoint: .top, endPoint: .bottom))
+                    if let t = tint { shape.fill(LinearGradient(colors: [t.opacity(dark ? 0.15 : 0.12), .clear], startPoint: .topLeading, endPoint: UnitPoint(x: 0.6, y: 0.9))) }
+                }
+                .shadow(color: (tint ?? .black).opacity(lifted ? (tint != nil ? 0.20 : (dark ? 0.34 : 0.09)) : 0), radius: lifted ? 22 : 0, y: lifted ? 12 : 0)
+            }
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: tint.map { [$0.opacity(0.55), $0.opacity(0.22)] } ?? (dark ? [.white.opacity(0.13), .white.opacity(0.05)] : [.black.opacity(0.05), .black.opacity(0.10)]), startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            }
+    }
+}
+extension View {
+    func glass(_ radius: CGFloat = 18, tint: Color? = nil, lifted: Bool = true) -> some View { modifier(Glass(radius: radius, tint: tint, lifted: lifted)) }
+}
+
+/// "TODAY, WITH YOUR KEYS": a quiet label over a part of a page.
+struct Eyebrow: View {
+    let text: String
+    var body: some View {
+        Text(text.uppercased()).font(.system(size: 11, weight: .semibold)).kerning(1.4).foregroundStyle(Theme.faint).lineLimit(1)
+    }
 }
 
 /// The logo as a shape: a sun behind blinds. Slats match `Brand`.
@@ -58,9 +118,9 @@ struct Sky: View {
     @Environment(\.colorScheme) private var scheme
 
     static func colors(_ mood: Mood, _ scheme: ColorScheme) -> [Color] {
-        let day: [UInt32] = scheme == .dark ? [0x3B3168, 0x59406F, 0x7A4E6A] : [0xE6DFFF, 0xF6E3F2, 0xFFE6D3]
-        let evening: [UInt32] = [0x3A2BD1, 0x8A3EE6, 0xD4489A, 0xFF8A55]
-        let night: [UInt32] = [0x1E1548, 0x40205E, 0x6B2A55]
+        let day: [UInt32] = scheme == .dark ? [0x14302E, 0x1D3F3B, 0x4A3A28] : [0xD9F2EC, 0xECF5F1, 0xFFEAD3]
+        let evening: [UInt32] = [0x0A2F38, 0x135B5C, 0x8C5A2B, 0xCB7230]
+        let night: [UInt32] = [0x0A1416, 0x162B30, 0x4D2A26]
         switch mood {
         case .day: return day.map(Theme.hex)
         case .evening: return evening.map(Theme.hex)
@@ -155,34 +215,59 @@ struct Slats: View {
 /// The one main button on a page.
 struct MainButton: ButtonStyle {
     var strong = true
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration c: Configuration) -> some View {
-        c.label
-            .font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize()
-            .padding(.horizontal, 14).frame(height: 30)
-            .foregroundStyle(strong ? .white : Theme.ink)
-            .background(strong ? Theme.fill : Theme.raised, in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).strokeBorder(strong ? .clear : Theme.line))
-            .brightness(c.isPressed ? -0.08 : 0)
-            .opacity(enabled ? 1 : 0.45)
-            .contentShape(Rectangle())
+    func makeBody(configuration c: Configuration) -> some View { Face(c: c, strong: strong) }
+    private struct Face: View {
+        let c: Configuration
+        let strong: Bool
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.colorScheme) private var scheme
+        @State private var over = false
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+            c.label
+                .font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize()
+                .padding(.horizontal, 15).frame(height: 32)
+                .foregroundStyle(strong ? Theme.onFill : Theme.ink)
+                .background {
+                    if strong {
+                        shape.fill(Theme.button(scheme)).overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .clear], startPoint: .top, endPoint: .center), lineWidth: 1))
+                            .shadow(color: Theme.glow(scheme).opacity(enabled ? 1 : 0), radius: over ? 16 : 11, y: 6)
+                    } else {
+                        shape.fill(scheme == .dark ? Color.white.opacity(over ? 0.10 : 0.06) : Color.white.opacity(over ? 1 : 0.8)).overlay(shape.strokeBorder(Theme.line))
+                    }
+                }
+                .brightness(c.isPressed ? -0.07 : (over && strong ? 0.03 : 0))
+                .scaleEffect(c.isPressed ? 0.98 : 1)
+                .opacity(enabled ? 1 : 0.45)
+                .contentShape(Rectangle())
+                .onHover { over = $0 }
+                .animation(.easeOut(duration: 0.12), value: over)
+        }
     }
 }
 
 /// Small button inside a row.
 struct PillButton: ButtonStyle {
     var strong = false
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration c: Configuration) -> some View {
-        c.label
-            .font(.system(size: 11.5, weight: .semibold)).lineLimit(1).fixedSize()
-            .padding(.horizontal, 10).frame(height: 22)
-            .foregroundStyle(strong ? .white : Theme.accent)
-            .background(strong ? Theme.fill : Theme.raised, in: Capsule(style: .circular))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .circular).strokeBorder(strong ? .clear : Theme.line))
-            .brightness(c.isPressed ? -0.08 : 0)
-            .opacity(enabled ? 1 : 0.45)
-            .contentShape(Capsule())
+    func makeBody(configuration c: Configuration) -> some View { Face(c: c, strong: strong) }
+    private struct Face: View {
+        let c: Configuration
+        let strong: Bool
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.colorScheme) private var scheme
+        var body: some View {
+            c.label
+                .font(.system(size: 11.5, weight: .semibold)).lineLimit(1).fixedSize()
+                .padding(.horizontal, 11).frame(height: 24)
+                .foregroundStyle(strong ? Theme.onFill : Theme.accent)
+                .background {
+                    if strong { Capsule().fill(Theme.button(scheme)).shadow(color: Theme.glow(scheme).opacity(0.7), radius: 8, y: 4) }
+                    else { Capsule().fill(scheme == .dark ? Color.white.opacity(0.07) : Color.white.opacity(0.9)).overlay(Capsule().strokeBorder(Theme.line)) }
+                }
+                .brightness(c.isPressed ? -0.08 : 0)
+                .opacity(enabled ? 1 : 0.45)
+                .contentShape(Capsule())
+        }
     }
 }
 

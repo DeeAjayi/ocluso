@@ -604,7 +604,7 @@ func requestStatus(status, name, msg string) (any, string, bool) {
 
 var dialogOutcome = map[string]string{
 	"cancelled":         "the user declined; don't ask again right away",
-	"timeout":           "the user didn't answer",
+	"timeout":           "the user didn't answer. If the Ocluso app is open, the question was shown there",
 	"declined_recently": "the user declined this a moment ago; ask them in chat instead",
 	"error":             "the dialog failed",
 }
@@ -678,7 +678,12 @@ func (s *mcpServer) requestToken(ctx context.Context, a *App, raw json.RawMessag
 	}
 	msg += "\n\nPaste the value below. It goes straight into " + where + "; the agent never sees it. Cancel if you didn't expect this."
 	a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "add requested: " + dialog.Clean(args.Reason, 120)})
-	v, status := s.askUser(ctx, "add:"+t.Name, "ocluso: add "+t.Name, msg, "Store", progress)
+	v, status, inApp := "", "", appListening()
+	if inApp {
+		status = s.askApp(ctx, a, "add:"+t.Name, ask{Kind: "add", Name: t.Name, Env: t.Env, Commands: t.Commands, Provider: t.Provider, Reason: args.Reason, For: audit.MaskCommand(args.Command, nil)}, progress)
+	} else {
+		v, status = s.askUser(ctx, "add:"+t.Name, "ocluso: add "+t.Name, msg, "Store", progress)
+	}
 	if status != "" {
 		a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "add " + status})
 		m := dialogOutcome[status]
@@ -687,12 +692,24 @@ func (s *mcpServer) requestToken(ctx context.Context, a *App, raw json.RawMessag
 		}
 		return requestStatus(status, t.Name, m)
 	}
-	if err := validateValue(v); err != nil {
-		return requestStatus("error", t.Name, "the entered value was rejected: "+err.Error())
-	}
-	desc, _, err := a.storeNewToken(t, v, "", args.Provider == "", "dialog")
-	if err != nil {
-		return requestStatus("error", t.Name, err.Error())
+	desc := where
+	if inApp { // the app stored it
+		a.kr = nil
+		f, err := a.load()
+		if err == nil && f.Get(t.Name) == nil {
+			err = errors.New("the app said the key was stored, but it isn't there")
+		}
+		if err != nil {
+			return requestStatus("error", t.Name, err.Error())
+		}
+		t = f.Get(t.Name)
+	} else {
+		if err := validateValue(v); err != nil {
+			return requestStatus("error", t.Name, "the entered value was rejected: "+err.Error())
+		}
+		if desc, _, err = a.storeNewToken(t, v, "", args.Provider == "", "dialog"); err != nil {
+			return requestStatus("error", t.Name, err.Error())
+		}
 	}
 	result := map[string]any{"status": "stored", "name": t.Name, "env": t.Env, "commands": t.Commands, "provider": t.Provider, "store": desc,
 		"message": "Stored. Use it with run_command (tokens: [\"" + t.Name + "\"]) or by running the bound commands."}
@@ -760,7 +777,12 @@ func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMes
 			return requestStatus("error", t.Name, err.Error())
 		}
 	}
-	v, status := s.askUser(ctx, "rotate:"+t.Name, "ocluso: rotate "+t.Name, msg, "Rotate", progress)
+	v, status, inApp := "", "", appListening()
+	if inApp {
+		status = s.askApp(ctx, a, "rotate:"+t.Name, ask{Kind: "rotate", Name: t.Name, Env: t.Env, Reason: args.Reason, For: audit.MaskCommand(args.Command, nil)}, progress)
+	} else {
+		v, status = s.askUser(ctx, "rotate:"+t.Name, "ocluso: rotate "+t.Name, msg, "Rotate", progress)
+	}
 	if status != "" {
 		a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "rotation " + status})
 		m := dialogOutcome[status]
@@ -769,15 +791,19 @@ func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMes
 		}
 		return requestStatus(status, t.Name, m)
 	}
-	if err := validateValue(v); err != nil {
-		return requestStatus("error", t.Name, "the entered value was rejected: "+err.Error())
-	}
-	err = a.refuseRetired(v)
-	if err == nil {
-		_, err = a.rotateValue(t.Name, v, nil, "dialog")
-	}
-	if err != nil {
-		return requestStatus("error", t.Name, err.Error())
+	if inApp { // the app stored it
+		a.kr = nil
+	} else {
+		if err := validateValue(v); err != nil {
+			return requestStatus("error", t.Name, "the entered value was rejected: "+err.Error())
+		}
+		err = a.refuseRetired(v)
+		if err == nil {
+			_, err = a.rotateValue(t.Name, v, nil, "dialog")
+		}
+		if err != nil {
+			return requestStatus("error", t.Name, err.Error())
+		}
 	}
 	result := map[string]any{"status": "rotated", "name": t.Name, "message": "Rotated; re-run the command that failed."}
 	s.recheck(a, t.Name, t.Provider != "" || t.Check != nil, progress, result)

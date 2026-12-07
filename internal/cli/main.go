@@ -85,6 +85,10 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdMigrate(rest)
 	case "log":
 		err = a.cmdLog(rest)
+	case "_asks":
+		err = a.cmdAsks(rest)
+	case "_ask":
+		err = a.cmdAsk(rest)
 	case "_detect":
 		err = a.cmdDetect(rest)
 	case "_audit-copy":

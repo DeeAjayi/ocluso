@@ -803,9 +803,12 @@ $ ocluso trust          # shows the tokens, aliases and commands requested, then
 - Adding a key takes a paste. Ocluso sees what kind it is and suggests the name and the commands.
 - Replacing a key is one guided flow. If you stop halfway, the app remembers what is left, such as
   revoking the old key.
-- **Activity** groups the log by task: "Claude Code in ~/api: 3 commands, 1 blocked".
-- **Integrations** shows what is connected and what is still missing, including MCP servers with a
-  plain key, each with its fix.
+- **Home** says in one sentence how things stand, with a button for each thing that needs you.
+  **Clean up** lists every place that still holds a key as plain text, each with its own button.
+- **Activity** groups the log by task: "Claude Code in ~/api: 3 commands, 1 blocked". Choose who,
+  what and when above the chart; click a bar to see only that hour or day.
+- **Agents** shows each agent's last 24 hours, whether it is connected, and which keys it can use.
+  MCP servers with a plain key are there too, each with its fix.
 - Drop a `.env` file on the window (or ⌘O) to convert it.
 - Copy after Touch ID or your password (Settings). The clipboard is cleared after 30 seconds, and
   the value is marked concealed so clipboard managers skip it.
@@ -897,7 +900,8 @@ to your keychain. Over SSH or without a desktop, the agent gives you the `ocluso
 | `project_init` | Create or extend `.ocluso.toml` | Names only; anything that looks like a value is rejected |
 
 There is deliberately no tool that returns, copies, deletes or migrates a value, or
-re-allows an off-limits token. A declined dialog isn't re-shown for 2 minutes (no
+re-allows an off-limits token. While the Ocluso app is open, the request appears in the app instead of
+a dialog, and you paste the key there (`add/app`, `rotate/app` in the log). A declined dialog isn't re-shown for 2 minutes (no
 nagging). Every request and outcome is in the audit log (`request/mcp`, `add/dialog`,
 `rotate/dialog`).
 

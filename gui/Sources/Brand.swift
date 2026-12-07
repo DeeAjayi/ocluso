@@ -21,6 +21,22 @@ enum Brand {
         NSGraphicsContext.restoreGraphicsState()
     }
 
+    /// The mark with a dot at its shoulder: something needs you.
+    static let badged: NSImage = {
+        let image = NSImage(size: NSSize(width: 21, height: 18), flipped: false) { r in
+            drawMark(in: NSRect(x: 1.5, y: 1.5, width: 15, height: 15), color: .black, accent: .black)
+            let dot = NSRect(x: r.maxX - 8, y: r.maxY - 8, width: 7.5, height: 7.5)
+            NSGraphicsContext.current?.compositingOperation = .clear // a gap between dot and mark
+            NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+
     /// One-colour version that follows the menu bar's (or text's) colour.
     static let template: NSImage = {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { r in

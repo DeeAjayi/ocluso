@@ -110,7 +110,7 @@ struct ReplaceFlow: View {
                 ZStack {
                     Circle().fill(done ? Theme.good.opacity(0.16) : (now ? Theme.fill : Theme.pane))
                     if done { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.good) }
-                    else { Text("\(n)").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(now ? .white : Theme.soft) }
+                    else { Text("\(n)").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(now ? Theme.onFill : Theme.soft) }
                 }
                 .frame(width: 24, height: 24)
                 if !last { Rectangle().fill(Theme.line).frame(width: 1.5).frame(minHeight: 12, maxHeight: .infinity) }

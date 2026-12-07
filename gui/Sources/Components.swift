@@ -84,7 +84,7 @@ enum ProviderStyle {
     private static let marks: [String: (String, String, UInt32)] = [
         "github": ("GitHub", "GH", 0x24292F), "gitlab": ("GitLab", "GL", 0xE2512A), "openai": ("OpenAI", "O", 0x0F8F73),
         "anthropic": ("Anthropic", "A", 0xC8623F), "gemini": ("Gemini", "G", 0x2F6FE4), "aws": ("AWS", "aws", 0xB85C00),
-        "jwt": ("JWT", "jwt", 0x7A2F8F), "custom": ("Custom check", "", 0x6B6480), "cloudflare": ("Cloudflare", "CF", 0xD9650B),
+        "jwt": ("JWT", "jwt", 0x7A2F8F), "custom": ("Custom check", "", 0x586A6D), "cloudflare": ("Cloudflare", "CF", 0xD9650B),
         "vercel": ("Vercel", "V", 0x171717), "netlify": ("Netlify", "N", 0x0E7F86), "digitalocean": ("DigitalOcean", "DO", 0x0B62E0),
         "heroku": ("Heroku", "H", 0x6B3FA0), "render": ("Render", "R", 0x5A2FD6), "supabase": ("Supabase", "S", 0x1E8A5B),
         "neon": ("Neon", "N", 0x0B8F5F), "terraform": ("HCP Terraform", "TF", 0x6D3FD1), "pulumi": ("Pulumi", "P", 0xB8459A),
@@ -99,10 +99,18 @@ enum ProviderStyle {
         "cohere": ("Cohere", "CO", 0x39594D), "replicate": ("Replicate", "RE", 0x28242B), "elevenlabs": ("ElevenLabs", "11", 0x232323),
     ]
 
+    /// The provider's own mark, where there is one to use.
+    static func slug(_ p: String?) -> String? {
+        guard let p else { return nil }
+        let other = ["gemini": "googlegemini", "mistral": "mistralai", "jwt": "jsonwebtokens"]
+        let s = other[p] ?? p
+        return BrandIcons.paths[s] == nil ? nil : s
+    }
+
     @MainActor static func info(_ p: String?) -> (label: String, letters: String, color: UInt32) {
         if let m = marks[p ?? ""] { return (m.0, m.1, m.2) }
         let label = ProviderInfo.all.first { $0.name == p }?.label ?? p ?? ""
-        return (label.isEmpty || label == "none" ? "Key" : label, String(label.prefix(2)).uppercased(), 0x7463A8)
+        return (label.isEmpty || label == "none" ? "Key" : label, String(label.prefix(2)).uppercased(), 0x4F6266)
     }
 }
 
@@ -119,7 +127,9 @@ struct ProviderMark: View {
             .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(.white.opacity(0.16)))
             .frame(width: size, height: size)
             .overlay {
-                if letters.isEmpty {
+                if let slug = ProviderStyle.slug(provider), let mark = BrandIcons.image(slug) {
+                    Image(nsImage: mark).resizable().renderingMode(.template).scaledToFit().frame(width: size * 0.56, height: size * 0.56)
+                } else if letters.isEmpty {
                     Image(systemName: "key.fill").font(.system(size: size * 0.42, weight: .semibold))
                 } else {
                     Text(letters).font(.system(size: size * (letters.count > 2 ? 0.33 : 0.42), weight: .bold, design: .rounded)).fixedSize()
@@ -151,24 +161,35 @@ struct ActorMark: View {
         switch actor {
         case "human": round(Image(systemName: "person.fill").font(.system(size: size * 0.44)), Theme.you)
         case "check": round(Image(systemName: "checkmark").font(.system(size: size * 0.4, weight: .bold)), Theme.good)
-        case "claude-code": letters("CC", 0xC8623F)
+        case "claude-code": letters("CC", 0xC8623F, "claude")
         case "codex": letters("CX", 0x0F8F73)
-        case "cursor": letters("CU", 0x2B2B33)
-        case "claude-desktop": letters("CD", 0xC8623F)
-        case "gemini-cli": letters("G", 0x2F6FE4)
-        case "windsurf", "devin": letters("W", 0x0E7F86)
-        case "vscode", "copilot": letters("VS", 0x1F6FB8)
+        case "cursor": letters("CU", 0x2B2B33, "cursor")
+        case "claude-desktop": letters("CD", 0xC8623F, "claude")
+        case "gemini-cli": letters("G", 0x2F6FE4, "googlegemini")
+        case "windsurf": letters("W", 0x0E7F86, "windsurf")
+        case "devin": letters("D", 0x0E7F86)
+        case "copilot": letters("CP", 0x24292F, "githubcopilot")
+        case "vscode": letters("VS", 0x1F6FB8)
         default: round(Image(systemName: "sparkles").font(.system(size: size * 0.46, weight: .semibold)), Theme.agent)
         }
     }
     private func round(_ i: some View, _ tint: Color) -> some View {
         i.foregroundStyle(tint).frame(width: size, height: size).background(tint.opacity(0.15), in: Circle()).accessibilityHidden(true)
     }
-    private func letters(_ s: String, _ c: UInt32) -> some View {
-        Text(s).font(.system(size: size * 0.4, weight: .bold, design: .rounded)).foregroundStyle(.white)
-            .frame(width: size, height: size).background(Theme.hex(c), in: Circle())
-            .overlay(Circle().strokeBorder(.white.opacity(0.16)))
-            .accessibilityHidden(true)
+    /// The agent's own mark on its colour, or its initials where there is no mark to use.
+    private func letters(_ s: String, _ c: UInt32, _ slug: String? = nil) -> some View {
+        ZStack {
+            Circle().fill(LinearGradient(colors: [Theme.hex(c).opacity(0.86), Theme.hex(c)], startPoint: .top, endPoint: .bottom))
+            if let slug, let mark = BrandIcons.image(slug) {
+                Image(nsImage: mark).resizable().renderingMode(.template).scaledToFit().frame(width: size * 0.56, height: size * 0.56)
+            } else {
+                Text(s).font(.system(size: size * 0.4, weight: .bold, design: .rounded))
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: size, height: size)
+        .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom)))
+        .accessibilityHidden(true)
     }
 }
 

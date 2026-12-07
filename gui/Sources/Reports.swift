@@ -164,9 +164,21 @@ struct SourcesResponse: Codable, Equatable {
 enum Folder {
     /// "/Users/maya/api" -> "~/api"
     static func short(_ path: String) -> String {
-        let home = NSHomeDirectory()
-        if path == home { return "~" }
-        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+        for home in homes {
+            if path == home { return "~" }
+            if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+        }
+        return path
+    }
+    /// The home folder as paths spell it: macOS puts /private in front of /tmp and /var for some programs.
+    private static let homes: [String] = {
+        let h = NSHomeDirectory()
+        return h.hasPrefix("/private/") ? [h, String(h.dropFirst(8))] : [h, "/private" + h]
+    }()
+    /// "shop-api": the folder's own name, for a title.
+    static func name(_ path: String) -> String {
+        let s = short(path)
+        return s == "~" ? "Home folder" : (s as NSString).lastPathComponent
     }
     static func full(_ path: String) -> String {
         path == "~" || path.hasPrefix("~/") ? NSHomeDirectory() + path.dropFirst() : path
@@ -199,6 +211,8 @@ struct ActivityTask: Identifiable, Hashable {
     var used: [AuditEntry] { entries.filter { $0.event == "access" } }
     var blocked: [AuditEntry] { entries.filter { $0.event == "denied" } }
     var isUse: Bool { ["access", "denied"].contains(entries[0].event) }
+    /// The agent's conversation this happened in, if it said.
+    var session: String? { entries.first { $0.session != nil }?.session }
     var isAgent: Bool { actor != "human" }
     var mark: String { entries[0].event == "check" ? "check" : actor } // for ActorMark
     var tokens: [String] {
@@ -227,8 +241,8 @@ struct ActivityTask: Identifiable, Hashable {
             let who = e.actor + "|" + (e.client ?? "")
             // Checks, additions and deletions often come in batches; other changes are told apart by key.
             let batch = ["check", "add", "remove"].contains(e.event)
-            let key = use ? "\(who)|in|\(folder ?? "")" : "\(who)|\(e.event)|\(batch ? "" : (e.tokens ?? []).joined(separator: ","))"
-            if let i = open[key], let prev = tasks[i].entries.last, prev.time.timeIntervalSince(e.time) <= (use ? pause : 300),
+            let key = use ? "\(who)|in|\(folder ?? "")|\(e.session ?? "")" : "\(who)|\(e.event)|\(batch ? "" : (e.tokens ?? []).joined(separator: ","))"
+            if let i = open[key], let prev = tasks[i].entries.last, prev.time.timeIntervalSince(e.time) <= (use || e.event == "request" ? pause : 300),
                Calendar.current.isDate(prev.time, inSameDayAs: e.time) {
                 tasks[i].entries.append(e)
             } else {
@@ -244,7 +258,12 @@ struct ActivityTask: Identifiable, Hashable {
     }
 
     /// The name an MCP app gave itself, if there is one.
-    var who: String { isAgent ? Outside.name(entries[0].client ?? Agents.label(actor), max: 30).trimmingCharacters(in: CharacterSet(charactersIn: entries[0].client == nil ? "“”" : "")) : "You" }
+    var who: String {
+        guard isAgent else { return "You" }
+        // An MCP app names itself; the ones Ocluso knows go by their usual name.
+        if let c = entries[0].client, !Agents.known.contains(c.lowercased()) { return Outside.name(c, max: 30) }
+        return Agents.label(entries[0].client?.lowercased() ?? actor)
+    }
     /// The folder, for a sentence.
     var place: String? { folder.map { Outside.name($0, max: 60) } }
     private var keys: String {
@@ -277,6 +296,7 @@ struct ActivityTask: Identifiable, Hashable {
     /// "3 commands, 1 blocked"
     var summary: String {
         guard isUse else {
+            if entries[0].event == "request", entries.count > 1 { return "\(entries.count) times" }
             guard entries[0].event == "check" else { return "" }
             let bad = entries.filter { !($0.result ?? "").hasPrefix("valid") }.count
             return bad > 0 ? "\(bad) didn't pass" : (entries.count == 1 ? "works" : "all work")
@@ -309,6 +329,8 @@ extension AuditEntry {
             }
         }
         if r.contains("off-limits") { return "this key is off-limits to AI agents" }
+        if r.contains("copying a value to the clipboard") { return "it tried to copy a key" }
+        if r.contains("not available to agents") { return "only you can do that" }
         if r.hasPrefix("project file not trusted") { return "you haven't approved this folder's settings" }
         if r.contains("not an approved MCP server") { return "this MCP server isn't approved" }
         return r.replacingOccurrences(of: "token", with: "key")

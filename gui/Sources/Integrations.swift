@@ -44,9 +44,9 @@ struct ToolMark: View {
         case "shell": SymbolMark(symbol: "terminal.fill", size: size)
         case "claude", "claude-code": ActorMark(actor: "claude-code", size: size)
         case "codex", "cursor": ActorMark(actor: id, size: size)
-        case "claude-desktop", "claude_desktop": round("CD", 0xC8623F)
-        case "gemini", "gemini-cli": round("G", 0x2F6FE4)
-        case "windsurf": round("W", 0x0E7F86)
+        case "claude-desktop", "claude_desktop": ActorMark(actor: "claude-desktop", size: size)
+        case "gemini", "gemini-cli": ActorMark(actor: "gemini-cli", size: size)
+        case "windsurf": ActorMark(actor: "windsurf", size: size)
         case "vscode", "vs-code": round("VS", 0x1F6FB8)
         default: SymbolMark(symbol: "app.fill", size: size)
         }
@@ -62,7 +62,7 @@ struct IntegrationDetail: View {
     @ObservedObject private var nav = Nav.shared
 
     var body: some View {
-        switch nav.selected {
+        switch nav.opened ?? nav.selected {
         case .tool(let id): if let t = store.tools.first(where: { $0.id == id }) { page { tool(t) } }
         case .server(let id): if let s = store.integrations?.mcp_servers?.first(where: { $0.id == id }) { page { server(s) } }
         case .health: page { health }
@@ -79,8 +79,8 @@ struct IntegrationDetail: View {
 
     private func page(@ViewBuilder _ content: () -> some View) -> some View {
         Scroll {
-            VStack(alignment: .leading, spacing: 18) { score; content() }
-                .padding(.horizontal, 24).padding(.vertical, 20).frame(maxWidth: 700, alignment: .leading)
+            VStack(alignment: .leading, spacing: 18) { content() }
+                .padding(.horizontal, 34).padding(.top, 10).padding(.bottom, 30).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
         }
     }
 
@@ -113,13 +113,45 @@ struct IntegrationDetail: View {
             if let a = nav.toolAction(t) { Button(a.title) { a.run() }.buttonStyle(MainButton(strong: t.status != "connected")) }
         }
         body(IntegrationWords.about(t))
+        let actor = Agents.actor(tool: t.id)
+        if let day = store.agentDays.first(where: { $0.actor == actor }), day.last != nil {
+            card("Last 24 hours") {
+                Button { nav.clearFilters(); nav.who = actor; nav.go(.activity) } label: {
+                    HStack(spacing: 3) { Text("Show in Activity"); Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)) }
+                }
+                .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
+            } content: { AgentRow(day: day, links: false) }
+        }
         if let parts = t.parts, !parts.isEmpty, t.status != "not_installed" {
-            VStack(alignment: .leading, spacing: 9) {
-                ForEach(parts, id: \.self) { p in
-                    HStack(spacing: 10) {
-                        Image(systemName: p.ok ? "checkmark.circle.fill" : "circle.dashed").foregroundStyle(p.ok ? Theme.good : Theme.warn).accessibilityLabel(p.ok ? "In place" : "Missing")
-                        Text(IntegrationWords.part(p.name)).font(.system(size: 13)).foregroundStyle(Theme.ink)
+            card(t.status == "connected" ? "How it is connected" : "What connecting does") { EmptyView() } content: {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(parts, id: \.self) { p in
+                        HStack(spacing: 10) {
+                            Image(systemName: p.ok ? "checkmark.circle.fill" : "circle.dashed").foregroundStyle(p.ok ? Theme.good : Theme.warn).accessibilityLabel(p.ok ? "In place" : "Missing")
+                            Text(IntegrationWords.part(p.name)).font(.system(size: 13)).foregroundStyle(Theme.ink)
+                        }
                     }
+                }
+            }
+        }
+        if t.id != "shell", t.status != "not_installed", !store.tokens.isEmpty {
+            let may = store.tokens.filter { $0.agents.map { $0.contains(actor) } ?? true }
+            let not = store.tokens.filter { !($0.agents.map { $0.contains(actor) } ?? true) }
+            card("Keys it can use") {
+                Text("\(may.count) of \(store.tokens.count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft)
+            } content: {
+                VStack(alignment: .leading, spacing: 10) {
+                    if may.isEmpty { Text("None. Every key is off-limits to it.").font(.system(size: 13)).foregroundStyle(Theme.soft) }
+                    else { FlowLayout(spacing: 6) { ForEach(may, id: \.name) { KeyChip(name: $0.name) } } }
+                    if !not.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "hand.raised.fill").font(.system(size: 10)).accessibilityHidden(true)
+                            Text("Off-limits to it: " + not.map(\.name).formatted(.list(type: .and)))
+                        }
+                        .font(.system(size: 12.5)).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(t.status == "connected" ? "It uses them through Ocluso and is never shown one. Open a key to change who may use it." : "Once connected. Open a key to change who may use it.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -176,6 +208,16 @@ struct IntegrationDetail: View {
             }
             .padding(.bottom, 4)
         }
+    }
+
+    /// A part of the page on its own sheet of glass.
+    private func card(_ title: String, @ViewBuilder trailing: () -> some View, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) { Eyebrow(text: title); Spacer(minLength: 8); trailing() }
+            content()
+        }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .glass(16, lifted: false)
     }
 
     private func body(_ s: String) -> some View { Text(s).font(.system(size: 13.5)).foregroundStyle(Theme.ink).lineSpacing(2.5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }

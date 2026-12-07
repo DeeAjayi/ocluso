@@ -15,6 +15,7 @@ struct KeyPage: View {
                 header(t)
                 LifeCard(token: t)
                 unfinished(t)
+                if t.hasValue { AgentAccess(token: t) }
                 if t.isElsewhere, t.needsAttention {
                     Text("Change this key in \(t.storeLabel). Then press “I've changed it”, and Ocluso checks the new one.").font(.system(size: 13)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
                 }
@@ -22,8 +23,8 @@ struct KeyPage: View {
                 folders(t)
                 activity(t)
             }
-            .padding(.horizontal, 24).padding(.vertical, 18)
-            .frame(maxWidth: 760, alignment: .leading)
+            .padding(.horizontal, 34).padding(.top, 10).padding(.bottom, 30)
+            .frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
         }
         .task(id: store.activityRevision) {
             guard today(t).isEmpty else { return }
@@ -97,12 +98,6 @@ struct KeyPage: View {
                 }
             }
             if !simpleName(t) { fact("Arrives as") { if let p = t.aws_profile { Text("temporary sign-in for \(p)") } else { ChipRow(items: t.envLabels.map { $0.replacingOccurrences(of: " (", with: " for ").replacingOccurrences(of: ")", with: "") }) } } }
-            fact("AI agents") {
-                HStack(spacing: 6) {
-                    Image(systemName: t.agents == nil ? "eye.slash.fill" : "hand.raised.fill").foregroundStyle(t.agents == nil ? Theme.good : Theme.warn).font(.system(size: 11)).accessibilityHidden(true)
-                    Text(KeyWords.agents(t))
-                }
-            }
             fact("Kept in") {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.hasValue ? t.storeLabel : "Nowhere. Each use signs in through your AWS profile")
@@ -191,7 +186,7 @@ struct KeyPage: View {
                 .buttonStyle(.plain)
                 .disabled(now.isEmpty)
             }
-            if lines.count > 6 { Button("Show all") { nav.page = .activity; nav.query = t.name }.buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent) }
+            if lines.count > 6 { Button("Show all") { nav.go(.activity); nav.query = t.name }.buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent) }
         }
     }
 }
@@ -233,8 +228,8 @@ struct FolderRow: View {
         Button { if !place.isUnknown { Nav.shared.open(.folder(Folder.short(place.folder))) } } label: {
             HStack(spacing: 10) {
                 Image(systemName: place.isUnknown ? "server.rack" : (place.isGone ? "questionmark.folder" : "folder.fill")).font(.system(size: 12)).foregroundStyle(Theme.accent).frame(width: 16).accessibilityHidden(true)
-                Text(place.isUnknown ? (place.mcp_servers?.joined(separator: ", ") ?? "No known folder") : Folder.short(place.folder)).fontWeight(.medium).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.head)
-                Text(Self.how(place)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.tail)
+                Text(place.isUnknown ? (place.mcp_servers?.joined(separator: ", ") ?? "No known folder") : Folder.name(place.folder)).fontWeight(.medium).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+                Text(([Self.how(place)] + (place.isUnknown ? [] : [Folder.short((Folder.short(place.folder) as NSString).deletingLastPathComponent)])).filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 6)
                 Text(place.last.map { Fmt.ago($0) } ?? "not used yet").foregroundStyle(Theme.soft).fixedSize()
             }
@@ -324,7 +319,7 @@ struct FolderPage: View {
         let gone = !keys.isEmpty && !keys.contains { !$0.place.isGone }
         Scroll {
             VStack(alignment: .leading, spacing: 18) {
-                PageHeader(title: folder, text: gone ? "This folder is gone" : Fmt.count(keys.count, "key") + " used here") { SymbolMark(symbol: gone ? "questionmark.folder" : "folder.fill", size: 46) } action: {
+                PageHeader(title: Folder.name(folder), text: Folder.short(folder) + (gone ? " · this folder is gone" : " · " + Fmt.count(keys.count, "key") + " used here")) { SymbolMark(symbol: gone ? "questionmark.folder" : "folder.fill", size: 46) } action: {
                     if !gone { Button("Show in Finder") { Nav.reveal(folder) }.buttonStyle(MainButton(strong: false)) }
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -344,7 +339,7 @@ struct FolderPage: View {
                 }
                 if !gone { envFiles }
             }
-            .padding(.horizontal, 24).padding(.vertical, 20).frame(maxWidth: 760, alignment: .leading)
+            .padding(.horizontal, 34).padding(.top, 10).padding(.bottom, 30).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
         }
     }
 
@@ -419,7 +414,7 @@ struct TipPage: View {
             if tip.hideable { Button("Don't suggest this again") { store.hiddenTips.insert(tip.id) }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.accent) }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 24).padding(.vertical, 20).frame(maxWidth: 620, maxHeight: .infinity, alignment: .topLeading).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 24).padding(.vertical, 20).frame(maxWidth: 680, maxHeight: .infinity, alignment: .topLeading).frame(maxWidth: .infinity)
     }
 }
 
@@ -439,5 +434,79 @@ struct PageHeader<Mark: View, Action: View>: View {
             action
         }
         .frame(minHeight: 46)
+    }
+}
+
+/// Which AI agents may use this key. Click one to let it in or keep it out.
+struct AgentAccess: View {
+    let token: Token
+    @EnvironmentObject var store: TokenStore
+    @State private var working = false
+
+    /// The agents on this Mac, and any others the key names.
+    private var agents: [String] {
+        let here = store.tools.filter { $0.id != "shell" && $0.status != "not_installed" }.map { Agents.actor(tool: $0.id) }
+        return here + (token.agents ?? []).filter { !here.contains($0) }
+    }
+    private func allowed(_ a: String) -> Bool { token.agents.map { $0.contains(a) } ?? true }
+
+    var body: some View {
+        let all = agents
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("AI agents").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                Text(summary).font(.system(size: 12)).foregroundStyle(token.agents == nil ? Theme.soft : Theme.warn).lineLimit(1)
+                Spacer(minLength: 8)
+                Menu {
+                    Button("Every Agent Can Use It") { Task { await set(["--agents"]) } }.disabled(token.agents == nil)
+                    Button("No Agent Can Use It") { Task { await set(["--no-agents"]) } }.disabled(token.agents?.isEmpty == true)
+                } label: { Text("All or none").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }
+            if !all.isEmpty {
+                FlowLayout(spacing: 7) {
+                    ForEach(all, id: \.self) { a in
+                        let on = allowed(a)
+                        Button { Task { await toggle(a) } } label: {
+                            HStack(spacing: 6) {
+                                ActorMark(actor: a, size: 20).saturation(on ? 1 : 0)
+                                Text(Agents.label(a)).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink).strikethrough(!on, color: Theme.soft)
+                                Image(systemName: on ? "checkmark" : "hand.raised.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(on ? Theme.good : Theme.warn)
+                            }
+                            .padding(.leading, 5).padding(.trailing, 10).frame(height: 30)
+                            .background(Theme.raised, in: Capsule()).overlay(Capsule().strokeBorder(on ? Theme.line : Theme.warn.opacity(0.5)))
+                            .opacity(on ? 1 : 0.75).contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(on ? "\(Agents.label(a)) can use it. Click to keep it out" : "\(Agents.label(a)) can't use it. Click to let it in")
+                        .accessibilityLabel(Agents.label(a)).accessibilityValue(on ? "can use it" : "can't use it").accessibilityAddTraits(.isToggle)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.pane, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .disabled(working || store.loadState == .cliMissing)
+    }
+
+    private var summary: String {
+        guard let some = token.agents else { return "Can use it. None is ever shown it" }
+        return some.isEmpty ? "Off-limits to all of them" : "Only \(some.map(Agents.label).formatted(.list(type: .and)))"
+    }
+
+    private func toggle(_ a: String) async {
+        var now = Set(agents.filter(allowed))
+        if now.remove(a) == nil { now.insert(a) }
+        let here = Set(agents)
+        // "Every agent" also covers ones installed later; a list doesn't.
+        await set(now.isEmpty ? ["--no-agents"] : (now == here && token.agents?.isEmpty == true ? ["--agents"] : (now == here ? ["--agents"] : ["--agents=" + agents.filter(now.contains).joined(separator: ",")])))
+    }
+
+    private func set(_ option: [String]) async {
+        working = true
+        defer { working = false }
+        let r = await store.perform(["edit", token.name] + option)
+        if !r.ok { store.failed(r.message) }
     }
 }

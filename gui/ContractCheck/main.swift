@@ -19,6 +19,7 @@ do {
         case "log-to": print("decoded log --to:", try d.decode(LogToResponse.self, from: data).on)
         case "policy": print("decoded policy:", try d.decode(PolicyResponse.self, from: data).status)
         case "detect": _ = try d.decode(DetectResponse.self, from: data); print("decoded detect")
+        case "asks": print("decoded asks:", try d.decode(AsksResponse.self, from: data).asks.count)
         default: print("unknown report \(args[1])"); exit(2)
         }
     } else {

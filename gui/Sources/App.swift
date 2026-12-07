@@ -39,7 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidResignActive(_ notification: Notification) { Nav.shared.summoned = false }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let name = response.notification.request.content.userInfo["token"] as? String
+        let info = response.notification.request.content.userInfo
+        if let ask = info["ask"] as? String { return await MainActor.run { TokenStore.shared.show(.ask(ask)) } }
+        let name = info["token"] as? String
         let rotate = response.actionIdentifier == "rotate"
         await open(name, rotate: rotate)
     }
@@ -76,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// Quitting must not leave a token behind on the clipboard.
-    func applicationWillTerminate(_ notification: Notification) { TokenStore.shared.clearClipboard() }
+    func applicationWillTerminate(_ notification: Notification) { TokenStore.shared.clearClipboard(); AskListener.shared.stop() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows { TokenStore.shared.show() }

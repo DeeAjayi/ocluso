@@ -170,24 +170,29 @@ struct Welcome: View {
     }
     var body: some View {
         Scroll {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Your keys, out of sight").font(.system(size: 28, weight: .bold)).accessibilityAddTraits(.isHeader)
+                        Text("Your keys, out of sight").font(.system(size: 30, weight: .semibold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
                         Text(lead).font(.system(size: 14)).opacity(0.95).frame(maxWidth: 440, alignment: .leading)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Sky(mood: .evening, fraction: 0.32, inset: 24).frame(minWidth: 180, maxWidth: 340)
                 }
-                .foregroundStyle(.white).padding(.leading, 36).padding(.trailing, 20).frame(height: 140).frame(maxWidth: .infinity)
+                .foregroundStyle(.white).padding(.leading, 26).padding(.trailing, 14).frame(height: 150).frame(maxWidth: .infinity)
                 .background(SkyBackground(mood: .evening))
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.10)))
+                .shadow(color: .black.opacity(0.25), radius: 18, y: 10)
                 .task {
                     let r = await CLI.run(["report", "--json"], cwd: "/", timeout: 20)
                     exposed = (r.json(Report.self))?.total ?? 0
                 }
-                StartGuide().padding(.horizontal, 36).padding(.vertical, 22).frame(maxWidth: 720, alignment: .leading)
+                StartGuide().padding(22).frame(maxWidth: .infinity, alignment: .leading).glass(18)
             }
+            .padding(.horizontal, 34).padding(.top, 14).padding(.bottom, 30)
+            .frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)
         }
     }
 }
@@ -208,13 +213,14 @@ struct InstallCLI: View {
     @EnvironmentObject var store: TokenStore
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("One thing to install").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+            SymbolMark(symbol: "terminal.fill", size: 40)
+            Text("One thing to install").font(.system(size: 26, weight: .semibold)).tracking(-0.5).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
             Text("Ocluso works through its command-line tool. Run this in a terminal:").font(.system(size: 14)).foregroundStyle(Theme.ink)
             CommandSnippet(command: "brew install deeajayi/tap/ocluso")
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Waiting for it. This page goes on by itself.").font(.system(size: 13)).foregroundStyle(Theme.soft) }
             Text("Any keys you have stored are safe.").font(.system(size: 13)).foregroundStyle(Theme.soft)
         }
-        .frame(maxWidth: 440, alignment: .leading).padding(24)
+        .frame(maxWidth: 440, alignment: .leading).padding(26).glass(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             while !Task.isCancelled {

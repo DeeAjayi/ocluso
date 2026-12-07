@@ -615,7 +615,7 @@ Apply?  [y] yes   [d] show every changed line   [N] no:</code></pre>
     <h3 id="integrations">What is connected, and what is missing?</h3>
     <p><code>ocluso integrations</code> shows your tools (added, partly added, missing) and every MCP server (protected, key in plain text, needs a look), each with its fix.</p>
     <h3 id="missing-key">When an agent needs a key you don't have</h3>
-    <p>Agents are told never to ask for a key in the chat. They open a window on your screen instead; you paste the key there and it goes straight into your keychain. Over SSH they tell you the command to type.</p>
+    <p>Agents are told never to ask for a key in the chat. They ask on your screen instead: in the Ocluso app if it is open, otherwise in a small window. You paste the key there and it goes straight into your keychain. Over SSH they tell you the command to type.</p>
     <p>If you paste a key into the chat anyway, Claude Code, Codex, Cursor and Gemini CLI stop the message before it is sent. It knows common key formats and the stored keys it can recognise without asking you. The text can still be saved on your computer, so replace the key. Not a key? Add <code>ocluso:allow</code> to the message. This needs the tool's hooks, which <a href="#companies">a company can switch off</a>.</p>
     <h3 id="setup-adds">What setup adds</h3>
     <div class="table-wrap">
@@ -710,7 +710,9 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
       <li><strong>Menu bar.</strong> The Ocluso icon lists your keys, the ones that need you first. It stays there when you close the window; quit from its menu.</li>
       <li><strong>Notifications.</strong> It checks your keys every 12 hours, unless you change that, and tells you when one runs out, stops working or is due for replacement.</li>
       <li><strong>Replace a key.</strong> It opens the provider's page, stores the new key, checks it and reminds you to cancel the old one.</li>
-      <li><strong>Activity.</strong> Who used which key, for which command, and what was blocked.</li>
+      <li><strong>Clean up.</strong> Every place that still holds a key as plain text, each with its own button.</li>
+      <li><strong>Activity.</strong> Who used which key, for which command, and what was blocked. Click a bar in the chart to see only that hour or day.</li>
+      <li><strong>Agents.</strong> Each agent's last 24 hours, whether it is connected, and which keys it can use.</li>
     </ul>
   </section>
 

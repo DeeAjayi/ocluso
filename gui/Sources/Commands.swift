@@ -25,9 +25,10 @@ struct AppCommands: Commands {
             Button("Find") { store.show(); nav.focusSearch += 1 }.keyboardShortcut("f").disabled(inSheet)
         }
         CommandGroup(before: .sidebar) {
-            Button("Keys") { store.show(); nav.go(.keys) }.keyboardShortcut("1").disabled(inSheet)
-            Button("Activity") { store.show(); nav.go(.activity) }.keyboardShortcut("2").disabled(inSheet)
-            Button("Integrations") { store.show(); nav.go(.integrations) }.keyboardShortcut("3").disabled(inSheet)
+            Button("Home") { store.show(); nav.go(.keys) }.keyboardShortcut("1").disabled(inSheet)
+            Button("Keys") { store.show(); nav.go(.vault) }.keyboardShortcut("2").disabled(inSheet)
+            Button("Activity") { store.show(); nav.go(.activity) }.keyboardShortcut("3").disabled(inSheet)
+            Button("Agents") { store.show(); nav.go(.integrations) }.keyboardShortcut("4").disabled(inSheet)
             Button("Refresh") { Task { await store.retry() } }.keyboardShortcut("r")
             Divider()
         }

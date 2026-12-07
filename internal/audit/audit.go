@@ -33,24 +33,44 @@ import (
 
 // Entry is one audit record.
 type Entry struct {
-	Time       time.Time `json:"time"`
-	ID         string    `json:"id,omitempty"`     // links an "access" to its "end"
-	Event      string    `json:"event"`            // access | end | denied | check | copy | add | rotate | edit | remove | setup | teardown
-	Actor      string    `json:"actor"`            // "human" or the agent's name (claude-code, codex, cursor, mcp-client…)
-	Client     string    `json:"client,omitempty"` // what an MCP client calls itself, e.g. "Zed 1.2"
-	Via        string    `json:"via,omitempty"`    // run | shim | mcp | check | cli | gui | hook
-	Tokens     []string  `json:"tokens,omitempty"` // token NAMES
-	Command    string    `json:"command,omitempty"`
-	Cwd        string    `json:"cwd,omitempty"`
-	PID        int       `json:"pid,omitempty"`
-	Parent     string    `json:"parent,omitempty"` // parent process name and pid, e.g. "zsh[123]"
-	Result     string    `json:"result,omitempty"` // exit code, check status, guard rule…
-	DurationMS int64     `json:"duration_ms,omitempty"`
-	Hidden     int64     `json:"hidden,omitempty"` // how often a value was masked in the output
+	Time    time.Time `json:"time"`
+	ID      string    `json:"id,omitempty"`     // links an "access" to its "end"
+	Event   string    `json:"event"`            // access | end | denied | check | copy | add | rotate | edit | remove | setup | teardown
+	Actor   string    `json:"actor"`            // "human" or the agent's name (claude-code, codex, cursor, mcp-client…)
+	Client  string    `json:"client,omitempty"` // what an MCP client calls itself, e.g. "Zed 1.2"
+	Via     string    `json:"via,omitempty"`    // run | shim | mcp | check | cli | gui | hook
+	Tokens  []string  `json:"tokens,omitempty"` // token NAMES
+	Command string    `json:"command,omitempty"`
+	Cwd     string    `json:"cwd,omitempty"`
+	PID     int       `json:"pid,omitempty"`
+	Parent  string    `json:"parent,omitempty"` // parent process name and pid, e.g. "zsh[123]"
+	// Session is the agent's own id for the conversation it runs in, when it
+	// says so. It tells two sessions of one agent apart; it is never sent on.
+	Session    string `json:"session,omitempty"`
+	Result     string `json:"result,omitempty"` // exit code, check status, guard rule…
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	Hidden     int64  `json:"hidden,omitempty"` // how often a value was masked in the output
 	// event "gateway": requests a command sent through ocluso. Counts only.
 	Requests   int64 `json:"requests,omitempty"`
 	Errors     int64 `json:"errors,omitempty"`
 	Redactions int64 `json:"redactions,omitempty"`
+}
+
+var sessionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_-]{7,63}$`)
+
+// session is the id an agent gives its conversation, "" if it gives none or
+// something that isn't a plain id.
+func session() string { return SessionID() }
+
+// SessionID is the id the agent that started this process gives its
+// conversation, "" if it gives none or something that isn't a plain id.
+func SessionID() string {
+	for _, v := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"} {
+		if s := os.Getenv(v); sessionRe.MatchString(s) {
+			return s
+		}
+	}
+	return ""
 }
 
 // MaxSize triggers rotation.
@@ -113,6 +133,9 @@ func Log(e Entry, secrets ...redact.Secret) {
 	}
 	if e.Cwd == "" {
 		e.Cwd, _ = os.Getwd()
+	}
+	if e.Session == "" && e.Actor != "human" {
+		e.Session = session()
 	}
 	e.Command = MaskCommand(e.Command, secrets)
 	b, err := json.Marshal(e)

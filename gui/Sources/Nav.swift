@@ -22,6 +22,7 @@ struct Tip: Identifiable {
     let button: String
     var command: String? // the same thing in a terminal
     var hideable = true
+    var covers: [String] = [] // suggestions this one stands for
     let run: @MainActor () -> Void
 }
 
@@ -30,9 +31,10 @@ struct Tip: Identifiable {
 final class Nav: ObservableObject {
     static let shared = Nav()
 
-    enum Page: String, CaseIterable { case keys = "Keys", activity = "Activity", integrations = "Integrations" }
+    /// `keys` is Home: what needs you, and the keys used last. `vault` is every key.
+    enum Page: String, CaseIterable { case keys = "Home", vault = "Keys", activity = "Activity", integrations = "Agents" }
     enum Item: Hashable {
-        case key(String), tip(String), folder(String), task(String), command(String), tool(String), server(String), health
+        case ask(String), key(String), tip(String), folder(String), task(String), command(String), tool(String), server(String), health, plain
     }
     struct Group: Identifiable {
         var id: String { title }
@@ -42,13 +44,20 @@ final class Nav: ObservableObject {
 
     private let store = TokenStore.shared
 
-    @Published var page = Page.keys { didSet { if page != oldValue { query = "" } } }
+    @Published var page = Page.keys { didSet { if page != oldValue { query = ""; opened = nil } } }
     @Published var query = "" { didSet { if query != oldValue { chosen[page] = nil } } } // typing starts again at the first row
     /// The row last chosen on each page. The first row counts if it is gone.
     @Published private var chosen: [Page: Item] = [:]
     @Published var expanded: Set<String> = []
     /// Rises to ask the search field to take the keyboard.
     @Published var focusSearch = 0
+    /// The page that is open on top of the one the rail shows: a key, a folder, an agent. nil is that page itself.
+    /// It opens where you are, so Back leads to where you came from.
+    @Published var opened: Item?
+    /// The window fills the screen, so there are no window buttons to leave room for.
+    @Published var fullScreen = false
+    /// How much of the top a title bar covers in full screen, where macOS keeps one showing.
+    @Published var topInset: CGFloat = 0
     /// Opened with the global shortcut, so Escape puts it away again.
     var summoned = false
     /// The first-run page's one button.
@@ -58,6 +67,8 @@ final class Nav: ObservableObject {
     @Published var who = "all" // all | human | an agent's name
     @Published var kind = "all" // all | access | denied | other
     @Published var range = "24h"
+    /// The hour or day picked in the chart: only what happened then is listed.
+    @Published var slot: Date?
     @Published private(set) var older: [ActivityTask]? // beyond the 24 hours the store keeps
     @Published private(set) var olderFailed = false
 
@@ -69,6 +80,7 @@ final class Nav: ObservableObject {
         let all: [Group]
         switch page {
         case .keys: all = q.isEmpty ? keyGroups : results
+        case .vault: all = q.isEmpty ? [Group(title: "Keys", items: (store.tokens.filter(\.needsAttention) + working).map { .key($0.name) })] : Array(results.prefix(1))
         case .activity: all = [Group(title: "Activity", items: shownTasks.map { .task($0.id) })]
         case .integrations: all = integrationGroups
         }
@@ -81,21 +93,60 @@ final class Nav: ObservableObject {
         return rows.first
     }
 
+    /// What the bar at the bottom acts on: the open page, or else the chosen row.
+    var current: Item? { opened ?? selected }
+
     var selectedToken: Token? {
-        guard page == .keys, case .key(let n) = selected else { return nil }
+        guard opened != nil || page == .keys || page == .vault, case .key(let n) = current else { return nil }
         return store.tokens.first { $0.name == n }
     }
 
+    /// Everything that needs the user, the most pressing first: an agent that is waiting, a key that
+    /// stopped working, something half done, a key that runs out, then suggestions.
+    var needs: [Need] {
+        let keys = store.tokens.filter(\.needsAttention).sorted { ($0.rank, $0.ends ?? .distantFuture, $0.name) < ($1.rank, $1.ends ?? .distantFuture, $1.name) }
+        var t = tips
+        var out = store.asks.map(Need.ask)
+        out += keys.filter { $0.rank == 0 }.map(Need.key)
+        t = Self.together(t, store.plainKeys)
+        out += t.filter { !$0.hideable }.map(Need.tip)
+        out += keys.filter { $0.rank != 0 }.map(Need.key)
+        out += t.filter(\.hideable).map(Need.tip)
+        return out
+    }
+
+    /// Keys in shell files, .env files and MCP settings are one thing to the user: keys in plain text.
+    /// One card says so, and its button shows every place with its own way out.
+    private static func together(_ tips: [Tip], _ n: (shell: Int, env: Int, mcp: Int)) -> [Tip] {
+        let plain = tips.filter { $0.id == "rc" || $0.id == "mcp" || $0.id.hasPrefix("env-") }
+        guard plain.count > 1 else { return tips }
+        var places: [String] = []
+        if n.shell > 0 { places.append("\(n.shell) in shell files") }
+        if n.env > 0 { places.append("\(n.env) in .env files") }
+        if n.mcp > 0 { places.append("\(n.mcp) in MCP settings") }
+        let total = n.shell + n.env + n.mcp
+        let one = Tip(id: "plain", symbol: "eye", title: "\(Fmt.count(total, "key")) in plain text", short: places.joined(separator: ", "),
+                      text: places.joined(separator: ", ") + ". Any program can read them.", button: "Clean up", command: "ocluso start", covers: plain.map(\.id)) { Nav.shared.open(.plain) }
+        var out = tips.filter { t in !plain.contains { $0.id == t.id } }
+        out.insert(one, at: 0)
+        return out
+    }
+
+    /// Keys nothing is wrong with, the one used last first, then the ones never used.
+    var working: [Token] {
+        store.tokens.filter { !$0.needsAttention }.sorted { a, b in
+            let (x, y) = (store.lastUse(of: a.name)?.when ?? .distantPast, store.lastUse(of: b.name)?.when ?? .distantPast)
+            return x != y ? x > y : a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+
+    /// The home page from top to bottom, which is also the way the arrow keys go.
     private var keyGroups: [Group] {
-        let ts = store.tokens
-        guard !ts.isEmpty else { return [] } // the first-run page covers it
-        let needy = ts.filter(\.needsAttention).sorted { ($0.rank, $0.ends ?? .distantFuture, $0.name) < ($1.rank, $1.ends ?? .distantFuture, $1.name) }
-        let unsure = ts.filter(\.isUnverified).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let fine = ts.filter(\.isHealthy).sorted { ($0.ends ?? .distantFuture, $0.name) < ($1.ends ?? .distantFuture, $1.name) }
+        let n = needs.map(\.item)
         return [
-            Group(title: "Needs you", items: needy.map { .key($0.name) } + tips.map { .tip($0.id) }),
-            Group(title: fine.count == ts.count && ts.count > 1 ? "All \(ts.count) keys work" : "Working", items: fine.map { .key($0.name) }),
-            Group(title: "Not confirmed", items: unsure.map { .key($0.name) }),
+            Group(title: "Waiting for you", items: n.filter { if case .ask = $0 { return true }; return false }),
+            Group(title: "Needs you", items: n.filter { if case .ask = $0 { return false }; return true }),
+            Group(title: "Working", items: working.map { .key($0.name) }),
         ]
     }
 
@@ -142,15 +193,23 @@ final class Nav: ObservableObject {
         }
     }
     /// How many tasks a filter would leave, given the other one.
+    /// "agents" stands for every actor but you.
+    private func inWho(_ t: ActivityTask, _ w: String) -> Bool { w == "all" || (w == "agents" ? t.isAgent : t.actor == w) }
     func count(who w: String? = nil, kind k: String? = nil) -> Int {
-        (loadedTasks ?? []).filter { (w ?? who) == "all" || $0.actor == (w ?? who) }.filter { inKind($0, k ?? kind) }.count
+        (loadedTasks ?? []).filter { inWho($0, w ?? who) }.filter { inKind($0, k ?? kind) }.count
     }
+    /// The chart's bars are an hour wide for a day, and a day wide for longer.
+    var slotEnd: Date? { slot.flatMap { Calendar.current.date(byAdding: range == "24h" ? .hour : .day, value: 1, to: $0) } }
+    func pick(slot s: Date) { slot = slot == s ? nil : s }
+    /// Everything the other filters leave: what the chart draws.
+    var chartTasks: [ActivityTask] { (loadedTasks ?? []).filter { inWho($0, who) && inKind($0, kind) && $0.matches(q) } }
     var actors: [String] { Set((loadedTasks ?? []).map(\.actor)).sorted { ($0 != "human" ? 1 : 0, $0) < ($1 != "human" ? 1 : 0, $1) } }
     var shownTasks: [ActivityTask] {
-        (loadedTasks ?? []).filter { (who == "all" || $0.actor == who) && inKind($0, kind) && $0.matches(q) }
+        guard let from = slot, let to = slotEnd else { return chartTasks }
+        return chartTasks.filter { t in t.entries.contains { $0.time >= from && $0.time < to } }
     }
-    var filtering: Bool { who != "all" || kind != "all" || !q.isEmpty }
-    func clearFilters() { who = "all"; kind = "all"; query = "" }
+    var filtering: Bool { who != "all" || kind != "all" || !q.isEmpty || slot != nil }
+    func clearFilters() { who = "all"; kind = "all"; query = ""; slot = nil }
 
     func loadOlder() async {
         guard range != "24h" else { return }
@@ -167,6 +226,7 @@ final class Nav: ObservableObject {
         guard r != range else { return }
         older = nil
         olderFailed = false
+        slot = nil
         range = r
     }
 
@@ -174,23 +234,31 @@ final class Nav: ObservableObject {
 
     func select(_ i: Item) { chosen[page] = i }
 
-    /// Goes to the page that holds `i` and selects it.
+    /// Opens `i` on top of the page you are on, so Back leads to where you came from.
+    /// What lives on one page only (a row in Activity, a card on Home) goes to that page.
     func open(_ i: Item) {
         switch i {
-        case .tool, .server, .health: page = .integrations
         case .task(let id):
             clearFilters()
             page = .activity
             if !store.tasks.contains(where: { $0.id == id }), older == nil { range = "24h" }
             expanded.insert(id)
-        default: page = .keys
+        case .ask, .tip, .command: page = .keys
+        default: break
         }
-        if case .folder(let f) = i { query = f } else { query = "" }
+        query = ""
         chosen[page] = i
+        switch i {
+        case .key, .folder, .tool, .server, .health, .plain: opened = i
+        default: opened = nil
+        }
     }
+    func close() { opened = nil; focusSearch += 1 }
 
+    /// The rail: to a page itself, also from something open on top of it.
     func go(_ p: Page) {
         page = p
+        opened = nil
         focusSearch += 1
     }
 
@@ -203,7 +271,7 @@ final class Nav: ObservableObject {
 
     /// Escape: clear the search, then go back to the keys, then put a summoned window away.
     func escape() {
-        if !query.isEmpty { query = "" } else if page != .keys { page = .keys } else if summoned { NSApp.hide(nil) }
+        if !query.isEmpty { query = "" } else if opened != nil { close() } else if page != .keys { page = .keys } else if summoned { NSApp.hide(nil) }
     }
 
     // MARK: Doing things
@@ -223,6 +291,8 @@ final class Nav: ObservableObject {
         if !t.canReplace || t.isUnverified {
             return MenuEntry(title: "Check", enabled: !store.busy) { [store] in Task { await store.check(t.name) } }
         }
+        // Nothing is wrong with it: on the board, Return opens it.
+        if !t.needsAttention, opened == nil { return MenuEntry(title: "Open") { [weak self] in self?.open(.key(t.name)) } }
         return MenuEntry(title: "Replace") { [store] in store.sheet = .rotate(t) }
     }
 
@@ -239,17 +309,19 @@ final class Nav: ObservableObject {
     }
 
     var mainAction: MenuEntry? {
-        switch selected {
+        switch current {
         case .key(let n): return store.tokens.first { $0.name == n }.map { mainAction($0) }
         case .tip(let id): return tips.first { $0.id == id }.map { t in MenuEntry(title: t.button, run: t.run) }
+        case .ask: return nil // answered in its own field
         case .command(let title): return commands.first { $0.title == title }.map { c in MenuEntry(title: "Go", enabled: c.enabled) { [weak self] in self?.query = ""; c.run() } }
-        case .folder(let f): return MenuEntry(title: "Show in Finder") { Self.reveal(f) }
+        case .folder(let f): return opened == nil ? MenuEntry(title: "Open") { [weak self] in self?.open(.folder(f)) } : MenuEntry(title: "Show in Finder") { Self.reveal(f) }
         case .task(let id):
             if page == .keys { return MenuEntry(title: "Show in Activity") { [weak self] in self?.open(.task(id)) } }
             return MenuEntry(title: expanded.contains(id) ? "Close" : "Open") { [weak self] in self?.toggle(id) }
-        case .tool(let id): return store.tools.first { $0.id == id }.flatMap { toolAction($0) }
+        case .tool(let id): return store.tools.first { $0.id == id }.flatMap { toolAction($0) } ?? (opened == nil ? MenuEntry(title: "Open") { [weak self] in self?.open(.tool(id)) } : nil)
         case .server(let id): return store.integrations?.mcp_servers?.first { $0.id == id }.flatMap { serverAction($0) }
         case .health: return MenuEntry(title: "Check again", enabled: !store.busy) { [store] in Task { await store.retry() } }
+        case .plain: return nil
         case nil: return page == .keys && store.tokens.isEmpty && store.loadState == .loaded && q.isEmpty ? firstStep : nil
         }
     }
@@ -305,7 +377,7 @@ final class Nav: ObservableObject {
         if let page = ProviderStyle.tokenPage(t) {
             out.append(MenuEntry(title: "Open \(page.host() ?? "Provider's Page")", divider: true) { NSWorkspace.shared.open(page) })
         }
-        out.append(MenuEntry(title: "Show Activity", divider: ProviderStyle.tokenPage(t) == nil) { [weak self] in self?.page = .activity; self?.query = t.name })
+        out.append(MenuEntry(title: "Show Activity", divider: ProviderStyle.tokenPage(t) == nil) { [weak self] in self?.go(.activity); self?.query = t.name })
         out.append(MenuEntry(title: "Delete…", enabled: !noCLI, destructive: true, divider: true) { [store] in store.show(.key(t.name)); store.deleting = t })
         return out
     }
@@ -341,7 +413,7 @@ final class Nav: ObservableObject {
         }
         let size = menu.size
         // Above the bar at the bottom right, or under the button that was clicked.
-        let p = point ?? NSPoint(x: v.bounds.maxX - size.width - 12, y: v.isFlipped ? v.bounds.maxY - ActionBar.height - size.height - 8 : ActionBar.height + size.height + 8)
+        let p = point ?? NSPoint(x: v.bounds.maxX - size.width - 24, y: v.isFlipped ? 64 : v.bounds.maxY - 64)
         menu.popUp(positioning: nil, at: p, in: v)
     }
 
@@ -349,7 +421,8 @@ final class Nav: ObservableObject {
 
     // MARK: Suggestions
 
-    var tips: [Tip] {
+    /// Also the ones the user asked not to be reminded of: their buttons still work elsewhere.
+    var allTips: [Tip] {
         guard store.loadState != .cliMissing else { return [] }
         var out: [Tip] = []
         for t in store.tokens where !t.needsAttention && store.replaceStage(t) == .stored { // others show it on their own row
@@ -374,13 +447,13 @@ final class Nav: ObservableObject {
         if let first = exposed.first {
             let one = exposed.count == 1
             out.append(Tip(id: "mcp", symbol: "eye", title: one ? "\(first.title): plain key" : "\(exposed.count) MCP servers have plain keys", short: one ? (first.appName.map { "MCP server in \($0)" } ?? "MCP server") : exposed.prefix(3).map(\.title).joined(separator: ", "),
-                           text: "\(one ? "This MCP server keeps its key" : "These MCP servers keep their keys") as plain text in a settings file. Any program can read it there, AI agents included.",
+                           text: "\(one ? "Its key is" : "Their keys are") in a settings file that any program can read, agents included.",
                            button: "Show", command: "ocluso mcp-keys") { [weak self] in self?.open(.server(first.id)) })
         }
         if !store.rcFindings.isEmpty {
             let n = store.rcFindings.count, files = Set(store.rcFindings.map { Folder.short($0.file) }).sorted()
             out.append(Tip(id: "rc", symbol: "terminal", title: "\(Fmt.count(n, "key")) in your shell files", short: files.joined(separator: ", "),
-                           text: "Every program you start gets \(n == 1 ? "this key" : "these keys"), AI agents included. Move \(n == 1 ? "it" : "them") into Ocluso and only the commands you choose will.",
+                           text: "Every program you start gets \(n == 1 ? "it" : "them"), agents included. Moved, only the commands you choose do.",
                            button: "Move", command: "ocluso start") { [store] in store.sheet = .importRC })
         }
         for (folder, files) in store.envFiles.sorted(by: { $0.key < $1.key }) {
@@ -388,23 +461,67 @@ final class Nav: ObservableObject {
             guard !plain.isEmpty else { continue }
             if store.canConvert, let f = files.first(where: { $0.plain?.contains { ($0.reason ?? "").isEmpty } == true }) {
                 out.append(Tip(id: "env-\(folder)", symbol: "doc.text", title: "\(Fmt.count(plain.count, "key")) in \(Outside.name(folder, max: 50))", short: files.filter { $0.plain?.isEmpty == false }.map { ($0.file as NSString).lastPathComponent }.joined(separator: ", "),
-                               text: "The .env file in this folder still holds \(plain.count == 1 ? "a key" : "keys") as plain text. Convert it, and the file keeps only \(plain.count == 1 ? "its name" : "their names").", button: "Convert", command: "ocluso convert \(Folder.quoted(f.file))") { [store] in store.sheet = .convert(URL(fileURLWithPath: Folder.full(f.file))) })
+                               text: "Converted, the file keeps only \(plain.count == 1 ? "the key's name" : "the keys' names") and your commands work as before.", button: "Convert", command: "ocluso convert \(Folder.quoted(f.file))") { [store] in store.sheet = .convert(URL(fileURLWithPath: Folder.full(f.file))) })
                 continue
             }
             out.append(Tip(id: "env-\(folder)", symbol: "doc.text", title: "\(Fmt.count(plain.count, "key")) in \(Outside.name(folder, max: 50))", short: files.filter { $0.plain?.isEmpty == false }.map { ($0.file as NSString).lastPathComponent }.joined(separator: ", "),
-                           text: "The .env file in this folder still holds \(plain.count == 1 ? "a key" : "keys") as plain text.", button: "Show") { [weak self] in self?.open(.folder(folder)) })
+                           text: "The .env file there holds \(plain.count == 1 ? "it" : "them") as plain text.", button: "Show") { [weak self] in self?.open(.folder(folder)) })
         }
         if let s = store.setupStatus["shell"], s != "set up", s != "n/a", !store.tokens.isEmpty {
             out.append(Tip(id: "shell", symbol: "terminal", title: "Connect your terminal", short: "Then commands get their keys",
-                           text: "Commands like gh and tofu get their keys by themselves once your terminal is connected. You see every change first.", button: "Connect", command: "ocluso setup") { [store] in store.sheet = .agents })
+                           text: "Then gh, tofu and the like get their keys by themselves. You see every change first.", button: "Connect", command: "ocluso setup") { [store] in store.sheet = .agents })
         }
         let agents = store.tools.filter { $0.id != "shell" && $0.status != "not_installed" }.compactMap { store.setupStatus[$0.id] }
         if !store.tokens.isEmpty, !agents.isEmpty, !agents.contains("set up"), agents.contains(where: { $0 != "n/a" }) {
             out.append(Tip(id: "agents", symbol: "sparkles", title: "Connect your AI agents", short: "They use keys without being shown them",
-                           text: "Claude, Codex, Cursor and the other AI apps on this Mac can then use your keys without being shown one.", button: "Connect", command: "ocluso setup") { [store] in store.sheet = .agents })
+                           text: "Then they use your keys without being shown one.", button: "Connect", command: "ocluso setup") { [store] in store.sheet = .agents })
         }
-        return out.filter { !$0.hideable || !store.hiddenTips.contains($0.id) }
+        // A copy somewhere else still has the key from before it was replaced.
+        for t in store.tokens {
+            let old = t.oldCopies
+            if old.contains(where: { $0.secret != nil }) {
+                let places = old.filter { $0.secret != nil }.map(\.place)
+                out.append(Tip(id: "copy-\(t.name)", symbol: "arrow.triangle.2.circlepath", title: "Old \(t.name) on GitHub", short: places.map { Outside.text($0, max: 40) }.joined(separator: ", "),
+                               text: "You replaced \(t.name), but \(places.count == 1 ? "the copy" : "\(places.count) copies") in GitHub's secrets still \(places.count == 1 ? "has" : "have") the old one.", button: "Update", command: "ocluso send \(t.name)", hideable: false) { [store] in
+                    Task {
+                        let r = await store.perform(["send", t.name])
+                        if r.ok { store.succeeded("Updated \(t.name) on GitHub") } else { store.failed(r.message) }
+                    }
+                })
+            }
+            for c in old where c.secret == nil {
+                out.append(Tip(id: "copy-\(t.name)-\(c.place)", symbol: "arrow.triangle.2.circlepath", title: "\(Outside.text(c.place, max: 30)) has the old \(t.name)", short: "Change it there",
+                               text: "You replaced \(t.name). Paste the new one into \(Outside.text(c.place, max: 40)) yourself, then say so here.", button: "I've changed it", command: nil, hideable: false) { [store] in
+                    Task {
+                        let r = await store.perform(["send", t.name, "--by-hand", c.place])
+                        if r.ok { store.succeeded("Noted") } else { store.failed(r.message) }
+                    }
+                })
+            }
+        }
+        // A command with a key failed today, and the key hasn't been checked since.
+        var failedWith: [String: AuditEntry] = [:]
+        for e in store.activity where e.event == "access" && e.exit != nil && e.exit != "exit 0" { // newest first
+            if let n = e.tokens?.first, failedWith[n] == nil { failedWith[n] = e }
+        }
+        for (name, e) in failedWith.sorted(by: { $0.value.time > $1.value.time }).prefix(2) {
+            guard let t = store.tokens.first(where: { $0.name == name }), !t.needsAttention, (t.last_check?.at ?? .distantPast) < e.time, KeyWords.hasCheck(t) || !t.hasValue else { continue }
+            let cmd = Outside.text(e.command ?? "A command", max: 40)
+            out.append(Tip(id: "failed-\(name)-\(Int(e.time.timeIntervalSince1970))", symbol: "exclamationmark.triangle", title: "\(cmd) failed", short: "It used \(name)",
+                           text: "It ended with \(e.exit ?? "an error") \(Fmt.ago(e.time)). That may have nothing to do with \(name): a check tells.", button: "Check \(name)", command: "ocluso check \(name)") { [store] in Task { await store.check(name) } })
+        }
+        // Agents on this Mac that aren't connected, when others are: one card for all of them.
+        let off = store.tools.filter { $0.id != "shell" && $0.automatic != false && ($0.status == "missing" || $0.status == "partial") }
+        if agents.contains("set up"), let first = off.first {
+            let names = off.map(\.name).formatted(.list(type: .and))
+            let one = off.count == 1 ? toolAction(first) : nil
+            let run: @MainActor () -> Void = { [store] in if let one { one.run() } else { store.sheet = .agents } }
+            out.append(Tip(id: "tools-" + off.map(\.id).joined(separator: "-"), symbol: "sparkles", title: off.count == 1 ? "\(first.name) isn't connected" : "\(off.count) agents aren't connected", short: names,
+                           text: off.count == 1 ? "Connected, it uses your keys without being shown one." : "\(names). Connected, they use your keys without being shown one.", button: "Connect", command: "ocluso setup", run: run))
+        }
+        return out
     }
+    var tips: [Tip] { allTips.filter { !$0.hideable || !store.hiddenTips.contains($0.id) } }
 }
 
 extension TokenStore {

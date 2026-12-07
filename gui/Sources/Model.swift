@@ -233,6 +233,7 @@ struct AuditEntry: Codable, Identifiable, Hashable {
     var cwd: String?
     var pid: Int?
     var parent: String?
+    var session: String? // the agent's own id for its conversation, if it gave one
     var result: String?
     var duration_ms: Int?
     var hidden: Int? // how often a value was masked in the output
@@ -241,7 +242,7 @@ struct AuditEntry: Codable, Identifiable, Hashable {
     var took: Int?
 
     enum CodingKeys: String, CodingKey {
-        case time, event, actor, client, via, tokens, command, cwd, pid, parent, result, duration_ms, hidden
+        case time, event, actor, client, via, tokens, command, cwd, pid, parent, session, result, duration_ms, hidden
         case entryID = "id"
     }
 
@@ -509,6 +510,37 @@ final class TokenStore: ObservableObject {
     @Published var shortcutOn = UserDefaults.standard.object(forKey: "shortcutOn") as? Bool ?? true {
         didSet { UserDefaults.standard.set(shortcutOn, forKey: "shortcutOn"); HotKey.shared.update(on: shortcutOn) }
     }
+    /// What AI agents are asking for right now. They wait for an answer here.
+    @Published private(set) var asks: [Ask] = []
+    func setAsks(_ new: [Ask]) {
+        guard new != asks else { return }
+        let fresh = new.filter { n in !asks.contains { $0.id == n.id } }
+        asks = new
+        for a in fresh { Notifier.post(id: "ask-\(a.id)", title: a.title, body: "Answer in Ocluso. The key goes into your keychain, not to the agent.", ask: a.id) }
+        if !fresh.isEmpty { Task { await refresh() } }
+    }
+    /// The request that was just answered, for the moment its card says so.
+    struct Answered: Equatable { let ask: Ask; let stored: Bool }
+    @Published private(set) var justAnswered: Answered?
+    private func show(_ a: Answered) {
+        justAnswered = a
+        Task {
+            try? await Task.sleep(for: .seconds(2.6))
+            if justAnswered == a { justAnswered = nil }
+        }
+    }
+    /// Stores the key the user typed for an agent's request. Returns what went wrong, if anything.
+    func answer(_ a: Ask, with value: String) async -> String? {
+        let r = await perform(["_ask", "store", a.id], stdin: value)
+        guard r.ok else { return r.message }
+        show(Answered(ask: a, stored: true))
+        return nil
+    }
+    func decline(_ a: Ask) async {
+        let r = await CLI.run(["_ask", "decline", a.id])
+        if r.ok { show(Answered(ask: a, stored: false)) } else { failed(r.message) }
+    }
+
     /// Suggestions the user doesn't want to see again.
     @Published var hiddenTips = Set(UserDefaults.standard.stringArray(forKey: "hiddenTips") ?? []) {
         didSet { UserDefaults.standard.set(Array(hiddenTips), forKey: "hiddenTips") }
@@ -581,12 +613,13 @@ final class TokenStore: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    var attentionCount: Int { tokens.filter(\.needsAttention).count }
+    var attentionCount: Int { tokens.filter(\.needsAttention).count + asks.count }
 
     /// One line on all keys. Only keys a check has confirmed count as working.
     var healthSummary: String {
-        let total = tokens.count, attention = attentionCount
+        let total = tokens.count, attention = tokens.filter(\.needsAttention).count
         let unverified = tokens.filter(\.isUnverified).count
+        if !asks.isEmpty { return asks.count == 1 ? "An agent is waiting for you" : "\(asks.count) agents are waiting for you" }
         if attention > 0 { return "\(attention == 1 ? "1 key needs" : "\(attention) keys need") you" }
         if unverified == 0 { return total == 1 ? "Your key works" : "All \(total) keys work" }
         if unverified == total { return total == 1 ? "Your key isn't checked yet" : "\(total) keys, none confirmed yet" }
@@ -605,6 +638,7 @@ final class TokenStore: ObservableObject {
         Notifier.requestAuthorization()
         Task {
             await CLI.loadVersions()
+            AskListener.shared.start()
             await refresh()
             await CLI.loadPath()
             await refreshSetup()
@@ -712,8 +746,11 @@ final class TokenStore: ObservableObject {
     /// What doctor found, without what the app already shows: the state of each
     /// key, and a terminal that was never connected.
     var problems: [DoctorResponse.Check] {
-        (doctor?.checks ?? []).filter { c in c.status != "ok" && c.id != "keys" && !(c.id == "setup" && setupStatus["shell"] == "not set up") }
+        (doctor?.checks ?? []).filter { c in c.status != "ok" && c.id != "keys" && !Self.noteIDs.contains(c.id) && !(c.id == "setup" && setupStatus["shell"] == "not set up") }
     }
+    /// Things worth knowing that only somebody else can change, like a company's settings. They are said where they belong, not listed as work.
+    var notes: [DoctorResponse.Check] { (doctor?.checks ?? []).filter { $0.status != "ok" && Self.noteIDs.contains($0.id) } }
+    private static let noteIDs: Set<String> = ["claude-hooks"]
 
     /// Reads the audit log, newest first. `nil` if it could not be read.
     func log(_ args: [String]) async -> [AuditEntry]? {
@@ -921,7 +958,7 @@ enum Notifier {
     }
 
     /// The same `id` replaces an earlier notification. `token` is a name, never a value.
-    static func post(id: String, title: String, body: String, token: String? = nil) {
+    static func post(id: String, title: String, body: String, token: String? = nil, ask: String? = nil) {
         guard available else { return }
         let c = UNMutableNotificationContent()
         c.title = title
@@ -930,6 +967,7 @@ enum Notifier {
             c.categoryIdentifier = "token"
             c.userInfo = ["token": token]
         }
+        if let ask { c.userInfo = ["ask": ask] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 }
