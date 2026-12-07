@@ -193,7 +193,7 @@ struct ActivityView: View {
             }
             HStack(spacing: 6) {
                 Image(systemName: "terminal").font(.caption).accessibilityHidden(true)
-                Text("Also in the terminal: tokenward log --since \(range)").font(.caption.monospaced())
+                Text("Also in the terminal: ocluso log --since \(range)").font(.caption.monospaced())
             }.foregroundStyle(.secondary)
         }
         .padding(28)

@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/redact"
+	"github.com/oladipupo/ocluso/internal/redact"
 )
 
 func TestLogReadFilterAndMask(t *testing.T) {
-	t.Setenv("TOKENWARD_NO_SYSLOG", "1")
+	t.Setenv("OCLUSO_NO_SYSLOG", "1")
 	dir := t.TempDir()
 	SetPath(filepath.Join(dir, "audit.log"))
 	secret := "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
@@ -49,7 +49,7 @@ func TestLogReadFilterAndMask(t *testing.T) {
 }
 
 func TestRotation(t *testing.T) {
-	t.Setenv("TOKENWARD_NO_SYSLOG", "1")
+	t.Setenv("OCLUSO_NO_SYSLOG", "1")
 	dir := t.TempDir()
 	SetPath(filepath.Join(dir, "audit.log"))
 	big := make([]byte, MaxSize+1)

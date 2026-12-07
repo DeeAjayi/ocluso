@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/keyring"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/keyring"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // normalizeStore maps user-friendly names to backend names ("" if unknown).
@@ -43,9 +43,9 @@ func storeLabel(name string) string {
 
 // cmdBackend shows or sets where values are stored.
 //
-//	tokenward backend                         # show stores and per-token placement
-//	tokenward backend set 1password [--vault Private]
-//	tokenward backend set keychain
+//	ocluso backend                         # show stores and per-token placement
+//	ocluso backend set 1password [--vault Private]
+//	ocluso backend set keychain
 func (a *App) cmdBackend(in []string) error {
 	p, err := parse(in, []spec{{"vault", "", kString}, {"json", "", kBool}}, false)
 	if err != nil {
@@ -60,7 +60,7 @@ func (a *App) cmdBackend(in []string) error {
 			return err
 		}
 		if len(p.pos) != 2 {
-			return usagef("usage: tokenward backend set keychain|1password [--vault NAME]")
+			return usagef("usage: ocluso backend set keychain|1password [--vault NAME]")
 		}
 		name := normalizeStore(p.pos[1])
 		if name == "" {
@@ -93,12 +93,12 @@ func (a *App) cmdBackend(in []string) error {
 			}
 		}
 		if len(others) > 0 {
-			a.printf("Existing tokens stay where they are (%s). Move them with:\n  tokenward migrate --to %s\n", strings.Join(others, ", "), p.pos[1])
+			a.printf("Existing tokens stay where they are (%s). Move them with:\n  ocluso migrate --to %s\n", strings.Join(others, ", "), p.pos[1])
 		}
 		return nil
 	}
 	if len(p.pos) > 0 {
-		return usagef("usage: tokenward backend [set keychain|1password [--vault NAME]]")
+		return usagef("usage: ocluso backend [set keychain|1password [--vault NAME]]")
 	}
 	def := f.Settings.Backend
 	if def == "" {
@@ -137,18 +137,27 @@ func (a *App) cmdBackend(in []string) error {
 
 // cmdMigrate moves token values between stores (verified copy, then removal).
 //
-//	tokenward migrate --to 1password [NAME...] [--keep-old]
+//	ocluso migrate --to 1password [NAME...] [--keep-old]
 func (a *App) cmdMigrate(in []string) error {
 	if err := a.refuseAgent("migrating tokens"); err != nil {
 		return err
 	}
-	p, err := parse(in, []spec{{"to", "", kString}, {"keep-old", "", kBool}}, false)
+	p, err := parse(in, []spec{{"to", "", kString}, {"keep-old", "", kBool}, {"from-tokenward", "", kBool}, {"remove-old", "", kBool}}, false)
 	if err != nil {
 		return err
 	}
+	if p.has("from-tokenward") {
+		if p.has("to") || p.has("keep-old") || len(p.pos) > 0 {
+			return usagef("usage: ocluso migrate --from-tokenward [--remove-old]")
+		}
+		return a.migrateFromTokenward(p.has("remove-old"))
+	}
+	if p.has("remove-old") {
+		return usagef("--remove-old only goes with --from-tokenward")
+	}
 	to := normalizeStore(p.str("to"))
 	if to == "" {
-		return usagef("usage: tokenward migrate --to keychain|1password [NAME...] [--keep-old]")
+		return usagef("usage: ocluso migrate --to keychain|1password [NAME...] [--keep-old]")
 	}
 	f, err := a.load()
 	if err != nil {

@@ -11,13 +11,13 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/checks"
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/health"
-	"github.com/oladipupo/tokenward/internal/keyring"
-	"github.com/oladipupo/tokenward/internal/shims"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/checks"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/health"
+	"github.com/oladipupo/ocluso/internal/keyring"
+	"github.com/oladipupo/ocluso/internal/shims"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 var metaSpecs = []spec{
@@ -201,7 +201,7 @@ func (a *App) syncShims(f *store.File) {
 		return
 	}
 	if _, _, err := shims.Sync(config.ShimDir(), bin, f.Commands()); err != nil {
-		a.eprintf("tokenward: warning: updating shims: %v\n", err)
+		a.eprintf("ocluso: warning: updating shims: %v\n", err)
 	}
 }
 
@@ -211,7 +211,7 @@ func (a *App) cmdAdd(in []string) error {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return usagef("usage: tokenward add NAME [--env VAR] [--provider P] [--for cmd,...] [--expires DATE] [--rotate-every 90d] [--no-agents] [--from-env[=VAR] | --from-rc FILE:LINE | --stdin]")
+		return usagef("usage: ocluso add NAME [--env VAR] [--provider P] [--for cmd,...] [--expires DATE] [--rotate-every 90d] [--no-agents] [--from-env[=VAR] | --from-rc FILE:LINE | --stdin]")
 	}
 	name := p.pos[0]
 	if p.has("aws-profile") {
@@ -242,7 +242,7 @@ func (a *App) cmdAdd(in []string) error {
 		return err
 	}
 	if f.Get(name) != nil && !p.has("force") {
-		return fmt.Errorf("token %s already exists; use `tokenward rotate %s` to replace its value or `tokenward edit %s` for metadata", name, name, name)
+		return fmt.Errorf("token %s already exists; use `ocluso rotate %s` to replace its value or `ocluso edit %s` for metadata", name, name, name)
 	}
 	t := &store.Token{Name: name, Env: []string{store.DefaultEnvName(name)}, CreatedAt: a.Now().UTC()}
 	if err := a.applyMeta(t, p); err != nil {
@@ -286,7 +286,7 @@ func (a *App) cmdAdd(in []string) error {
 		a.printf("  expires: %s (%s)\n", fmtDate(t.ExpiresAt), t.ExpirySource)
 	}
 	if len(value) < 8 {
-		a.eprintf("tokenward: warning: values shorter than 8 characters are hard to mask reliably\n")
+		a.eprintf("ocluso: warning: values shorter than 8 characters are hard to mask reliably\n")
 	}
 	if p.has("from-env") {
 		a.printf("  You can now `unset %s` in this shell.\n", firstNonEmpty(p.str("from-env"), t.Env[0]))
@@ -295,7 +295,7 @@ func (a *App) cmdAdd(in []string) error {
 		_, err := a.runChecks([]string{name}, false, false)
 		return err
 	}
-	a.printf("Use it: tokenward run -t %s -- <command>   |   verify: tokenward check %s\n", name, name)
+	a.printf("Use it: ocluso run -t %s -- <command>   |   verify: ocluso check %s\n", name, name)
 	return nil
 }
 
@@ -315,7 +315,7 @@ func (a *App) cmdEdit(in []string) error {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return usagef("usage: tokenward edit NAME [metadata options]")
+		return usagef("usage: ocluso edit NAME [metadata options]")
 	}
 	name := p.pos[0]
 	var out *store.Token
@@ -360,7 +360,7 @@ func (a *App) cmdRotate(in []string) error {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return usagef("usage: tokenward rotate NAME [--from-env[=VAR] | --stdin] [--expires DATE] [--check]")
+		return usagef("usage: ocluso rotate NAME [--from-env[=VAR] | --stdin] [--expires DATE] [--check]")
 	}
 	name := p.pos[0]
 	f, err := a.load()
@@ -372,7 +372,7 @@ func (a *App) cmdRotate(in []string) error {
 		return fmt.Errorf("unknown token %s", name)
 	}
 	if t.AWSProfile != "" {
-		return fmt.Errorf("%s has no stored value to rotate; sign in again with: tokenward login %s", name, name)
+		return fmt.Errorf("%s has no stored value to rotate; sign in again with: ocluso login %s", name, name)
 	}
 	if p.has("auto") {
 		return a.rotateAuto(f, t, p)
@@ -412,10 +412,10 @@ func (a *App) cmdRotate(in []string) error {
 	}
 	a.printf("Rotated %s at %s.\n", name, now.Local().Format("2006-01-02 15:04"))
 	if expires == nil && t.ExpirySource == "manual" && t.ExpiresAt != nil {
-		a.printf("  expiry is still the date you set, %s; update it with: tokenward edit %s --expires DATE\n", fmtDate(t.ExpiresAt), name)
+		a.printf("  expiry is still the date you set, %s; update it with: ocluso edit %s --expires DATE\n", fmtDate(t.ExpiresAt), name)
 	}
 	if checked == nil {
-		a.printf("Verify it: tokenward check %s\n", name)
+		a.printf("Verify it: ocluso check %s\n", name)
 		return nil
 	}
 	a.printf("%s: %s\n", checked.Status, checked.Message)
@@ -480,7 +480,7 @@ func (a *App) cmdRemove(in []string) error {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return usagef("usage: tokenward rm NAME [--yes]")
+		return usagef("usage: ocluso rm NAME [--yes]")
 	}
 	name := p.pos[0]
 	f, err := a.load()
@@ -561,7 +561,7 @@ func (a *App) cmdList(in []string) error {
 
 func (a *App) printTable(views []tokenView) {
 	if len(views) == 0 {
-		a.printf("No tokens yet. Add one: tokenward add GITHUB_TOKEN --for gh,tofu\n")
+		a.printf("No tokens yet. Add one: ocluso add GITHUB_TOKEN --for gh,tofu\n")
 		return
 	}
 	now := a.Now()

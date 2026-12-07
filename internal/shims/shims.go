@@ -9,11 +9,11 @@ import (
 	"strings"
 )
 
-const header = "# tokenward shim"
+const header = "# ocluso shim"
 
 // Script returns the shim content for cmd.
 func Script(bin, cmd string) string {
-	return "#!/bin/sh\n" + header + " for " + cmd + " (generated; manage with `tokenward shims`)\n" +
+	return "#!/bin/sh\n" + header + " for " + cmd + " (generated; manage with `ocluso shims`)\n" +
 		"exec " + shq(bin) + " shim-exec " + shq(cmd) + " \"$@\"\n"
 }
 

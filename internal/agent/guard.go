@@ -8,7 +8,7 @@ import (
 
 // GuardContext is what the guard knows about the user's tokens (names only).
 type GuardContext struct {
-	ManagedEnv   []string // env var names tokenward injects
+	ManagedEnv   []string // env var names ocluso injects
 	RCExported   []string // env var names exported in shell rc files
 	RCFiles      []string // rc files that contain exported secrets
 	ClipboardHot bool     // a token was copied to the clipboard recently
@@ -22,11 +22,11 @@ type Decision struct {
 }
 
 // HowTo is appended to every denial so the agent learns the right path.
-const HowTo = `How to use tokens with tokenward (values are never readable, only usable):
-  • Just run the command that needs the token (e.g. ` + "`tofu plan`, `gh pr list`" + `): tokenward shims inject
-    tokens bound to that command, or declared in a .tokenward.toml the user has trusted, and mask them in output.
-  • Otherwise: tokenward run -t NAME -- <command>   (inside sh -c '...' you may reference $NAME as an argument)
-  • tokenward list   shows token names, expiry and health (never values).
+const HowTo = `How to use tokens with ocluso (values are never readable, only usable):
+  • Just run the command that needs the token (e.g. ` + "`tofu plan`, `gh pr list`" + `): ocluso shims inject
+    tokens bound to that command, or declared in an .ocluso.toml the user has trusted, and mask them in output.
+  • Otherwise: ocluso run -t NAME -- <command>   (inside sh -c '...' you may reference $NAME as an argument)
+  • ocluso list   shows token names, expiry and health (never values).
   • If a token is missing or off-limits, ask the user; do not try to obtain the value.`
 
 type rule struct {
@@ -53,11 +53,11 @@ var markerNames = func() string {
 	return "(?:" + strings.Join(names, "|") + ")"
 }()
 
-// trustListCmd is the read-only form of `tokenward trust`, which agents may run.
-var trustListCmd = regexp.MustCompile(`\btokenward\s+trust\s+(?:--list|-l)\b`)
+// trustListCmd is the read-only form of `ocluso trust`, which agents may run.
+var trustListCmd = regexp.MustCompile(`\bocluso\s+trust\s+(?:--list|-l)\b`)
 
 var staticRules = []rule{
-	{"keychain-cli", regexp.MustCompile(cmdPos + `security\s+[^|;&\n]*\b(find-generic-password|find-internet-password)\b[^|;&\n]*(\s-[a-zA-Z]*[wg][a-zA-Z]*\b|tokenward)`),
+	{"keychain-cli", regexp.MustCompile(cmdPos + `security\s+[^|;&\n]*\b(find-generic-password|find-internet-password)\b[^|;&\n]*(\s-[a-zA-Z]*[wg][a-zA-Z]*\b|ocluso)`),
 		"Reading passwords from the macOS keychain is blocked for agents."},
 	{"keychain-dump", regexp.MustCompile(cmdPos + `security\s+(dump-keychain|export|find-key|unlock-keychain)\b`),
 		"Dumping/exporting keychain contents is blocked for agents."},
@@ -67,16 +67,16 @@ var staticRules = []rule{
 		"Reading secrets from the Secret Service is blocked for agents."},
 	{"keyring-lib", regexp.MustCompile(`(` + cmdPos + `keyring\s+get\b|keyring\.get_password|SecItemCopyMatching|kSecReturnData|(?i:osascript[^\n]*keychain))`),
 		"Reading the OS keychain programmatically is blocked for agents."},
-	{"tokenward-reveal", regexp.MustCompile(`\btokenward\s+(copy|get|show|reveal|export|print|cat|value)\b`),
-		"tokenward never reveals values to agents."},
-	{"tokenward-nomask", regexp.MustCompile(`\btokenward\b[^|;&\n]*\s--(no-mask|unmasked)\b`),
+	{"ocluso-reveal", regexp.MustCompile(`\bocluso\s+(copy|get|show|reveal|export|print|cat|value)\b`),
+		"ocluso never reveals values to agents."},
+	{"ocluso-nomask", regexp.MustCompile(`\bocluso\b[^|;&\n]*\s--(no-mask|unmasked)\b`),
 		"Disabling output masking is not allowed for agents."},
-	{"audit-tamper", regexp.MustCompile(`(\b(rm|mv|cp|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*tokenward/audit\.log|\blog\s+erase\b`),
-		"Modifying or deleting tokenward's audit log is blocked for agents."},
-	{"project-trust", regexp.MustCompile(runPos + `(?:\S*/)?tokenward["']?\s+(?:trust|untrust)\b|(\b(rm|mv|cp|ln|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*trusted-projects\.json`),
-		"Approving a repository's .tokenward.toml is the user's decision. Ask them to run `tokenward trust` in the repository."},
-	{"hide-agent", regexp.MustCompile(`\s-u\s*` + markerNames + `\b|\s--unset[= ]` + markerNames + `\b|\bunset\s[^|;&\n]*\b` + markerNames + `\b|\b` + markerNames + `=(?:0|""|'')?(?:\s|$)|\benv\s+(?:-i|--ignore-environment|-)\s[^|;&\n]*\btokenward\b`),
-		"Removing the variables that tell tokenward an agent is running is blocked."},
+	{"audit-tamper", regexp.MustCompile(`(\b(rm|mv|cp|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*ocluso/audit\.log|\blog\s+erase\b`),
+		"Modifying or deleting ocluso's audit log is blocked for agents."},
+	{"project-trust", regexp.MustCompile(runPos + `(?:\S*/)?ocluso["']?\s+(?:trust|untrust)\b|(\b(rm|mv|cp|ln|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*trusted-projects\.json`),
+		"Approving a repository's .ocluso.toml is the user's decision. Ask them to run `ocluso trust` in the repository."},
+	{"hide-agent", regexp.MustCompile(`\s-u\s*` + markerNames + `\b|\s--unset[= ]` + markerNames + `\b|\bunset\s[^|;&\n]*\b` + markerNames + `\b|\b` + markerNames + `=(?:0|""|'')?(?:\s|$)|\benv\s+(?:-i|--ignore-environment|-)\s[^|;&\n]*\bocluso\b`),
+		"Removing the variables that tell ocluso an agent is running is blocked."},
 	{"proc-environ", regexp.MustCompile(`/proc/[^/\s]+/environ`),
 		"Reading another process's environment is blocked (it may contain injected tokens)."},
 	{"ps-env", regexp.MustCompile(`(?:^|[;&|({'"]\s*|\bsudo\s+|/)ps\b[^|;&\n]*\s(-[a-zA-Z]*E[a-zA-Z]*|[auxwjlmvrcdfhkSTZ]*e[auxwjlmvrcdfhkSTZ]*)(\s|$)`),
@@ -93,7 +93,7 @@ func Evaluate(command string, gc GuardContext) Decision {
 	for _, r := range staticRules {
 		c := command
 		if r.id == "project-trust" {
-			c = trustListCmd.ReplaceAllString(c, "tokenward list")
+			c = trustListCmd.ReplaceAllString(c, "ocluso list")
 		}
 		if r.re.MatchString(c) {
 			return deny(r.id, r.msg)
@@ -109,13 +109,13 @@ func Evaluate(command string, gc GuardContext) Decision {
 		base := regexp.QuoteMeta(shortRC(f))
 		re := regexp.MustCompile(`\b(cat|less|more|head|tail|grep|rg|ag|bat|sed|awk|strings|cut|xxd|od|base64|cp|nl|tac|open|vim?|nano)\b[^|;&\n]*` + base + `\b`)
 		if re.MatchString(command) {
-			return deny("rc-file", fmt.Sprintf("%s contains exported token values; reading it is blocked for agents. (The user should move them into tokenward: `tokenward scan-rc`.)", f))
+			return deny("rc-file", fmt.Sprintf("%s contains exported token values; reading it is blocked for agents. (The user should move them into ocluso: `ocluso scan-rc`.)", f))
 		}
 	}
 	if len(gc.RCExported) > 0 && envDump.MatchString(command) {
 		return deny("env-dump", "Dumping the environment is blocked: your shell rc files export token values ("+strings.Join(gc.RCExported, ", ")+").")
 	}
-	usesRun := regexp.MustCompile(`\btokenward\s+(run|shim-exec)\b`).MatchString(command)
+	usesRun := regexp.MustCompile(`\bocluso\s+(run|shim-exec)\b`).MatchString(command)
 	check := func(names []string, inShell bool) *Decision {
 		for _, n := range names {
 			if n == "" {
@@ -136,10 +136,10 @@ func Evaluate(command string, gc GuardContext) Decision {
 				d := deny("print-token", fmt.Sprintf("Printing, encoding or saving $%s would expose a token value.", n))
 				return &d
 			case inShell && anyRef.MatchString(command):
-				d := deny("rc-token", fmt.Sprintf("$%s is exported in your shell rc file; agents must not use it directly. Use `tokenward run -t <NAME> -- <command>` once it is stored in tokenward.", n))
+				d := deny("rc-token", fmt.Sprintf("$%s is exported in your shell rc file; agents must not use it directly. Use `ocluso run -t <NAME> -- <command>` once it is stored in ocluso.", n))
 				return &d
 			case !inShell && !usesRun && anyRef.MatchString(command):
-				d := deny("unset-token", fmt.Sprintf("$%s is not set in your shell (tokenward injects tokens only into the command that needs them), so this would not work.", n))
+				d := deny("unset-token", fmt.Sprintf("$%s is not set in your shell (ocluso injects tokens only into the command that needs them), so this would not work.", n))
 				return &d
 			}
 		}
@@ -172,14 +172,14 @@ func EvaluatePath(path string, gc GuardContext) Decision {
 }
 
 // EvaluateWritePath inspects a file an agent wants to create or change
-// (Write/Edit tools): tokenward's approvals and its audit log are the user's.
+// (Write/Edit tools): ocluso's approvals and its audit log are the user's.
 func EvaluateWritePath(path string) Decision {
 	p := strings.TrimSpace(path)
 	switch {
 	case strings.HasSuffix(p, "/trusted-projects.json") || p == "trusted-projects.json":
-		return deny("project-trust", "Approving a repository's .tokenward.toml is the user's decision. Ask them to run `tokenward trust` in the repository.")
-	case strings.HasSuffix(p, "tokenward/audit.log") || strings.HasSuffix(p, "tokenward/audit.log.1"):
-		return deny("audit-tamper", "Modifying or deleting tokenward's audit log is blocked for agents.")
+		return deny("project-trust", "Approving a repository's .ocluso.toml is the user's decision. Ask them to run `ocluso trust` in the repository.")
+	case strings.HasSuffix(p, "ocluso/audit.log") || strings.HasSuffix(p, "ocluso/audit.log.1"):
+		return deny("audit-tamper", "Modifying or deleting ocluso's audit log is blocked for agents.")
 	}
 	return Decision{}
 }
@@ -192,5 +192,5 @@ func shortRC(f string) string {
 }
 
 func deny(id, msg string) Decision {
-	return Decision{Deny: true, Rule: id, Reason: "tokenward: " + msg + "\n\n" + HowTo}
+	return Decision{Deny: true, Rule: id, Reason: "ocluso: " + msg + "\n\n" + HowTo}
 }

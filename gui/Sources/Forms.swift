@@ -247,7 +247,7 @@ struct RotateForm: View {
             HStack {
                 if token.provider == "gitlab" {
                     Button("Let GitLab Replace It…") { confirmAuto = true }.disabled(saving)
-                        .help("GitLab creates the new token and TokenWard stores it")
+                        .help("GitLab creates the new token and Ocluso stores it")
                 }
                 if saving { ProgressView().controlSize(.small) }
                 Spacer()
@@ -260,7 +260,7 @@ struct RotateForm: View {
         .interactiveDismissDisabled(saving)
         .confirmationDialog("Let GitLab replace \(token.name)?", isPresented: $confirmAuto) {
             Button("Replace Token", role: .destructive) { Task { await rotateAuto() } }
-        } message: { Text("GitLab creates a new token and revokes the old one at once. Anything outside TokenWard that uses the old value stops working.") }
+        } message: { Text("GitLab creates a new token and revokes the old one at once. Anything outside Ocluso that uses the old value stops working.") }
         .onAppear {
             let days = token.rotate_every_days ?? 0
             expiryDate = Calendar.current.date(byAdding: .day, value: days > 0 ? days : 90, to: Date())!
@@ -471,7 +471,7 @@ struct ImportView: View {
 
     private func warning(_ p: CleanupResponse.Line) -> String {
         let name = p.stored_as ?? p.name
-        var s = "The value stays stored in TokenWard as \(name)."
+        var s = "The value stays stored in Ocluso as \(name)."
         if p.unbound == true { s += " No command gets it automatically yet, so programs that rely on this variable will stop getting it." }
         if p.in_git == true { s += " This file is in a Git repository, so its history may still contain the value." }
         return s + " It was in plain text, so consider rotating it."
@@ -511,9 +511,9 @@ struct ImportView: View {
     }
 
     private func advice(_ f: RCFinding) -> String {
-        if let s = f.stored_as { return "TokenWard has \(s) for this. Check that it works, then remove line \(f.line)." }
+        if let s = f.stored_as { return "Ocluso has \(s) for this. Check that it works, then remove line \(f.line)." }
         if f.kind != "literal" { return "Set by a command, so there is no value to import. Add the token by hand, then delete line \(f.line)." }
-        return "Not in TokenWard yet."
+        return "Not in Ocluso yet."
     }
 
     private func add(_ f: RCFinding) async {
@@ -598,7 +598,7 @@ struct AgentSetupView: View {
                     .foregroundStyle(resultOK ? .green : .red).font(.callout).lineLimit(3)
             }
             HStack {
-                Text("Equivalent CLI: tokenward \(removing ? "teardown" : "setup")").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text("Equivalent CLI: ocluso \(removing ? "teardown" : "setup")").font(.caption.monospaced()).foregroundStyle(.secondary)
                 Spacer()
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(removing ? "Remove Integration" : "Apply Changes") {

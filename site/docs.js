@@ -1,4 +1,4 @@
-/* tokenward docs: highlight the current section in the sidebar, and keep the
+/* ocluso docs: highlight the current section in the sidebar, and keep the
    sidebar open on wide screens (it is a <details> so it can collapse on phones). */
 (function () {
   'use strict';

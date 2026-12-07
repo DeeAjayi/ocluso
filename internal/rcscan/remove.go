@@ -119,7 +119,7 @@ func checkLine(lines []string, path string, r Removal) (replacement, why string)
 	if strings.HasSuffix(line, "\r") {
 		cr = "\r"
 	}
-	return indent + noop + " # " + name + " is now in tokenward" + cr, ""
+	return indent + noop + " # " + name + " is now in ocluso" + cr, ""
 }
 
 var heredocRe = regexp.MustCompile(`^<<(-?)\s*(?:"([^"]+)"|'([^']+)'|\\?([A-Za-z0-9_.!-]+))`)
@@ -185,7 +185,7 @@ func insideText(lines []string) bool {
 // RemoveLines replaces the given assignments in path, all or nothing. Each
 // line must still hold exactly the expected variable and value. No copy is
 // kept: a copy would hold whatever other secrets the file has, and the
-// removed values are in tokenward's store.
+// removed values are in ocluso's store.
 func RemoveLines(path string, removals []Removal) error {
 	real, err := filepath.EvalSymlinks(path) // dotfiles: edit the target, keep the link
 	if err != nil {
@@ -243,11 +243,11 @@ func containsValue(s, v string) bool {
 	return strings.Contains(s, v) && replaceValue(s, v, "") != s
 }
 
-// Blank replaces a value in copies tokenward keeps. Teardown never restores a
+// Blank replaces a value in copies ocluso keeps. Teardown never restores a
 // copy that contains it.
-const Blank = "[value removed by tokenward]"
+const Blank = "[value removed by ocluso]"
 
-// ScrubBackups blanks stored values in the copies `tokenward setup` kept of
+// ScrubBackups blanks stored values in the copies `ocluso setup` kept of
 // files it edited (dir/STAMP/NAME, where NAME is the path under home with "/"
 // written "__"), once the live file no longer contains the value. With dryRun
 // it only counts.
@@ -331,7 +331,7 @@ func replaceFile(path, orig, data string) error {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
 		return fmt.Errorf("%s has another hard link, which would keep the value; edit it by hand", path)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokenward-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".ocluso-*")
 	if err != nil {
 		return err
 	}

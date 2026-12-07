@@ -23,11 +23,9 @@
 
   <g transform="translate(80 78)">
     <g transform="scale(1.6)">
-      <path d="M16 2.5 4.5 6.8v8.4c0 7 4.9 12.6 11.5 14.3 6.6-1.7 11.5-7.3 11.5-14.3V6.8L16 2.5z" fill="url(#brand)"/>
-      <circle cx="16" cy="13.2" r="3.6" fill="#08090d"/>
-      <path d="M14.4 15.6h3.2l1 6.2h-5.2z" fill="#08090d"/>
+      <path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3z" fill="#f2f6f6"/><path d="M3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16z" fill="#5eead4"/><path d="M6.16 24.5A13 13 0 0 0 16 29H16A13 13 0 0 0 25.84 24.5z" fill="#f2f6f6"/>
     </g>
-    <text x="66" y="36" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="34" font-weight="700" fill="#eceef3" letter-spacing="-0.5">tokenward</text>
+    <text x="66" y="36" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="34" font-weight="700" fill="#eceef3" letter-spacing="-0.5">ocluso</text>
   </g>
 
   <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="700" letter-spacing="-2">

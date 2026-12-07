@@ -2,8 +2,8 @@ package keyring
 
 // 1Password backend, via the 1Password CLI (`op`, >= 2.23).
 //
-// Each token is an "API Credential" item titled "tokenward.<NAME>" (tag
-// "tokenward") whose concealed "credential" field holds the value.
+// Each token is an "API Credential" item titled "ocluso.<NAME>" (tag
+// "ocluso") whose concealed "credential" field holds the value.
 //
 //   - Values never appear in argv: create/edit send the item as JSON on
 //     stdin (`op item create -`, `op item edit <id>` with stdin JSON).
@@ -25,21 +25,22 @@ import (
 )
 
 // OnePasswordTitlePrefix is prepended to token names to form item titles.
-const OnePasswordTitlePrefix = "tokenward."
+const OnePasswordTitlePrefix = "ocluso."
 
 type onePassword struct {
-	vault string // empty: op's default vault for create, all vaults for reads
-	bin   string
+	vault  string // empty: op's default vault for create, all vaults for reads
+	prefix string // item title prefix
+	bin    string
 }
 
 // NewOnePassword returns the 1Password backend for vault ("" = default).
 func NewOnePassword(vault string) Backend {
-	return &onePassword{vault: vault}
+	return &onePassword{vault: vault, prefix: OnePasswordTitlePrefix}
 }
 
-// OnePasswordBinary locates `op` ($TOKENWARD_OP, PATH, common install paths).
+// OnePasswordBinary locates `op` ($OCLUSO_OP, PATH, common install paths).
 func OnePasswordBinary() (string, error) {
-	if p := os.Getenv("TOKENWARD_OP"); p != "" {
+	if p := os.Getenv("OCLUSO_OP"); p != "" {
 		return p, nil
 	}
 	if p, err := exec.LookPath("op"); err == nil {
@@ -61,7 +62,7 @@ func (o *onePassword) Description() string {
 	return "1Password (default vault)"
 }
 
-func (o *onePassword) title(name string) string { return OnePasswordTitlePrefix + name }
+func (o *onePassword) title(name string) string { return o.prefix + name }
 
 func (o *onePassword) run(stdin []byte, args ...string) ([]byte, string, error) {
 	if o.bin == "" {
@@ -157,11 +158,11 @@ func (o *onePassword) Set(name, value string) error {
 		tmpl := map[string]any{
 			"title":    o.title(name),
 			"category": "API_CREDENTIAL",
-			"tags":     []string{"tokenward"},
+			"tags":     []string{"ocluso"},
 			"fields": []opField{
 				{ID: "credential", Type: "CONCEALED", Label: "credential", Value: value},
 				{ID: "notesPlain", Type: "STRING", Purpose: "NOTES", Label: "notesPlain",
-					Value: "Managed by tokenward. Use it with: tokenward run -t " + name + " -- <command>"},
+					Value: "Managed by ocluso. Use it with: ocluso run -t " + name + " -- <command>"},
 			},
 		}
 		b, _ := json.Marshal(tmpl)

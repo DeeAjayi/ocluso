@@ -18,9 +18,9 @@ export MY_TOKEN_PATH=/etc/token
 export EDITOR=vim
 # export OLD_TOKEN=ghp_commentedout000000000000000000000000
 source ~/.secrets.sh
-# >>> tokenward >>>
+# >>> ocluso >>>
 [ -r /x/init.sh ] && . /x/init.sh
-# <<< tokenward <<<
+# <<< ocluso <<<
 `), 0o644)
 	os.WriteFile(filepath.Join(home, ".secrets.sh"), []byte("DATADOG_API_KEY='0123456789abcdef0123'\nexport DATADOG_API_KEY\n"), 0o644)
 	fs := Scan(home)

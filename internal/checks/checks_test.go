@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 var now = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)

@@ -1,7 +1,7 @@
 // Package dialog asks the human at the machine for a secret through a native
 // OS dialog with hidden input. It is how an AI agent can *request* a token
 // (via MCP) without the value ever passing through the agent: the value goes
-// from the dialog straight into tokenward and on into the keychain.
+// from the dialog straight into ocluso and on into the keychain.
 package dialog
 
 import (
@@ -62,7 +62,7 @@ func AskSecret(ctx context.Context, r Request) (string, error) {
 	defer cancel()
 	// Test hook / custom UI: program receives title and message, prints the
 	// value; exit 1 = cancelled, exit 2 = timed out.
-	if prog := os.Getenv("TOKENWARD_DIALOG"); prog != "" {
+	if prog := os.Getenv("OCLUSO_DIALOG"); prog != "" {
 		return run(ctx, exec.CommandContext(ctx, prog, r.Title, r.Message), map[int]error{1: ErrCancelled, 2: ErrTimeout})
 	}
 	switch runtime.GOOS {
@@ -73,7 +73,7 @@ func AskSecret(ctx context.Context, r Request) (string, error) {
 			"set r to display dialog (item 2 of argv) with title (item 1 of argv) default answer \"\" with hidden answer " +
 				"buttons {\"Cancel\", (item 3 of argv)} default button (item 3 of argv) cancel button \"Cancel\" " +
 				"with icon caution giving up after ((item 4 of argv) as integer)",
-			"if gave up of r then error \"tokenward-timeout\" number 1",
+			"if gave up of r then error \"ocluso-timeout\" number 1",
 			"return text returned of r",
 			"end run",
 		}
@@ -88,7 +88,7 @@ func AskSecret(ctx context.Context, r Request) (string, error) {
 			switch {
 			case strings.Contains(msg, "-128"), strings.Contains(msg, "canceled"), strings.Contains(msg, "cancelled"):
 				return "", ErrCancelled
-			case strings.Contains(msg, "tokenward-timeout"):
+			case strings.Contains(msg, "ocluso-timeout"):
 				return "", ErrTimeout
 			}
 		}

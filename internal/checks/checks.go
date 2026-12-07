@@ -1,6 +1,6 @@
 // Package checks tests whether a token still works by calling its provider.
-// These are the ONLY network calls tokenward makes, and only when asked
-// (`tokenward check`, or the GUI's periodic check if enabled).
+// These are the ONLY network calls ocluso makes, and only when asked
+// (`ocluso check`, or the GUI's periodic check if enabled).
 package checks
 
 import (
@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/redact"
-	"github.com/oladipupo/tokenward/internal/runner"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/redact"
+	"github.com/oladipupo/ocluso/internal/runner"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // Result of a check. Never contains the value (messages are masked).
@@ -44,7 +44,7 @@ type Env struct {
 	// replace it with the stored one.
 	SkipPathDir string
 	// Agent is the agent that asked for the check, passed on to check commands
-	// so a tokenward they start knows about it too.
+	// so an ocluso they start knows about it too.
 	Agent string
 }
 
@@ -167,7 +167,7 @@ func get(ctx context.Context, e Env, url string, headers map[string]string) (*ht
 	if err != nil {
 		return nil, nil, err
 	}
-	req.Header.Set("User-Agent", "tokenward-check")
+	req.Header.Set("User-Agent", "ocluso-check")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -352,7 +352,7 @@ func custom(ctx context.Context, t *store.Token, value string, e Env) Result {
 			secrets = append(secrets, redact.Secret{Name: ot.Name, Value: v})
 		}
 		if e.Agent != "" {
-			env["TOKENWARD_AGENT"] = e.Agent
+			env["OCLUSO_AGENT"] = e.Agent
 		}
 		if e.SkipPathDir != "" {
 			var dirs []string

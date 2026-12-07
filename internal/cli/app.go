@@ -1,4 +1,4 @@
-// Package cli implements the tokenward command line.
+// Package cli implements the ocluso command line.
 package cli
 
 import (
@@ -14,15 +14,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/agent"
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/awsprofile"
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/keyring"
-	"github.com/oladipupo/tokenward/internal/project"
-	"github.com/oladipupo/tokenward/internal/redact"
-	"github.com/oladipupo/tokenward/internal/runner"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/agent"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/awsprofile"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/keyring"
+	"github.com/oladipupo/ocluso/internal/project"
+	"github.com/oladipupo/ocluso/internal/redact"
+	"github.com/oladipupo/ocluso/internal/runner"
+	"github.com/oladipupo/ocluso/internal/store"
 	"golang.org/x/term"
 )
 
@@ -134,7 +134,7 @@ func (a *App) stdinTTY() bool { return a.Stdin != nil && term.IsTerminal(int(a.S
 func (a *App) refuseAgent(what string) error {
 	if a.Agent {
 		a.audit(audit.Entry{Event: "denied", Via: "cli", Command: cmdline(), Result: what + " is not available to agents"})
-		return exitError{exitErr, fmt.Sprintf("tokenward: %s is not available to AI agents (detected: %s). Ask the user to run it.\n\n%s", what, a.AgentName, agent.HowTo)}
+		return exitError{exitErr, fmt.Sprintf("ocluso: %s is not available to AI agents (detected: %s). Ask the user to run it.\n\n%s", what, a.AgentName, agent.HowTo)}
 	}
 	return nil
 }
@@ -387,11 +387,11 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			t = f.ByEnv(n) // allow referring to a token by its env var name
 		}
 		if t == nil {
-			msg := fmt.Sprintf("unknown token %q (see `tokenward list`; the user can add it with `tokenward add %s`)", n, n)
+			msg := fmt.Sprintf("unknown token %q (see `ocluso list`; the user can add it with `ocluso add %s`)", n, n)
 			if explicit {
 				return nil, errors.New(msg)
 			}
-			a.eprintf("tokenward: warning: %s\n", msg)
+			a.eprintf("ocluso: warning: %s\n", msg)
 			continue
 		}
 		if why := a.barred(t); why != "" {
@@ -403,7 +403,7 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			if explicit {
 				return nil, errors.New(msg)
 			}
-			a.eprintf("tokenward: %s (not injected)\n", msg)
+			a.eprintf("ocluso: %s (not injected)\n", msg)
 			continue
 		}
 		// AWS credentials are a set. Never mix two sets, and let a choice made
@@ -428,7 +428,7 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 				if explicit {
 					return nil, fmt.Errorf("%s: %s", t.Name, problem)
 				}
-				a.eprintf("tokenward: %s not injected: %s\n", t.Name, problem)
+				a.eprintf("ocluso: %s not injected: %s\n", t.Name, problem)
 				continue
 			}
 			awsSet = "keys"
@@ -440,7 +440,7 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 				if explicit {
 					return nil, err
 				}
-				a.eprintf("tokenward: warning: %s not injected: %v\n", t.Name, err)
+				a.eprintf("ocluso: warning: %s not injected: %v\n", t.Name, err)
 				continue
 			}
 			for k, v := range c.Env() {
@@ -459,7 +459,7 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			if explicit {
 				return nil, errors.New(msg)
 			}
-			a.eprintf("tokenward: warning: %s\n", msg)
+			a.eprintf("ocluso: warning: %s\n", msg)
 			continue
 		}
 		values[t.Name] = v

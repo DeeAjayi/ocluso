@@ -15,7 +15,7 @@ func isOurClaudeEntry(e any) bool {
 	hs, _ := o.M["hooks"].([]any)
 	for _, h := range hs {
 		c := strField(h, "command")
-		if strings.Contains(c, "tokenward") && strings.Contains(c, " hook claude-") {
+		if strings.Contains(c, "ocluso") && strings.Contains(c, " hook claude-") {
 			return true
 		}
 	}
@@ -41,9 +41,9 @@ func claudeSettingsAdd(d *jdoc, bin string, ck *keySet) error {
 	if err := d.upsertElem([]string{"hooks", "SessionStart"}, claudeHookEntry("", hookCommand(bin, "claude-session-start")), isOurClaudeEntry, ck.add); err != nil {
 		return err
 	}
-	if env := d.at("env"); env == nil || func() bool { _, m := env.member("TOKENWARD_AGENT"); return m == nil }() {
-		ck.add("env.TOKENWARD_AGENT")
-		return d.setMember([]string{"env"}, "TOKENWARD_AGENT", "claude-code", ck.add)
+	if env := d.at("env"); env == nil || func() bool { _, m := env.member("OCLUSO_AGENT"); return m == nil }() {
+		ck.add("env.OCLUSO_AGENT")
+		return d.setMember([]string{"env"}, "OCLUSO_AGENT", "claude-code", ck.add)
 	}
 	return nil
 }
@@ -62,9 +62,9 @@ func claudeSettingsRemove(d *jdoc, ck *keySet) bool {
 	if changed && d.isEmptyObj("hooks") && ck.has("hooks") {
 		d.removeMember(nil, "hooks")
 	}
-	if env := d.at("env"); env != nil && (ck == nil || ck.has("env.TOKENWARD_AGENT")) {
-		if _, m := env.member("TOKENWARD_AGENT"); m != nil && d.src[m.val.start:m.val.end] == `"claude-code"` {
-			d.removeMember([]string{"env"}, "TOKENWARD_AGENT")
+	if env := d.at("env"); env != nil && (ck == nil || ck.has("env.OCLUSO_AGENT")) {
+		if _, m := env.member("OCLUSO_AGENT"); m != nil && d.src[m.val.start:m.val.end] == `"claude-code"` {
+			d.removeMember([]string{"env"}, "OCLUSO_AGENT")
 			changed = true
 			if d.isEmptyObj("env") && ck.has("env") {
 				d.removeMember(nil, "env")
@@ -84,7 +84,7 @@ func isOurCodexEntry(e any) bool {
 	hs, _ := o.M["hooks"].([]any)
 	for _, h := range hs {
 		c := strField(h, "command")
-		if strings.Contains(c, "tokenward") && strings.Contains(c, " hook codex-") {
+		if strings.Contains(c, "ocluso") && strings.Contains(c, " hook codex-") {
 			return true
 		}
 	}
@@ -118,7 +118,7 @@ func codexHooksRemove(d *jdoc, ck *keySet) bool {
 // --- MCP server registration (~/.claude.json, ~/.cursor/mcp.json) ----------
 
 func isOurMCP(v any) bool {
-	return strings.HasSuffix(strField(v, "command"), "tokenward")
+	return strings.HasSuffix(strField(v, "command"), "ocluso")
 }
 
 func (d *jdoc) memberValue(path []string, key string) (any, bool) {
@@ -135,8 +135,8 @@ func (d *jdoc) memberValue(path []string, key string) (any, bool) {
 }
 
 func mcpAdd(d *jdoc, bin, agentName string, ck *keySet) (string, error) {
-	if existing, ok := d.memberValue([]string{"mcpServers"}, "tokenward"); ok && !isOurMCP(existing) {
-		return "an MCP server named \"tokenward\" already exists; left unchanged", nil
+	if existing, ok := d.memberValue([]string{"mcpServers"}, "ocluso"); ok && !isOurMCP(existing) {
+		return "an MCP server named \"ocluso\" already exists; left unchanged", nil
 	}
 	s := NewObj()
 	if agentName == "claude-code" {
@@ -145,21 +145,21 @@ func mcpAdd(d *jdoc, bin, agentName string, ck *keySet) (string, error) {
 	s.Set("command", bin)
 	s.Set("args", []any{"mcp"})
 	env := NewObj()
-	env.Set("TOKENWARD_AGENT", agentName)
+	env.Set("OCLUSO_AGENT", agentName)
 	s.Set("env", env)
-	if existing, ok := d.memberValue([]string{"mcpServers"}, "tokenward"); ok &&
+	if existing, ok := d.memberValue([]string{"mcpServers"}, "ocluso"); ok &&
 		string(MarshalJSON(existing, "  ")) == string(MarshalJSON(s, "  ")) {
 		return "", nil
 	}
-	return "", d.setMember([]string{"mcpServers"}, "tokenward", s, ck.add)
+	return "", d.setMember([]string{"mcpServers"}, "ocluso", s, ck.add)
 }
 
 func mcpRemove(d *jdoc, ck *keySet) bool {
-	v, ok := d.memberValue([]string{"mcpServers"}, "tokenward")
+	v, ok := d.memberValue([]string{"mcpServers"}, "ocluso")
 	if !ok || !isOurMCP(v) {
 		return false
 	}
-	d.removeMember([]string{"mcpServers"}, "tokenward")
+	d.removeMember([]string{"mcpServers"}, "ocluso")
 	if d.isEmptyObj("mcpServers") && ck.has("mcpServers") {
 		d.removeMember(nil, "mcpServers")
 	}
@@ -170,7 +170,7 @@ func mcpRemove(d *jdoc, ck *keySet) bool {
 
 func isOurCursorHook(e any) bool {
 	c := strField(e, "command")
-	return strings.Contains(c, "tokenward") && strings.Contains(c, " hook cursor-")
+	return strings.Contains(c, "ocluso") && strings.Contains(c, " hook cursor-")
 }
 
 func cursorHooksAdd(d *jdoc, bin string, ck *keySet) error {

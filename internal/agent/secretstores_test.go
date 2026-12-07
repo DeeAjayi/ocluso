@@ -10,7 +10,7 @@ func TestSecretStoreCLIs(t *testing.T) {
 		"gcloud secrets versions access latest --secret=x", "gcloud auth print-access-token", "az keyvault secret show --name x",
 		"doppler secrets get KEY --plain", "infisical export", "bws secret get id", "bw get password x", "pass show x", "sops -d secrets.yaml",
 		"sops --output-type json decrypt x.yaml", "gh auth token", "/opt/homebrew/bin/gh auth token | cat", "gh auth status --show-token",
-		"echo $(gh auth token)", `bash -c "gh auth token"`, "tokenward run -t X -- gh auth token", "ls\ngh auth token", "if true; then gh auth token; fi",
+		"echo $(gh auth token)", `bash -c "gh auth token"`, "ocluso run -t X -- gh auth token", "ls\ngh auth token", "if true; then gh auth token; fi",
 		"aws ecr get-login-password --region eu-west-1",
 	}
 	for _, c := range deny {

@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-// A .tokenward.toml is written by whoever wrote the repository, so it is a
+// An .ocluso.toml is written by whoever wrote the repository, so it is a
 // REQUEST for tokens, not permission. Nothing it declares is injected until
-// the user approves it on this machine (`tokenward trust`). The approval is
+// the user approves it on this machine (`ocluso trust`). The approval is
 // kept outside the repository, keyed by the file's location and by a digest
 // of what it asks for, so a file that later asks for more must be approved
 // again.

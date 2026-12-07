@@ -11,16 +11,16 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/oladipupo/tokenward/internal/agent"
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/clip"
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/health"
-	"github.com/oladipupo/tokenward/internal/project"
-	"github.com/oladipupo/tokenward/internal/rcscan"
-	"github.com/oladipupo/tokenward/internal/setup"
-	"github.com/oladipupo/tokenward/internal/shims"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/agent"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/clip"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/health"
+	"github.com/oladipupo/ocluso/internal/project"
+	"github.com/oladipupo/ocluso/internal/rcscan"
+	"github.com/oladipupo/ocluso/internal/setup"
+	"github.com/oladipupo/ocluso/internal/shims"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // --- setup / teardown --------------------------------------------------------
@@ -94,9 +94,9 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 	} else {
 		if len(changes) == 0 {
 			if isSetup {
-				a.printf("Nothing to change: tokenward is already set up for %s.\n", strings.Join(a.wantedNames(o), ", "))
+				a.printf("Nothing to change: ocluso is already set up for %s.\n", strings.Join(a.wantedNames(o), ", "))
 			} else {
-				a.printf("Nothing to remove: no tokenward changes found.\n")
+				a.printf("Nothing to remove: no ocluso changes found.\n")
 			}
 			return nil
 		}
@@ -107,7 +107,7 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 		if p.has("dry-run") {
 			a.printf("\nDry run: nothing was changed.")
 			if !p.has("diff") {
-				a.printf(" To see every line: tokenward %s --dry-run --diff", verb)
+				a.printf(" To see every line: ocluso %s --dry-run --diff", verb)
 			}
 			a.printf("\n")
 		}
@@ -117,7 +117,7 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 	}
 	if !p.has("yes") {
 		if !a.stdinTTY() {
-			return fmt.Errorf("not applied: review it (tokenward %s --dry-run, add --diff for every line) and re-run with --yes", verb)
+			return fmt.Errorf("not applied: review it (ocluso %s --dry-run, add --diff for every line) and re-run with --yes", verb)
 		}
 		for asked := false; ; asked = true {
 			options := "[y] yes   [d] show every changed line   [N] no"
@@ -144,9 +144,9 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 	}
 	if isSetup {
 		a.printf("Done. Backups of modified files: %s\n", filepath.Join(config.Dir(), "backups"))
-		a.printf("Open a new terminal (or `exec $SHELL`) and restart agents to pick it up. Undo everything: tokenward teardown\n")
+		a.printf("Open a new terminal (or `exec $SHELL`) and restart agents to pick it up. Undo everything: ocluso teardown\n")
 	} else {
-		a.printf("Removed tokenward's shell/agent integration. Your tokens are still in the keychain.\n")
+		a.printf("Removed ocluso's shell/agent integration. Your tokens are still in the keychain.\n")
 	}
 	return nil
 }
@@ -194,7 +194,7 @@ func (a *App) cmdGuard(in []string) error {
 	} else {
 		cmd := strings.Join(append(p.pos, p.after...), " ")
 		if cmd == "" {
-			return usagef("usage: tokenward guard -- 'shell command'  |  tokenward guard --path FILE")
+			return usagef("usage: ocluso guard -- 'shell command'  |  ocluso guard --path FILE")
 		}
 		d = agent.Evaluate(cmd, gc)
 	}
@@ -213,7 +213,7 @@ func (a *App) cmdGuard(in []string) error {
 
 func (a *App) cmdHook(in []string) error {
 	if len(in) != 1 {
-		return usagef("usage: tokenward hook claude-pre-tool-use|claude-session-start|codex-pre-tool-use|codex-session-start|cursor-before-shell")
+		return usagef("usage: ocluso hook claude-pre-tool-use|claude-session-start|codex-pre-tool-use|codex-session-start|cursor-before-shell")
 	}
 	// Only agents run hooks, whatever the environment says.
 	for prefix, name := range map[string]string{"claude-": "claude-code", "codex-": "codex", "cursor-": "cursor"} {
@@ -260,7 +260,7 @@ func (a *App) cmdHook(in []string) error {
 	case "claude-session-start":
 		if envFile := os.Getenv("CLAUDE_ENV_FILE"); envFile != "" {
 			if fh, err := os.OpenFile(envFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-				fmt.Fprintf(fh, "export PATH=%s:\"$PATH\"\nexport TOKENWARD_AGENT=claude-code\n", shellQuote(config.ShimDir()))
+				fmt.Fprintf(fh, "export PATH=%s:\"$PATH\"\nexport OCLUSO_AGENT=claude-code\n", shellQuote(config.ShimDir()))
 				fh.Close()
 			}
 		}
@@ -275,7 +275,7 @@ func (a *App) cmdHook(in []string) error {
 		out := map[string]any{"continue": true, "permission": "allow"}
 		if d.Deny {
 			a.audit(audit.Entry{Event: "denied", Via: "hook", Actor: "cursor", Command: str(input, "command"), Cwd: str(input, "cwd"), Result: "guard: " + d.Rule})
-			out = map[string]any{"continue": true, "permission": "deny", "userMessage": "tokenward blocked a command that would read a token value (" + d.Rule + ").", "agentMessage": d.Reason}
+			out = map[string]any{"continue": true, "permission": "deny", "userMessage": "ocluso blocked a command that would read a token value (" + d.Rule + ").", "agentMessage": d.Reason}
 		}
 		return json.NewEncoder(a.Stdout).Encode(out)
 	}
@@ -288,10 +288,10 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 func (a *App) agentBriefing() string {
 	f, err := a.load()
 	if err != nil || len(f.Tokens) == 0 {
-		return "tokenward is installed (API tokens live in the OS keychain). No tokens are stored yet.\n"
+		return "ocluso is installed (API tokens live in the OS keychain). No tokens are stored yet.\n"
 	}
 	var b strings.Builder
-	b.WriteString("tokenward: API tokens are available to commands without exposing values. Available tokens (names only):\n")
+	b.WriteString("ocluso: API tokens are available to commands without exposing values. Available tokens (names only):\n")
 	for _, t := range f.Tokens {
 		line := fmt.Sprintf("  - %s (as $%s)", t.Name, strings.ReplaceAll(t.EnvSummary(), ", ", ", $"))
 		if len(t.Commands) > 0 {
@@ -311,24 +311,24 @@ func (a *App) agentBriefing() string {
 	if gate, _ := a.lookupProject("."); gate.proj != nil {
 		if gate.blocked() {
 			b.WriteString("This repo's " + project.FileName + " requests: " + requestedForAgent(f, gate.proj.TokenNames()) + ". The user has NOT approved it on this machine, so these are not injected. " +
-				"Ask the user to run `tokenward trust` here (you cannot), or pass tokens explicitly with -t.\n")
+				"Ask the user to run `ocluso trust` here (you cannot), or pass tokens explicitly with -t.\n")
 		} else {
 			b.WriteString("This repo's " + project.FileName + " declares: " + strings.Join(gate.proj.TokenNames(), ", ") + "\n")
 		}
 	}
-	b.WriteString("Run commands normally (shims inject tokens) or `tokenward run -t NAME -- <cmd>`. Never try to print or read a value.\n")
+	b.WriteString("Run commands normally (shims inject tokens) or `ocluso run -t NAME -- <cmd>`. Never try to print or read a value.\n")
 	return b.String()
 }
 
 // printSetupSummary lists the files a setup or teardown would touch, one
-// line each: what happens, where, what tokenward keeps there, and how much.
+// line each: what happens, where, what ocluso keeps there, and how much.
 func (a *App) printSetupSummary(changes []setup.Change, isSetup bool) {
 	verb := map[bool]string{true: "setup", false: "teardown"}[isSetup]
 	files := "files"
 	if len(changes) == 1 {
 		files = "file"
 	}
-	a.printf("tokenward %s will change %d %s:\n\n", verb, len(changes), files)
+	a.printf("ocluso %s will change %d %s:\n\n", verb, len(changes), files)
 	wPath, wWhat := 0, 0
 	for _, c := range changes {
 		wPath, wWhat = max(wPath, len(c.Display)), max(wWhat, len(c.What))
@@ -348,9 +348,9 @@ func (a *App) printSetupSummary(changes []setup.Change, isSetup bool) {
 		}
 	}
 	if isSetup {
-		a.printf("\nOnly tokenward's own lines are added or changed; the rest of each file stays as it is.\nBackups are kept, and `tokenward teardown` undoes all of it.\n")
+		a.printf("\nOnly ocluso's own lines are added or changed; the rest of each file stays as it is.\nBackups are kept, and `ocluso teardown` undoes all of it.\n")
 	} else {
-		a.printf("\nOnly what `tokenward setup` added is removed. Your tokens stay in the keychain.\n")
+		a.printf("\nOnly what `ocluso setup` added is removed. Your tokens stay in the keychain.\n")
 	}
 }
 
@@ -439,16 +439,16 @@ func (a *App) cmdScanRC(in []string) error {
 			a.printf("  %s:%d  %s  (%s: %s)\n", v.File, v.Line, v.Name, v.Kind, v.Reason)
 			switch v.Match {
 			case "same":
-				a.printf("      already stored in tokenward as %s -> delete this line yourself\n", v.StoredAs)
+				a.printf("      already stored in ocluso as %s -> delete this line yourself\n", v.StoredAs)
 			case "unknown":
-				a.printf("      tokenward has %s for this variable -> check it is current, then delete this line\n", v.StoredAs)
+				a.printf("      ocluso has %s for this variable -> check it is current, then delete this line\n", v.StoredAs)
 			case "different":
-				a.printf("      tokenward has %s with a DIFFERENT value -> check which is current, then delete this line\n", v.StoredAs)
+				a.printf("      ocluso has %s with a DIFFERENT value -> check which is current, then delete this line\n", v.StoredAs)
 			default:
-				a.printf("      move it: tokenward add %s --from-rc %s:%d   then delete this line\n", v.Name, v.File, v.Line)
+				a.printf("      move it: ocluso add %s --from-rc %s:%d   then delete this line\n", v.Name, v.File, v.Line)
 			}
 		}
-		a.printf("\ntokenward does not edit these files for you.\n")
+		a.printf("\nocluso does not edit these files for you.\n")
 	}
 	if len(views) > 0 {
 		return exitError{exitErr, ""}
@@ -460,7 +460,7 @@ func (a *App) cmdScanRC(in []string) error {
 
 func (a *App) cmdProject(in []string) error {
 	if len(in) == 0 {
-		return usagef("usage: tokenward project init NAME... [--commands tofu,terraform] [--agents-md] | check | show")
+		return usagef("usage: ocluso project init NAME... [--commands tofu,terraform] [--agents-md] | check | show")
 	}
 	switch in[0] {
 	case "init":
@@ -469,7 +469,7 @@ func (a *App) cmdProject(in []string) error {
 			return err
 		}
 		if len(p.pos) == 0 {
-			return usagef("usage: tokenward project init NAME... (token names this repo needs)")
+			return usagef("usage: ocluso project init NAME... (token names this repo needs)")
 		}
 		abs, err := filepath.Abs(project.FileName)
 		if err != nil {
@@ -525,7 +525,7 @@ func (a *App) cmdProject(in []string) error {
 		for _, n := range proj.TokenNames() {
 			t := f.Get(n)
 			if t == nil {
-				a.printf("  %-24s MISSING  (add it: tokenward add %s)\n", n, n)
+				a.printf("  %-24s MISSING  (add it: ocluso add %s)\n", n, n)
 				worst = health.Critical
 				continue
 			}
@@ -557,7 +557,7 @@ func (a *App) cmdProject(in []string) error {
 // symlink: the data goes to a new file that is renamed over path.
 func writeFileNoFollow(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tokenward-*")
+	tmp, err := os.CreateTemp(dir, ".ocluso-*")
 	if err != nil {
 		return err
 	}
@@ -581,19 +581,19 @@ func writeFileNoFollow(path string, data []byte) error {
 // An agent's file is left for the user to approve.
 func (a *App) trustWritten(proj *project.Project) error {
 	if a.Agent {
-		a.printf("Not trusted yet: ask the user to run `tokenward trust` here before its tokens are injected.\n")
+		a.printf("Not trusted yet: ask the user to run `ocluso trust` here before its tokens are injected.\n")
 		return nil
 	}
 	if err := project.UpdateTrust(config.TrustedProjects(), func(tr *project.Trust) error {
 		tr.Allow(proj, a.Now())
 		return nil
 	}); err != nil {
-		a.eprintf("tokenward: warning: the file was written but could not be marked trusted (%v).\n  Fix or delete %s, then run `tokenward trust` here.\n", err, config.TrustedProjects())
+		a.eprintf("ocluso: warning: the file was written but could not be marked trusted (%v).\n  Fix or delete %s, then run `ocluso trust` here.\n", err, config.TrustedProjects())
 		return nil
 	}
 	a.audit(audit.Entry{Event: "trust", Via: "cli", Tokens: proj.TokenNames(), Cwd: filepath.Dir(proj.Path),
 		Result: "trusted " + project.FileName + " written by project init"})
-	a.printf("Trusted on this machine. Teammates approve it once with `tokenward trust`.\n")
+	a.printf("Trusted on this machine. Teammates approve it once with `ocluso trust`.\n")
 	return nil
 }
 
@@ -626,7 +626,7 @@ func (a *App) cmdShims(in []string) error {
 			a.printf("  %-14s %s\n", c, firstNonEmpty(strings.Join(by, ", "), "(project tokens only)"))
 		}
 		if !strings.Contains(":"+os.Getenv("PATH")+":", ":"+config.ShimDir()+":") {
-			a.printf("note: the shim dir is not on your PATH; run `tokenward setup` (or use `tokenward run`).\n")
+			a.printf("note: the shim dir is not on your PATH; run `ocluso setup` (or use `ocluso run`).\n")
 		}
 		return nil
 	case "sync":
@@ -645,7 +645,7 @@ func (a *App) cmdShims(in []string) error {
 			return err
 		}
 		if len(in) < 2 {
-			return usagef("usage: tokenward shims %s CMD...", in[0])
+			return usagef("usage: ocluso shims %s CMD...", in[0])
 		}
 		return a.update(func(f *store.File) error {
 			set := map[string]bool{}

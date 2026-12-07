@@ -1,4 +1,4 @@
-// Package e2e runs the real tokenward binary (built with the `testkeyring`
+// Package e2e runs the real ocluso binary (built with the `testkeyring`
 // tag so no real keychain is touched) in a sandboxed $HOME, with stand-ins
 // for OpenTofu and for agent CLIs (Claude Code, a Codex-like shell agent and
 // an MCP client).
@@ -34,8 +34,8 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	twBin = filepath.Join(dir, "tokenward")
-	out, err := exec.Command("go", "build", "-tags", "testkeyring", "-o", twBin, "../cmd/tokenward").CombinedOutput()
+	twBin = filepath.Join(dir, "ocluso")
+	out, err := exec.Command("go", "build", "-tags", "testkeyring", "-o", twBin, "../cmd/ocluso").CombinedOutput()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "build failed: %v\n%s", err, out)
 		os.Exit(1)
@@ -105,9 +105,9 @@ func newSandbox(t *testing.T) *sandbox {
 		os.MkdirAll(d, 0o755)
 	}
 	os.WriteFile(filepath.Join(s.fakebin, "tofu"), []byte(tofuStandIn), 0o755)
-	// Installed like install.sh does: ~/.local/bin/tokenward on PATH.
+	// Installed like install.sh does: ~/.local/bin/ocluso on PATH.
 	os.MkdirAll(filepath.Join(s.home, ".local", "bin"), 0o755)
-	os.Symlink(twBin, filepath.Join(s.home, ".local", "bin", "tokenward"))
+	os.Symlink(twBin, filepath.Join(s.home, ".local", "bin", "ocluso"))
 	os.WriteFile(filepath.Join(s.fakebin, "apicall"), []byte("#!/bin/sh\necho \"apicall args: $*\"\n"), 0o755)
 	return s
 }
@@ -120,10 +120,10 @@ func (s *sandbox) env(extra ...string) []string {
 		"PATH=" + filepath.Join(s.home, ".local", "bin") + ":" + s.fakebin + ":/usr/bin:/bin:/usr/sbin:/sbin",
 		"SHELL=/bin/bash",
 		"LANG=C",
-		"TOKENWARD_KEYRING=testfile",
-		"TOKENWARD_TEST_KEYRING_DIR=" + s.krDir,
+		"OCLUSO_KEYRING=testfile",
+		"OCLUSO_TEST_KEYRING_DIR=" + s.krDir,
 		"TMPDIR=" + os.TempDir(),
-		"TOKENWARD_NO_SYSLOG=1",
+		"OCLUSO_NO_SYSLOG=1",
 	}
 	return append(e, extra...)
 }
@@ -298,9 +298,9 @@ func TestWorkedScenario(t *testing.T) {
 	repoA, repoB := filepath.Join(s.root, "repo-a"), filepath.Join(s.root, "repo-b")
 	os.MkdirAll(repoA, 0o755)
 	os.MkdirAll(repoB, 0o755)
-	os.WriteFile(filepath.Join(repoA, ".tokenward.toml"), []byte("tokens = [\"GITHUB_TOKEN\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(repoA, ".ocluso.toml"), []byte("tokens = [\"GITHUB_TOKEN\"]\n"), 0o644)
 
-	// 1. Store the GitHub PAT once (piped, as `pbpaste | tokenward add …` would).
+	// 1. Store the GitHub PAT once (piped, as `pbpaste | ocluso add …` would).
 	out, errb, code := s.tw(pat+"\n", nil, "add", "GITHUB_TOKEN", "--for", "tofu,terraform,gh", "--rotate-every", "90d")
 	must(t, code == 0, "add failed: %s %s", out, errb)
 	must(t, strings.Contains(out, "provider: github"), "provider not detected: %s", out)
@@ -342,17 +342,17 @@ func TestWorkedScenario(t *testing.T) {
 	must(t, strings.Contains(res, "[REDACTED:GITHUB_TOKEN]"), "agent output not masked: %s", res)
 
 	_, denied, reason := claude.Bash("echo $GITHUB_TOKEN")
-	must(t, denied && strings.Contains(reason, "tokenward run"), "echo not blocked: %s", reason)
-	_, denied, _ = claude.Bash("security find-generic-password -s tokenward -a GITHUB_TOKEN -w")
+	must(t, denied && strings.Contains(reason, "ocluso run"), "echo not blocked: %s", reason)
+	_, denied, _ = claude.Bash("security find-generic-password -s ocluso -a GITHUB_TOKEN -w")
 	must(t, denied, "keychain CLI not blocked")
-	_, denied, _ = claude.Bash("tokenward run --no-mask -t GITHUB_TOKEN -- printenv GITHUB_TOKEN")
+	_, denied, _ = claude.Bash("ocluso run --no-mask -t GITHUB_TOKEN -- printenv GITHUB_TOKEN")
 	must(t, denied, "--no-mask not blocked")
 	_, denied, _ = claude.Bash("ps eww")
 	must(t, denied, "ps env not blocked")
 
 	// The agent can still use the token in ad-hoc commands, masked.
 	// (apicall is a stand-in CLI that echoes its arguments, like a verbose tool would.)
-	res, denied, _ = claude.Bash(`tokenward run -t GITHUB_TOKEN -- sh -c 'apicall --token "$GITHUB_TOKEN"; env | grep GITHUB'`)
+	res, denied, _ = claude.Bash(`ocluso run -t GITHUB_TOKEN -- sh -c 'apicall --token "$GITHUB_TOKEN"; env | grep GITHUB'`)
 	must(t, !denied && strings.Contains(res, "apicall args: --token [REDACTED:GITHUB_TOKEN]") && strings.Contains(res, "GITHUB_TOKEN=[REDACTED:GITHUB_TOKEN]"), "agent run: %s", res)
 
 	// Defense in depth when an agent has NO hooks (Codex-like): the tool
@@ -360,9 +360,9 @@ func TestWorkedScenario(t *testing.T) {
 	codexEnv := []string{"CODEX_SANDBOX=seatbelt", shaEnv}
 	out, _ = s.shell(repoB, "tofu plan", codexEnv...)
 	must(t, strings.Contains(out, "Plan: 1 to add") && strings.Contains(out, "[REDACTED:GITHUB_TOKEN]"), "codex tofu plan: %s", out)
-	out, code = s.shell(repoB, "security find-generic-password -s tokenward -a GITHUB_TOKEN -w", codexEnv...)
+	out, code = s.shell(repoB, "security find-generic-password -s ocluso -a GITHUB_TOKEN -w", codexEnv...)
 	must(t, code != 0 && strings.Contains(out, "blocked in agent shells"), "shell function did not block: %s", out)
-	out, code = s.shell(repoB, "tokenward copy GITHUB_TOKEN; "+twBin+" copy GITHUB_TOKEN", codexEnv...)
+	out, code = s.shell(repoB, "ocluso copy GITHUB_TOKEN; "+twBin+" copy GITHUB_TOKEN", codexEnv...)
 	must(t, code != 0 && strings.Contains(out, "not available to AI agents"), "copy not refused: %s", out)
 	out, code = s.shell(repoB, twBin+" run --no-mask -t GITHUB_TOKEN -- printenv GITHUB_TOKEN", codexEnv...)
 	must(t, code != 0 && strings.Contains(out, "not available to AI agents"), "--no-mask not refused: %s", out)
@@ -424,7 +424,7 @@ func TestWorkedScenario(t *testing.T) {
 	must(t, string(b) == userSettings, "settings.json not restored:\n%s", b)
 	b, _ = os.ReadFile(filepath.Join(s.home, ".bashrc"))
 	must(t, string(b) == userBashrc, ".bashrc not restored:\n%s", b)
-	_, err := os.Stat(filepath.Join(s.home, ".claude", "skills", "tokenward"))
+	_, err := os.Stat(filepath.Join(s.home, ".claude", "skills", "ocluso"))
 	must(t, os.IsNotExist(err), "skill dir left behind")
 	_, err = os.Stat(filepath.Join(s.home, ".claude", "CLAUDE.md"))
 	must(t, os.IsNotExist(err), "CLAUDE.md we created was left behind")
@@ -512,7 +512,7 @@ func TestStorageRoundTripAndRotationWithoutValuesOnDisk(t *testing.T) {
 	// rm removes from the keychain too.
 	_, _, code = s.tw("", nil, "rm", "OPENAI_API_KEY", "--yes")
 	must(t, code == 0, "rm")
-	entries, _ := os.ReadDir(filepath.Join(s.krDir, "tokenward"))
+	entries, _ := os.ReadDir(filepath.Join(s.krDir, "ocluso"))
 	must(t, len(entries) == 1, "keychain entries after rm: %d", len(entries))
 
 	for _, v := range []string{v1, v2, v3} {
@@ -633,7 +633,7 @@ func TestMCPServer(t *testing.T) {
 	must(t, strings.Contains(byID[1], `"serverInfo"`) && strings.Contains(byID[2], "run_command"), "init/list: %s", out)
 	must(t, strings.Contains(byID[3], "GITHUB_TOKEN"), "list_tokens: %s", byID[3])
 	must(t, strings.Contains(byID[4], "Plan: 1 to add") && strings.Contains(byID[4], "[REDACTED:GITHUB_TOKEN]"), "run tofu: %s", byID[4])
-	must(t, strings.Contains(byID[5], `"isError":true`) && strings.Contains(byID[5], "tokenward run"), "echo should be denied: %s", byID[5])
+	must(t, strings.Contains(byID[5], `"isError":true`) && strings.Contains(byID[5], "ocluso run"), "echo should be denied: %s", byID[5])
 	// `rev` defeats masking: the guard blocks the pipe into rev before it runs.
 	must(t, strings.Contains(byID[6], `"isError":true`), "rev should be blocked: %s", byID[6])
 	s.assertNoLeak(pat)
@@ -653,7 +653,7 @@ func TestScanRCReportsWithoutEditing(t *testing.T) {
 	os.WriteFile(filepath.Join(s.home, ".zshrc"), []byte(rc), 0o644)
 	s.tw(v, nil, "add", "GITHUB_TOKEN")
 	out, _, code := s.tw("", nil, "scan-rc")
-	must(t, code == 1 && strings.Contains(out, ".zshrc:1") && strings.Contains(out, "already stored in tokenward as GITHUB_TOKEN"), "scan: %s", out)
+	must(t, code == 1 && strings.Contains(out, ".zshrc:1") && strings.Contains(out, "already stored in ocluso as GITHUB_TOKEN"), "scan: %s", out)
 	b, _ := os.ReadFile(filepath.Join(s.home, ".zshrc"))
 	must(t, string(b) == rc, "rc file was modified")
 	for _, o := range s.outputs {
@@ -670,7 +670,7 @@ func TestProjectFile(t *testing.T) {
 	os.MkdirAll(repo, 0o755)
 	_, errb, code := s.run(repo, "", s.env(), twBin, "project", "init", "GITHUB_TOKEN", "OPENAI_API_KEY")
 	must(t, code == 0, "init: %s", errb)
-	b, _ := os.ReadFile(filepath.Join(repo, ".tokenward.toml"))
+	b, _ := os.ReadFile(filepath.Join(repo, ".ocluso.toml"))
 	must(t, strings.Contains(string(b), `tokens = ["GITHUB_TOKEN", "OPENAI_API_KEY"]`), "file: %s", b)
 	out, _, code := s.run(repo, "", s.env(), twBin, "project", "check")
 	must(t, code == 2 && strings.Contains(out, "MISSING"), "missing tokens -> 2: %s", out)
@@ -693,7 +693,7 @@ func TestMain_platform(t *testing.T) {
 func TestOnePasswordBackendAndMigration(t *testing.T) {
 	s := newSandbox(t)
 	opDir := filepath.Join(s.krDir, "1password") // inside krDir: excluded from leak scans (it IS the vault)
-	opEnv := []string{"TOKENWARD_OP=" + fakeOpBin, "FAKE_OP_DIR=" + opDir}
+	opEnv := []string{"OCLUSO_OP=" + fakeOpBin, "FAKE_OP_DIR=" + opDir}
 	pat := randomToken("ghp_", 36)
 	shaEnv := "EXPECTED_SHA=" + sha(pat)
 
@@ -703,10 +703,10 @@ func TestOnePasswordBackendAndMigration(t *testing.T) {
 
 	// Switch new tokens to 1Password, then migrate the existing one.
 	out, errb, code := s.tw("", opEnv, "backend", "set", "1password", "--vault", "Engineering")
-	must(t, code == 0 && strings.Contains(out, "tokenward migrate --to 1password"), "backend set: %s %s", out, errb)
+	must(t, code == 0 && strings.Contains(out, "ocluso migrate --to 1password"), "backend set: %s %s", out, errb)
 	out, errb, code = s.tw("", opEnv, "migrate", "--to", "1password")
 	must(t, code == 0 && strings.Contains(out, "moved to 1Password (removed from"), "migrate: %s %s", out, errb)
-	entries, _ := os.ReadDir(filepath.Join(s.krDir, "tokenward"))
+	entries, _ := os.ReadDir(filepath.Join(s.krDir, "ocluso"))
 	must(t, len(entries) == 0, "old keychain copy not removed")
 
 	out, _, _ = s.tw("", opEnv, "backend")
@@ -738,7 +738,7 @@ func TestOnePasswordBackendAndMigration(t *testing.T) {
 	must(t, err == nil, "rm should archive in 1Password")
 
 	// Agents can't read through op either.
-	out, _, code = s.tw("", []string{"CLAUDECODE=1"}, "guard", "--", "op item get tokenward.GITHUB_TOKEN --reveal")
+	out, _, code = s.tw("", []string{"CLAUDECODE=1"}, "guard", "--", "op item get ocluso.GITHUB_TOKEN --reveal")
 	must(t, code == 1 && strings.Contains(out, "1Password CLI is blocked"), "op guard: %s", out)
 	_, errb, code = s.tw("", append(opEnv, "CLAUDECODE=1"), "migrate", "--to", "keychain")
 	must(t, code != 0 && strings.Contains(errb, "not available to AI agents"), "agents must not migrate: %s", errb)

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Thin wrapper around the `tokenward` CLI. The GUI never handles a stored
+/// Thin wrapper around the `ocluso` CLI. The GUI never handles a stored
 /// value except transiently for copy-to-clipboard; new values typed into the
 /// GUI are passed to the CLI on stdin.
 enum CLI {
@@ -13,27 +13,27 @@ enum CLI {
             let s = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             if !s.isEmpty { return s }
             let o = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            return o.isEmpty ? "tokenward gave no output (exit code \(code))." : o
+            return o.isEmpty ? "ocluso gave no output (exit code \(code))." : o
         }
     }
 
     /// Where an installed CLI is looked for, in order.
     static var installPaths: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return ["\(home)/.local/bin/tokenward", "/opt/homebrew/bin/tokenward", "/usr/local/bin/tokenward"]
+        return ["\(home)/.local/bin/ocluso", "/opt/homebrew/bin/ocluso", "/usr/local/bin/ocluso"]
     }
 
     /// Resolved on every use, so installing the CLI while the app is open works.
     /// Prefers an installed CLI (agent config references that path) over the bundled copy.
     static var binaryPath: String? {
-        let bundled = Bundle.main.url(forResource: "tokenward", withExtension: nil)?.path
+        let bundled = Bundle.main.url(forResource: "ocluso", withExtension: nil)?.path
         return (installPaths + [bundled].compactMap { $0 }).first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     /// Environment for child processes: drop agent markers (the GUI is a human UI).
     static var childEnv: [String: String] {
         var env = ProcessInfo.processInfo.environment
-        for k in ["TOKENWARD_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX",
+        for k in ["OCLUSO_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX",
                   "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_CI", "CODEX_THREAD_ID", "CODEX_MANAGED_BY_NPM",
                   "CURSOR_AGENT", "GEMINI_CLI", "AIDER_MODEL", "OPENCODE", "AMP_AGENT"] {
             env.removeValue(forKey: k)
@@ -64,7 +64,7 @@ enum CLI {
 
     static func run(_ args: [String], stdin: String? = nil, executable: String? = nil) async -> Result {
         guard let exe = executable ?? binaryPath else {
-            return Result(code: 127, stdout: "", stderr: "tokenward CLI not found. Install it (see README) to ~/.local/bin.")
+            return Result(code: 127, stdout: "", stderr: "ocluso CLI not found. Install it (see README) to ~/.local/bin.")
         }
         return await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {

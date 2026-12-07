@@ -7,8 +7,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/config"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/config"
 )
 
 // cmdLog shows the audit trail: who used which token, when, for what.

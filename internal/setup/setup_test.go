@@ -42,8 +42,8 @@ func snapshot(t *testing.T, root string) map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(root, p)
-		if strings.HasPrefix(rel, ".config/tokenward") {
-			return nil // tokenward's own state (manifest, backups) is not user config
+		if strings.HasPrefix(rel, ".config/ocluso") {
+			return nil // ocluso's own state (manifest, backups) is not user config
 		}
 		if d.IsDir() {
 			out[rel+"/"] = ""
@@ -63,8 +63,8 @@ func newHome(t *testing.T) (string, Options) {
 		os.MkdirAll(filepath.Dir(full), 0o755)
 		os.WriteFile(full, []byte(c), 0o644)
 	}
-	return home, Options{Home: home, ConfigDir: filepath.Join(home, ".config", "tokenward"),
-		Bin: "/opt/tw/bin/tokenward", Shell: "/bin/zsh", Only: Components, Now: time.Unix(1700000000, 0)}
+	return home, Options{Home: home, ConfigDir: filepath.Join(home, ".config", "ocluso"),
+		Bin: "/opt/tw/bin/ocluso", Shell: "/bin/zsh", Only: Components, Now: time.Unix(1700000000, 0)}
 }
 
 func diffKeys(a, b map[string]string) []string {
@@ -110,7 +110,7 @@ func TestSetupIsIdempotentAndFullyReversible(t *testing.T) {
 
 	// Existing settings kept.
 	s := after[".claude/settings.json"]
-	for _, want := range []string{`"model": "opus"`, `"Bash(make test)"`, `~/bin/lint-hook`, `"FOO": "bar"`, `hook claude-pre-tool-use`, `hook claude-session-start`, `"TOKENWARD_AGENT": "claude-code"`} {
+	for _, want := range []string{`"model": "opus"`, `"Bash(make test)"`, `~/bin/lint-hook`, `"FOO": "bar"`, `hook claude-pre-tool-use`, `hook claude-session-start`, `"OCLUSO_AGENT": "claude-code"`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("settings.json missing %s:\n%s", want, s)
 		}
@@ -121,16 +121,16 @@ func TestSetupIsIdempotentAndFullyReversible(t *testing.T) {
 	if strings.Index(s, "lint-hook") > strings.Index(s, "claude-pre-tool-use") {
 		t.Error("user's hook should stay first")
 	}
-	if !strings.Contains(after[".zshrc"], "alias k=kubectl\n\n# >>> tokenward >>>") {
+	if !strings.Contains(after[".zshrc"], "alias k=kubectl\n\n# >>> ocluso >>>") {
 		t.Errorf("zshrc block: %q", after[".zshrc"])
 	}
-	if !strings.Contains(after[".claude.json"], `"other"`) || !strings.Contains(after[".claude.json"], `"tokenward"`) || !strings.Contains(after[".claude.json"], `"numStartups": 12`) {
+	if !strings.Contains(after[".claude.json"], `"other"`) || !strings.Contains(after[".claude.json"], `"ocluso"`) || !strings.Contains(after[".claude.json"], `"numStartups": 12`) {
 		t.Errorf(".claude.json: %s", after[".claude.json"])
 	}
-	if !strings.Contains(after[".codex/config.toml"], "[mcp_servers.other]") || !strings.Contains(after[".codex/config.toml"], "[mcp_servers.tokenward]") {
+	if !strings.Contains(after[".codex/config.toml"], "[mcp_servers.other]") || !strings.Contains(after[".codex/config.toml"], "[mcp_servers.ocluso]") {
 		t.Error("codex config")
 	}
-	if _, ok := after[".claude/skills/tokenward/SKILL.md"]; !ok {
+	if _, ok := after[".claude/skills/ocluso/SKILL.md"]; !ok {
 		t.Error("skill not installed")
 	}
 	if _, ok := after[".cursor/hooks.json"]; !ok {
@@ -189,7 +189,7 @@ func TestTeardownKeepsLaterUserEdits(t *testing.T) {
 		t.Errorf("zshrc: %q", z)
 	}
 	s, _ := os.ReadFile(sp)
-	if strings.Contains(string(s), "tokenward") || !strings.Contains(string(s), `"sonnet"`) || !strings.Contains(string(s), "lint-hook") {
+	if strings.Contains(string(s), "ocluso") || !strings.Contains(string(s), `"sonnet"`) || !strings.Contains(string(s), "lint-hook") {
 		t.Errorf("settings after teardown:\n%s", s)
 	}
 }
@@ -206,8 +206,8 @@ func TestTeardownWithoutManifest(t *testing.T) {
 	Apply(o, down, false)
 	snap := snapshot(t, home)
 	for p, c := range snap {
-		if strings.Contains(c, "tokenward") {
-			t.Errorf("%s still mentions tokenward", p)
+		if strings.Contains(c, "ocluso") {
+			t.Errorf("%s still mentions ocluso", p)
 		}
 	}
 	if snap[".claude/CLAUDE.md"] != userFiles[".claude/CLAUDE.md"] {
@@ -217,7 +217,7 @@ func TestTeardownWithoutManifest(t *testing.T) {
 
 func TestFreshHomeCreatesAndRemovesFiles(t *testing.T) {
 	home := t.TempDir()
-	o := Options{Home: home, ConfigDir: filepath.Join(home, ".config", "tokenward"), Bin: "/x/tokenward",
+	o := Options{Home: home, ConfigDir: filepath.Join(home, ".config", "ocluso"), Bin: "/x/ocluso",
 		Shell: "/bin/bash", Only: []string{"shell", "claude"}, Now: time.Now()}
 	before := snapshot(t, home)
 	ch, err := PlanSetup(o)
@@ -256,7 +256,7 @@ func TestJSONEditsAreByteExact(t *testing.T) {
 	p := filepath.Join(home, ".cursor", "mcp.json")
 	os.MkdirAll(filepath.Dir(p), 0o755)
 	os.WriteFile(p, []byte(orig), 0o644)
-	o := Options{Home: home, ConfigDir: filepath.Join(home, ".config", "tokenward"), Bin: "/x/tokenward", Shell: "/bin/zsh", Only: []string{"cursor"}, Now: time.Now()}
+	o := Options{Home: home, ConfigDir: filepath.Join(home, ".config", "ocluso"), Bin: "/x/ocluso", Shell: "/bin/zsh", Only: []string{"cursor"}, Now: time.Now()}
 	ch, err := PlanSetup(o)
 	if err != nil {
 		t.Fatal(err)
@@ -310,7 +310,7 @@ func TestDiffHunksAndMasking(t *testing.T) {
 	if m := maskSecrets(`export GITHUB_TOKEN=ghp_abcdefghijklmnop`); strings.Contains(m, "ghp_abc") {
 		t.Error(m)
 	}
-	if m := maskSecrets(`"command": "/x/tokenward hook claude-pre-tool-use"`); m != `"command": "/x/tokenward hook claude-pre-tool-use"` {
+	if m := maskSecrets(`"command": "/x/ocluso hook claude-pre-tool-use"`); m != `"command": "/x/ocluso hook claude-pre-tool-use"` {
 		t.Error(m)
 	}
 }
@@ -318,8 +318,8 @@ func TestDiffHunksAndMasking(t *testing.T) {
 func TestMaskSecretsLeavesExamplesAlone(t *testing.T) {
 	// Documentation that mentions tokens is shown as written.
 	same := []string{
-		"3. Several tokens: `tokenward run -t AWS_ACCESS_KEY_ID -t AWS_SECRET_ACCESS_KEY -- aws sts get-caller-identity`",
-		"   `tokenward run -t OPENAI_API_KEY -- sh -c 'curl -s https://api.openai.com/v1/models -H \"Authorization: Bearer $OPENAI_API_KEY\" | jq .data[0].id'`",
+		"3. Several tokens: `ocluso run -t AWS_ACCESS_KEY_ID -t AWS_SECRET_ACCESS_KEY -- aws sts get-caller-identity`",
+		"   `ocluso run -t OPENAI_API_KEY -- sh -c 'curl -s https://api.openai.com/v1/models -H \"Authorization: Bearer $OPENAI_API_KEY\" | jq .data[0].id'`",
 		`curl -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/user`,
 		"The token: `GITHUB_TOKEN` is injected as `$GITHUB_TOKEN`.",
 		`"matcher": "Bash|Read|Grep|Write|Edit|MultiEdit",`,
@@ -341,7 +341,7 @@ func TestMaskSecretsLeavesExamplesAlone(t *testing.T) {
 	}
 	for l, secret := range hide {
 		m := maskSecrets(l)
-		if secret != "" && (strings.Contains(m, secret) || !strings.Contains(m, "hidden by tokenward")) {
+		if secret != "" && (strings.Contains(m, secret) || !strings.Contains(m, "hidden by ocluso")) {
 			t.Errorf("not hidden:\n  %s\n  %s", l, m)
 		}
 	}

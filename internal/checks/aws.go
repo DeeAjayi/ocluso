@@ -12,8 +12,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/oladipupo/tokenward/internal/redact"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/redact"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // AWSCreds is one set of AWS credentials.

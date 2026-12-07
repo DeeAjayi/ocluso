@@ -36,14 +36,14 @@ func TestValidateName(t *testing.T) {
 }
 
 // TestRealKeychain round-trips a random value through the real OS keychain
-// under a throwaway service name. Opt-in: TOKENWARD_KEYCHAIN_IT=1 (make test-keychain).
+// under a throwaway service name. Opt-in: OCLUSO_KEYCHAIN_IT=1 (make test-keychain).
 func TestRealKeychain(t *testing.T) {
-	if os.Getenv("TOKENWARD_KEYCHAIN_IT") == "" {
-		t.Skip("set TOKENWARD_KEYCHAIN_IT=1 to test the real keychain")
+	if os.Getenv("OCLUSO_KEYCHAIN_IT") == "" {
+		t.Skip("set OCLUSO_KEYCHAIN_IT=1 to test the real keychain")
 	}
 	b := make([]byte, 16)
 	rand.Read(b)
-	service := "tokenward-it-" + hex.EncodeToString(b[:4])
+	service := "ocluso-it-" + hex.EncodeToString(b[:4])
 	value := `tw_it_` + hex.EncodeToString(b) + ` "quote' $x`
 	var kr Backend
 	if runtime.GOOS == "darwin" {
@@ -91,7 +91,7 @@ func buildFakeOp(t *testing.T) (bin, dir string) {
 	}
 	dir = tmp + "/opstate"
 	t.Setenv("FAKE_OP_DIR", dir)
-	t.Setenv("TOKENWARD_OP", bin)
+	t.Setenv("OCLUSO_OP", bin)
 	return bin, dir
 }
 

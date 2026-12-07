@@ -36,7 +36,7 @@ func (s *secretService) Set(name, value string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(bin, "store", "--label=tokenward: "+name, "service", s.service, "account", name)
+	cmd := exec.Command(bin, "store", "--label=ocluso: "+name, "service", s.service, "account", name)
 	cmd.Stdin = strings.NewReader(value) // value via stdin, never argv
 	var errb bytes.Buffer
 	cmd.Stderr = &errb

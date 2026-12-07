@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/awsprofile"
-	"github.com/oladipupo/tokenward/internal/checks"
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/keyring"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/awsprofile"
+	"github.com/oladipupo/ocluso/internal/checks"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/keyring"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // addAWSProfile adds a token that stands for an AWS profile: every use gets
@@ -41,7 +41,7 @@ func (a *App) addAWSProfile(p *args, name string) error {
 		known = known || x.Name == profile
 	}
 	if !known {
-		return fmt.Errorf("no profile %q in your AWS config (see: tokenward aws-profiles)", profile)
+		return fmt.Errorf("no profile %q in your AWS config (see: ocluso aws-profiles)", profile)
 	}
 	t := &store.Token{Name: name, Env: awsprofile.EnvNames, AWSProfile: profile, Provider: "aws", Store: store.AWSProfileStore, CreatedAt: a.Now().UTC()}
 	if err := a.applyMeta(t, p); err != nil {
@@ -62,7 +62,7 @@ func (a *App) addAWSProfile(p *args, name string) error {
 	}
 	a.audit(audit.Entry{Event: "add", Via: "cli", Tokens: []string{name}, Result: "AWS profile " + profile})
 	a.printf("Added %s for AWS profile %s. Nothing is stored: each use gets temporary credentials.\n", name, profile)
-	a.printf("Use it: tokenward run -t %s -- <command>\n", name)
+	a.printf("Use it: ocluso run -t %s -- <command>\n", name)
 	return nil
 }
 
@@ -71,7 +71,7 @@ func (a *App) awsCreds(t *store.Token) (*awsprofile.Creds, error) {
 	c, err := awsprofile.Get(context.Background(), config.Home(), config.ShimDir(), t.AWSProfile)
 	var signIn awsprofile.ErrSignIn
 	if errors.As(err, &signIn) {
-		return nil, fmt.Errorf("%w; the user can sign in again with: tokenward login %s", err, t.Name)
+		return nil, fmt.Errorf("%w; the user can sign in again with: ocluso login %s", err, t.Name)
 	}
 	return c, err
 }
@@ -116,7 +116,7 @@ func (a *App) cmdLogin(in []string) error {
 		return err
 	}
 	if len(in) != 1 {
-		return usagef("usage: tokenward login NAME")
+		return usagef("usage: ocluso login NAME")
 	}
 	f, err := a.load()
 	if err != nil {

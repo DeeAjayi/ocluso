@@ -42,7 +42,7 @@ func TestRotateCheckTestsTheNewValueNotTheShims(t *testing.T) {
 	os.WriteFile(filepath.Join(s.fakebin, "vendorcli"), []byte("#!/bin/sh\ncase \"$K\" in good-*) exit 0;; esac; exit 1\n"), 0o755)
 	_, errb, code := s.tw(randomToken("expired-", 30), nil, "add", "K", "--for", "vendorcli", "--check-cmd", "vendorcli whoami")
 	must(t, code == 0, "add: %s", errb)
-	shims := filepath.Join(s.home, ".config", "tokenward", "shims")
+	shims := filepath.Join(s.home, ".config", "ocluso", "shims")
 	_, err := os.Stat(filepath.Join(shims, "vendorcli"))
 	must(t, err == nil, "no shim: %v", err)
 	path := "PATH=" + shims + ":" + s.fakebin + ":/usr/bin:/bin"

@@ -88,7 +88,7 @@ func TestRemoveLines(t *testing.T) {
 	if err := RemoveLines(rc, []Removal{{2, "API_KEY", val}, {4, "B_TOKEN", val + "2"}}); err != nil {
 		t.Fatal(err)
 	}
-	want := "# top\r\n: # API_KEY is now in tokenward\r\nif true; then\n  : # B_TOKEN is now in tokenward\nfi\nlast"
+	want := "# top\r\n: # API_KEY is now in ocluso\r\nif true; then\n  : # B_TOKEN is now in ocluso\nfi\nlast"
 	if b, _ := os.ReadFile(rc); string(b) != want {
 		t.Errorf("got:\n%q\nwant:\n%q", b, want)
 	}
@@ -117,7 +117,7 @@ func TestRemoveLines(t *testing.T) {
 	if b, _ := os.ReadFile(p); string(b) != src {
 		t.Errorf("a refused removal changed the file")
 	}
-	if left, _ := filepath.Glob(filepath.Join(home, ".tokenward-*")); len(left) > 0 {
+	if left, _ := filepath.Glob(filepath.Join(home, ".ocluso-*")); len(left) > 0 {
 		t.Error("temporary file left behind")
 	}
 }

@@ -1,4 +1,4 @@
-# tokenward landing page
+# ocluso landing page
 
 A static, dependency-free marketing page: `index.html`, `styles.css`, a small `script.js`
 (copy buttons and the terminal typing demo), `favicon.svg`, `og.png` / `og.svg` (social card),
@@ -23,23 +23,23 @@ site/
 
 ## Before publishing
 
-Repository links already point to `https://github.com/oladipupo/tokenward`. Replace the
+Repository links already point to `https://github.com/oladipupo/ocluso`. Replace the
 remaining placeholder in `index.html`, `docs.html`, `404.html` and `robots.txt`:
 
 | Placeholder | Replace with |
 |---|---|
-| `https://tokenward.example.com` | the public site URL (canonical, `og:url`, `og:image`) |
+| `https://ocluso.example.com` | the public site URL (canonical, `og:url`, `og:image`) |
 
 ```sh
-grep -rl 'tokenward.example.com' site | xargs sed -i '' 's#tokenward.example.com#tokenward.dev#g'
+grep -rl 'ocluso.example.com' site | xargs sed -i '' 's#ocluso.example.com#ocluso.dev#g'
 ```
 
 To regenerate `og.png` after editing `og.svg` on macOS (no extra tools):
 
 ```sh
 cd "$(mktemp -d)"
-sed 's/width="1200" height="630" viewBox="0 0 1200 630"/width="750" height="750" viewBox="0 -285 1200 1200"/' ~/Projects/tokenward/site/og.svg > og.svg
-qlmanage -t -s 1200 -o . og.svg && sips -c 630 1200 og.svg.png --out ~/Projects/tokenward/site/og.png
+sed 's/width="1200" height="630" viewBox="0 0 1200 630"/width="750" height="750" viewBox="0 -285 1200 1200"/' ~/Projects/ocluso/site/og.svg > og.svg
+qlmanage -t -s 1200 -o . og.svg && sips -c 630 1200 og.svg.png --out ~/Projects/ocluso/site/og.png
 ```
 
 ## Preview locally
@@ -80,7 +80,7 @@ Public bucket, served over **HTTP only** from `http://BUCKET.s3-website-REGION.a
 and a custom domain.
 
 ```sh
-BUCKET=tokenward-site-example
+BUCKET=ocluso-site-example
 REGION=us-east-1
 
 # 1. Create the bucket (outside us-east-1 add:
@@ -113,7 +113,7 @@ BUCKET=$BUCKET site/deploy.sh
       "Effect": "Allow",
       "Principal": "*",
       "Action": "s3:GetObject",
-      "Resource": "arn:aws:s3:::tokenward-site-example/*"
+      "Resource": "arn:aws:s3:::ocluso-site-example/*"
     }
   ]
 }
@@ -130,9 +130,9 @@ The quickest path is the OpenTofu/Terraform config in [`infra/main.tf`](infra/ma
 ```sh
 cd site/infra
 tofu init
-tofu apply -var bucket_name=tokenward-site-example
+tofu apply -var bucket_name=ocluso-site-example
 # optional custom domain (certificate must be in us-east-1 and already validated):
-#   -var domain_name=tokenward.example.com -var acm_certificate_arn=arn:aws:acm:us-east-1:…
+#   -var domain_name=ocluso.example.com -var acm_certificate_arn=arn:aws:acm:us-east-1:…
 BUCKET=$(tofu output -raw bucket) DISTRIBUTION_ID=$(tofu output -raw distribution_id) ../deploy.sh
 ```
 
@@ -142,7 +142,7 @@ CNAME at another DNS provider).
 ### Same thing with the AWS CLI
 
 ```sh
-BUCKET=tokenward-site-example
+BUCKET=ocluso-site-example
 REGION=us-east-1
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 
@@ -175,8 +175,8 @@ mapped to `/404.html` with status 404.
 
 ```json
 {
-  "CallerReference": "tokenward-site-1",
-  "Comment": "tokenward landing page",
+  "CallerReference": "ocluso-site-1",
+  "Comment": "ocluso landing page",
   "Enabled": true,
   "DefaultRootObject": "index.html",
   "HttpVersion": "http2and3",
@@ -226,7 +226,7 @@ mapped to `/404.html` with status 404.
       "Effect": "Allow",
       "Principal": { "Service": "cloudfront.amazonaws.com" },
       "Action": "s3:GetObject",
-      "Resource": "arn:aws:s3:::tokenward-site-example/*",
+      "Resource": "arn:aws:s3:::ocluso-site-example/*",
       "Condition": {
         "StringEquals": {
           "AWS:SourceArn": "arn:aws:cloudfront::ACCOUNT_ID:distribution/DIST_ID"
@@ -243,10 +243,10 @@ CloudFront only uses certificates from **us-east-1**:
 
 ```sh
 aws acm request-certificate --region us-east-1 \
-  --domain-name tokenward.example.com --validation-method DNS
+  --domain-name ocluso.example.com --validation-method DNS
 # add the CNAME it asks for (aws acm describe-certificate … --query Certificate.DomainValidationOptions),
 # wait for status ISSUED, then add to distribution.json and update the distribution:
-#   "Aliases": { "Quantity": 1, "Items": ["tokenward.example.com"] },
+#   "Aliases": { "Quantity": 1, "Items": ["ocluso.example.com"] },
 #   "ViewerCertificate": { "ACMCertificateArn": "arn:aws:acm:us-east-1:…", "SSLSupportMethod": "sni-only",
 #                          "MinimumProtocolVersion": "TLSv1.2_2021" }
 # (update-distribution needs the full config plus --if-match with the current ETag)

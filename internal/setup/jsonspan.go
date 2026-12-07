@@ -3,7 +3,7 @@ package setup
 // Byte-exact JSON editing. Instead of re-serialising a user's config file
 // (which would normalise indentation and escapes everywhere), we parse it
 // into a tree that remembers byte offsets and splice in / cut out only the
-// members and elements tokenward owns. Every other byte is left untouched,
+// members and elements ocluso owns. Every other byte is left untouched,
 // and removing what we inserted restores the original bytes exactly.
 
 import (

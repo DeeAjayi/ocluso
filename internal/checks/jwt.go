@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// JWTClaims holds the time claims of a JWT (signature NOT verified: tokenward
+// JWTClaims holds the time claims of a JWT (signature NOT verified: ocluso
 // only reads expiry; validity against the issuer needs a custom check).
 type JWTClaims struct {
 	Exp *time.Time

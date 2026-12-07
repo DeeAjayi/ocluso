@@ -1,4 +1,4 @@
-module github.com/oladipupo/tokenward
+module github.com/oladipupo/ocluso
 
 go 1.26.3
 

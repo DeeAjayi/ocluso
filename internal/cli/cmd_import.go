@@ -9,10 +9,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/oladipupo/tokenward/internal/checks"
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/keyring"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/checks"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/keyring"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // importItem is one credential found in a file. The value never leaves this
@@ -96,7 +96,7 @@ func (a *App) cmdImport(in []string) error {
 		case seen[it.Name]:
 			it.Action, it.Reason = "skip", "already taken from another file"
 		case f.Get(it.Name) != nil:
-			it.Action, it.Reason = "skip", "tokenward already has "+it.Name
+			it.Action, it.Reason = "skip", "ocluso already has "+it.Name
 		case f.Conflict(t) != nil:
 			it.Action, it.Reason = "skip", f.Conflict(t).Error()
 		case len(p.multi("only")) > 0 && !contains(p.multi("only"), it.Name):
@@ -213,7 +213,7 @@ func parseCredentials(file, content string) []importItem {
 			for _, k := range keys {
 				problem := ""
 				if temporary {
-					problem = "temporary credentials; add the profile instead: tokenward add NAME --aws-profile " + profile
+					problem = "temporary credentials; add the profile instead: ocluso add NAME --aws-profile " + profile
 				}
 				if profile != "default" {
 					k.name += "_" + suffix(profile)

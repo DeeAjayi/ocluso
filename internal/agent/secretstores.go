@@ -27,9 +27,9 @@ var secretStores = []struct{ name, pattern string }{
 }
 
 // printPos matches where a command's output reaches the agent: runPos without
-// $( and backticks, plus `tokenward run -- CMD` and `echo $(CMD)`.
+// $( and backticks, plus `ocluso run -- CMD` and `echo $(CMD)`.
 const printPos = `(?:^|[;&|{\n]\s*|(?:^|[^$])\(\s*|\b(?:sudo|exec|xargs|command|nohup|time|then|do|else)\s+|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']\s*` +
-	`|\btokenward\s[^|;&\n]*\s--\s+|\b(?:echo|printf)\s[^|;&\n]*(?:\$\(|` + "`" + `)\s*)(?:env\s+)?(?:\w+=\S*\s+)*(?:/\S*/)?`
+	`|\bocluso\s[^|;&\n]*\s--\s+|\b(?:echo|printf)\s[^|;&\n]*(?:\$\(|` + "`" + `)\s*)(?:env\s+)?(?:\w+=\S*\s+)*(?:/\S*/)?`
 
 var secretStoreRes = func() []*regexp.Regexp {
 	out := make([]*regexp.Regexp, len(secretStores))

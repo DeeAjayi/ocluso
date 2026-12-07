@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NSApp.setActivationPolicy(menuBarOnly ? .accessory : .regular)
         if !menuBarOnly { NSApp.activate(ignoringOtherApps: true) }
         DispatchQueue.main.async {
-            let main = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true || $0.title == "TokenWard" }
+            let main = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true || $0.title == "Ocluso" }
             if menuBarOnly { main?.close() } else { main?.makeKeyAndOrderFront(nil) }
         }
     }
@@ -57,12 +57,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 }
 
 @main
-struct TokenWardApp: App {
+struct OclusoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = TokenStore.shared
 
     var body: some Scene {
-        Window("TokenWard", id: "main") {
+        Window("Ocluso", id: "main") {
             MainView().environmentObject(store)
                 .frame(minWidth: 860, minHeight: 540)
         }
@@ -89,8 +89,8 @@ struct MenuBarLabel: View {
     var body: some View {
         let n = store.attentionCount
         HStack {
-            Image(systemName: store.clipboard != nil ? "doc.on.clipboard.fill" : (n > 0 ? "key.horizontal.fill" : "key.horizontal"))
-                .accessibilityLabel("TokenWard")
+            (store.clipboard != nil ? Image(systemName: "doc.on.clipboard.fill") : Image(nsImage: Brand.template))
+                .accessibilityLabel("Ocluso")
             if n > 0 { Text("\(n)").accessibilityLabel("\(n) need attention") }
         }
         // This view lives as long as the app, so notifications can open the window through it.
@@ -166,8 +166,8 @@ struct MenuBarPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Image(systemName: "key.horizontal.fill").foregroundStyle(.tint)
-                Text("TokenWard").font(.headline)
+                Image(nsImage: Brand.template).foregroundStyle(.tint).accessibilityHidden(true)
+                Text("Ocluso").font(.headline)
                 Spacer()
                 if store.busy { ProgressView().controlSize(.small) }
             }
@@ -220,7 +220,7 @@ struct MenuBarPanel: View {
                 Button { Task { await store.check() } } label: { Label("Check All", systemImage: "checkmark.shield") }
                     .disabled(store.busy || store.tokens.isEmpty || store.loadState == .cliMissing)
                 Spacer()
-                Button("Open TokenWard") { store.show(store.route ?? .overview) }.buttonStyle(.borderedProminent)
+                Button("Open Ocluso") { store.show(store.route ?? .overview) }.buttonStyle(.borderedProminent)
             }
             HStack {
                 SettingsLink { Text("Settings…") }.buttonStyle(.link)
@@ -239,9 +239,9 @@ struct MenuBarPanel: View {
         if !store.tokens.isEmpty { return store.healthSummary }
         switch store.loadState {
         case .loading: return "Loading tokens…"
-        case .loaded: return "No tokens yet. Open TokenWard to add one."
-        case .cliMissing: return "The tokenward command-line tool was not found."
-        case .failed: return "Could not load tokens. Open TokenWard for details."
+        case .loaded: return "No tokens yet. Open Ocluso to add one."
+        case .cliMissing: return "The ocluso command-line tool was not found."
+        case .failed: return "Could not load tokens. Open Ocluso for details."
         }
     }
 }
@@ -283,7 +283,7 @@ struct SettingsView: View {
                 }
                 .disabled(backendBusy)
                 if let e = backendError { InlineError(text: e) }
-                Text("1Password needs the op CLI with \u{201C}Integrate with 1Password CLI\u{201D} enabled (1Password > Settings > Developer). Move existing tokens with: tokenward migrate --to 1password")
+                Text("1Password needs the op CLI with \u{201C}Integrate with 1Password CLI\u{201D} enabled (1Password > Settings > Developer). Move existing tokens with: ocluso migrate --to 1password")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Security") {

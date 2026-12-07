@@ -1,4 +1,4 @@
-// Package config resolves tokenward's on-disk locations.
+// Package config resolves ocluso's on-disk locations.
 //
 // Nothing stored under these paths ever contains a token value: values live
 // only in the OS keychain (see package keyring).
@@ -18,12 +18,20 @@ func Home() string {
 	return h
 }
 
-// Dir is tokenward's config directory: $TOKENWARD_HOME, else
-// $XDG_CONFIG_HOME/tokenward, else ~/.config/tokenward.
+// Dir is ocluso's config directory: $OCLUSO_HOME, else
+// $XDG_CONFIG_HOME/ocluso, else ~/.config/ocluso.
 func Dir() string {
-	if d := os.Getenv("TOKENWARD_HOME"); d != "" {
+	if d := os.Getenv("OCLUSO_HOME"); d != "" {
 		return d
 	}
+	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
+		return filepath.Join(x, "ocluso")
+	}
+	return filepath.Join(Home(), ".config", "ocluso")
+}
+
+// LegacyDir is where the config lived before the rename to ocluso.
+func LegacyDir() string {
 	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
 		return filepath.Join(x, "tokenward")
 	}
@@ -39,17 +47,17 @@ func ShimDir() string { return filepath.Join(Dir(), "shims") }
 // ShellInit is the generated shell integration script sourced from rc files.
 func ShellInit() string { return filepath.Join(Dir(), "shell", "init.sh") }
 
-// SetupManifest records what `tokenward setup` changed so it can be undone.
+// SetupManifest records what `ocluso setup` changed so it can be undone.
 func SetupManifest() string { return filepath.Join(Dir(), "setup-manifest.json") }
 
 // BackupDir holds pre-change copies of files touched by setup.
 func BackupDir() string { return filepath.Join(Dir(), "backups") }
 
-// TrustedProjects records which repositories' .tokenward.toml files the user
+// TrustedProjects records which repositories' .ocluso.toml files the user
 // has approved on this machine. Kept here, never in the repository.
 func TrustedProjects() string { return filepath.Join(Dir(), "trusted-projects.json") }
 
-// ScrubFile lists variable NAMES removed from shell files by `tokenward
+// ScrubFile lists variable NAMES removed from shell files by `ocluso
 // cleanup`, one per line. Open terminals unset them at their next prompt.
 func ScrubFile() string { return filepath.Join(Dir(), "shell", "scrub") }
 
@@ -61,8 +69,8 @@ func EnsureDir() error { return os.MkdirAll(Dir(), 0o700) }
 
 // KeychainService is the keychain service name items are stored under.
 func KeychainService() string {
-	if s := os.Getenv("TOKENWARD_SERVICE"); s != "" {
+	if s := os.Getenv("OCLUSO_SERVICE"); s != "" {
 		return s
 	}
-	return "tokenward"
+	return "ocluso"
 }

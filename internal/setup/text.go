@@ -6,17 +6,17 @@ import (
 	"strings"
 )
 
-// Marker styles for the blocks tokenward adds to text files.
+// Marker styles for the blocks ocluso adds to text files.
 type markers struct{ begin, end string }
 
 var (
-	shMarkers = markers{"# >>> tokenward >>> (added by `tokenward setup`; remove with `tokenward teardown`)", "# <<< tokenward <<<"}
-	mdMarkers = markers{"<!-- >>> tokenward >>> (added by `tokenward setup`; remove with `tokenward teardown`) -->", "<!-- <<< tokenward <<< -->"}
+	shMarkers = markers{"# >>> ocluso >>> (added by `ocluso setup`; remove with `ocluso teardown`)", "# <<< ocluso <<<"}
+	mdMarkers = markers{"<!-- >>> ocluso >>> (added by `ocluso setup`; remove with `ocluso teardown`) -->", "<!-- <<< ocluso <<< -->"}
 )
 
-var projectMarkers = markers{"<!-- >>> tokenward-project >>> (written by `tokenward project init --agents-md`) -->", "<!-- <<< tokenward-project <<< -->"}
+var projectMarkers = markers{"<!-- >>> ocluso-project >>> (written by `ocluso project init --agents-md`) -->", "<!-- <<< ocluso-project <<< -->"}
 
-// UpsertProjectBlock adds or replaces tokenward's section in a repo's
+// UpsertProjectBlock adds or replaces ocluso's section in a repo's
 // AGENTS.md. Damaged markers are an error: replacing between them could
 // delete the user's own text.
 func UpsertProjectBlock(content, body string) (string, error) {
@@ -27,7 +27,7 @@ func UpsertProjectBlock(content, body string) (string, error) {
 	begin, _, _ := strings.Cut(projectMarkers.begin, " (")
 	b, e := strings.Count(content, begin), strings.Count(content, projectMarkers.end)
 	if b > 1 || b != e || (b == 1 && strings.Index(content, begin) > strings.Index(content, projectMarkers.end)) {
-		return "", fmt.Errorf("the tokenward-project section is damaged; delete its <!-- ... tokenward-project ... --> lines and run this again")
+		return "", fmt.Errorf("the ocluso-project section is damaged; delete its <!-- ... ocluso-project ... --> lines and run this again")
 	}
 	out, _ := upsertBlock(content, projectMarkers, body)
 	if crlf {
@@ -191,7 +191,7 @@ var (
 	envNameOnly  = regexp.MustCompile(`^\$?[A-Z][A-Z0-9_]*$`)
 )
 
-const hidden = "•••(hidden by tokenward)"
+const hidden = "•••(hidden by ocluso)"
 
 // maskSecrets hides values that look like credentials in a line of someone's config.
 func maskSecrets(line string) string {

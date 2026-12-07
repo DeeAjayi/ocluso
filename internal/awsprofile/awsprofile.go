@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/runner"
+	"github.com/oladipupo/ocluso/internal/runner"
 )
 
 // Creds are temporary credentials.
@@ -64,9 +64,9 @@ func Chosen() bool {
 	return os.Getenv("AWS_ACCESS_KEY_ID") != "" || os.Getenv("AWS_PROFILE") != "" || os.Getenv("AWS_DEFAULT_PROFILE") != ""
 }
 
-// NoInjectEnv tells tokenward's shims to add nothing. Set while the AWS CLI
+// NoInjectEnv tells ocluso's shims to add nothing. Set while the AWS CLI
 // fetches credentials, because a profile may run commands that are shimmed.
-const NoInjectEnv = "TOKENWARD_NO_INJECT"
+const NoInjectEnv = "OCLUSO_NO_INJECT"
 
 var sectionRe = regexp.MustCompile(`^\[\s*(?:profile\s+)?["']?([^\]"']+?)["']?\s*\]`)
 

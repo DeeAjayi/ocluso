@@ -22,8 +22,8 @@ func TestMatch(t *testing.T) {
 	if strings.Join(names, ",") != "TW_X" || active {
 		t.Fatalf("got %v %v", names, active)
 	}
-	if _, active := match([]byte("TOKENWARD_ACTIVE=1\x00"), nil); !active {
-		t.Fatal("tokenward's own children must be recognised")
+	if _, active := match([]byte("OCLUSO_ACTIVE=1\x00"), nil); !active {
+		t.Fatal("ocluso's own children must be recognised")
 	}
 }
 
@@ -39,7 +39,7 @@ func TestHolding(t *testing.T) {
 	}
 	with := start("TW_PROCSCAN_A=x")
 	without := start()
-	ours := start("TW_PROCSCAN_A=x", "TOKENWARD_ACTIVE=1")
+	ours := start("TW_PROCSCAN_A=x", "OCLUSO_ACTIVE=1")
 	time.Sleep(200 * time.Millisecond)
 	got := map[int][]string{}
 	for _, p := range Holding([]string{"TW_PROCSCAN_A", "TW_PROCSCAN_B"}) {

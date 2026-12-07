@@ -16,9 +16,9 @@ type Proc struct {
 	Shell bool     `json:"shell,omitempty"` // an interactive shell: see Holding
 }
 
-// activeMarker is set in processes tokenward itself started; those hold a
+// activeMarker is set in processes ocluso itself started; those hold a
 // token on purpose.
-const activeMarker = "TOKENWARD_ACTIVE"
+const activeMarker = "OCLUSO_ACTIVE"
 
 // Holding lists the user's processes that were started with any of vars, and
 // every shell attached to a terminal. A shell exports variables after it has

@@ -195,7 +195,7 @@ func TestApprovalDoesNotOutliveItsDirectory(t *testing.T) {
 }
 
 func TestPrintable(t *testing.T) {
-	for _, s := range []string{"/home/u/my repo/.tokenward.toml", "/tmp/naïve/日本語"} {
+	for _, s := range []string{"/home/u/my repo/.ocluso.toml", "/tmp/naïve/日本語"} {
 		if Printable(s) != s {
 			t.Errorf("ordinary path was quoted: %q", s)
 		}

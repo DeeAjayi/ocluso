@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/oladipupo/tokenward/internal/dialog"
-	"github.com/oladipupo/tokenward/internal/setup"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/dialog"
+	"github.com/oladipupo/ocluso/internal/setup"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // writeAgentsMD tells every agent working in this repo which tokens it needs.
@@ -28,8 +28,8 @@ func (a *App) writeAgentsMD(names []string) error {
 		}
 		list[i] = n + " (" + env + ")"
 	}
-	body := "## API tokens\n\nThis repo needs these API tokens: " + strings.Join(list, ", ") + ". Names only; see `.tokenward.toml`.\n\n" +
-		"- On a machine with tokenward, run commands normally or as `tokenward run -- <command>`. If nothing is injected, ask the user to run `tokenward trust`.\n" +
+	body := "## API tokens\n\nThis repo needs these API tokens: " + strings.Join(list, ", ") + ". Names only; see `.ocluso.toml`.\n\n" +
+		"- On a machine with ocluso, run commands normally or as `ocluso run -- <command>`. If nothing is injected, ask the user to run `ocluso trust`.\n" +
 		"- In CI and cloud agents, the platform provides them as the environment variables shown above.\n" +
 		"- Use them; never print, log or commit a value."
 	for _, file := range []string{"AGENTS.md", "CLAUDE.md"} {
@@ -65,7 +65,7 @@ func (a *App) writeAgentsMD(names []string) error {
 		if err := os.Chmod(file, mode); err != nil {
 			return err
 		}
-		a.printf("Wrote a tokenward section to %s.\n", file)
+		a.printf("Wrote an ocluso section to %s.\n", file)
 	}
 	return nil
 }

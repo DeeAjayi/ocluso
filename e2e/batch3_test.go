@@ -41,7 +41,7 @@ func TestAWSProfileToken(t *testing.T) {
 	out, errb, code := s.tw("", env, "run", "-t", "prod-aws", "--", "tf")
 	must(t, code == 0 && strings.Contains(out, "id=ASIAFAKE region=eu-west-1 secret=[REDACTED:prod-aws] session=[REDACTED:prod-aws]"), "run: %s %s", out, errb)
 	_, errb, code = s.tw("", nil, "run", "-t", "dev-aws", "--", "tf")
-	must(t, code != 0 && strings.Contains(errb, "tokenward login dev-aws"), "ended session: %s", errb)
+	must(t, code != 0 && strings.Contains(errb, "ocluso login dev-aws"), "ended session: %s", errb)
 	_, errb, code = s.tw("", nil, "run", "-t", "prod-aws", "-t", "dev-aws", "--", "tf")
 	must(t, code != 0 && strings.Contains(errb, "choose one"), "two profiles: %s", errb)
 	s.tw("AKIAIOSFODNN7EXAMPLE", nil, "add", "AWS_ACCESS_KEY_ID")
@@ -62,8 +62,8 @@ func TestAWSProfileToken(t *testing.T) {
 	// A binding never overrides credentials chosen for this command.
 	s.tw("", nil, "add", "bound-aws", "--aws-profile", "prod", "--for", "tf2")
 	os.WriteFile(filepath.Join(s.fakebin, "tf2"), []byte("#!/bin/sh\necho \"tf2 id=$AWS_ACCESS_KEY_ID profile=$AWS_PROFILE\"\n"), 0o755)
-	path := "PATH=" + filepath.Join(s.home, ".config", "tokenward", "shims") + ":" + s.fakebin + ":" + filepath.Join(s.home, ".local", "bin") + ":/usr/bin:/bin"
-	for env, want := range map[string]string{"X=1": "id=ASIAFAKE profile=", "AWS_PROFILE=dev": "id= profile=dev", "AWS_ACCESS_KEY_ID=OUTER": "id=OUTER", "TOKENWARD_NO_INJECT=1": "id= profile="} {
+	path := "PATH=" + filepath.Join(s.home, ".config", "ocluso", "shims") + ":" + s.fakebin + ":" + filepath.Join(s.home, ".local", "bin") + ":/usr/bin:/bin"
+	for env, want := range map[string]string{"X=1": "id=ASIAFAKE profile=", "AWS_PROFILE=dev": "id= profile=dev", "AWS_ACCESS_KEY_ID=OUTER": "id=OUTER", "OCLUSO_NO_INJECT=1": "id= profile="} {
 		out, errb, _ = s.run(s.home, "", s.env(path, env), "/bin/sh", "-c", "tf2")
 		must(t, strings.Contains(out, want), "%s: %s %s", env, out, errb)
 	}

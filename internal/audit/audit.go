@@ -1,12 +1,12 @@
 // Package audit records who used which token, when, and for what - never
 // the value itself.
 //
-// Entries are JSON lines appended to ~/.config/tokenward/audit.log (0600,
+// Entries are JSON lines appended to ~/.config/ocluso/audit.log (0600,
 // rotated at 10 MB to audit.log.1) and mirrored to the system log (macOS
 // unified log / syslog) as a second copy that a process running as you can
 // add to but not quietly rewrite:
 //
-//	log show --last 1d --predicate 'eventMessage CONTAINS "tokenward"'
+//	log show --last 1d --predicate 'eventMessage CONTAINS "ocluso"'
 package audit
 
 import (
@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/redact"
+	"github.com/oladipupo/ocluso/internal/redact"
 )
 
 // Entry is one audit record.
@@ -113,7 +113,7 @@ func Log(e Entry, secrets ...redact.Secret) {
 	if fi, err := os.Stat(path); err == nil && fi.Size() > MaxSize {
 		_ = os.Rename(path, path+".1")
 	}
-	// O_APPEND writes below PIPE_BUF are atomic, so concurrent tokenward
+	// O_APPEND writes below PIPE_BUF are atomic, so concurrent ocluso
 	// processes don't interleave lines.
 	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		f.Write(b)
@@ -123,15 +123,15 @@ func Log(e Entry, secrets ...redact.Secret) {
 }
 
 func mirror(b []byte) {
-	if os.Getenv("TOKENWARD_NO_SYSLOG") != "" {
+	if os.Getenv("OCLUSO_NO_SYSLOG") != "" {
 		return
 	}
-	w, err := syslog.New(syslog.LOG_NOTICE|syslog.LOG_AUTH, "tokenward")
+	w, err := syslog.New(syslog.LOG_NOTICE|syslog.LOG_AUTH, "ocluso")
 	if err != nil {
 		return
 	}
 	defer w.Close()
-	w.Notice("tokenward audit " + strings.TrimSpace(string(b)))
+	w.Notice("ocluso audit " + strings.TrimSpace(string(b)))
 }
 
 // Filter selects entries for Read.

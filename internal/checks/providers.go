@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // Provider describes a service tokens belong to. Those with a Path are
@@ -179,7 +179,7 @@ func generic(ctx context.Context, p *Provider, t *store.Token, value string, e E
 		header = "Authorization: Bearer %s"
 	}
 	name, format, _ := strings.Cut(header, ": ")
-	req.Header.Set("User-Agent", "tokenward-check")
+	req.Header.Set("User-Agent", "ocluso-check")
 	req.Header.Set(name, fmt.Sprintf(format, value))
 	if k, v, ok := strings.Cut(p.Extra, ": "); ok {
 		req.Header.Set(k, v)

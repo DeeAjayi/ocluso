@@ -1,5 +1,5 @@
 #!/bin/sh
-# Deploy the tokenward landing page to an S3 bucket, optionally invalidating CloudFront.
+# Deploy the ocluso landing page to an S3 bucket, optionally invalidating CloudFront.
 #
 # Usage (from anywhere):
 #   BUCKET=my-site-bucket site/deploy.sh
@@ -31,7 +31,7 @@ DEST="s3://$BUCKET"
 
 # Stage a clean copy: no deploy tooling, docs or infra code in the bucket.
 TMPBASE=${TMPDIR:-/tmp}
-STAGE=$(mktemp -d "${TMPBASE%/}/tokenward-site.XXXXXX")
+STAGE=$(mktemp -d "${TMPBASE%/}/ocluso-site.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
 trap 'exit 130' INT TERM
 (cd "$SITE_DIR" && find . -path ./infra -prune -o -type f \

@@ -5,15 +5,15 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // cmdMap shows or adds env var names a secret is injected as.
 //
-//	tokenward map                                   # all mappings
-//	tokenward map github-work GITHUB_TOKEN          # always inject as $GITHUB_TOKEN too
-//	tokenward map github-work GH_TOKEN --for gh     # ...and as $GH_TOKEN only for gh
+//	ocluso map                                   # all mappings
+//	ocluso map github-work GITHUB_TOKEN          # always inject as $GITHUB_TOKEN too
+//	ocluso map github-work GH_TOKEN --for gh     # ...and as $GH_TOKEN only for gh
 func (a *App) cmdMap(in []string, remove bool) error {
 	p, err := parse(in, []spec{{"for", "", kString}, {"json", "", kBool}}, false)
 	if err != nil {
@@ -28,7 +28,7 @@ func (a *App) cmdMap(in []string, remove bool) error {
 	}
 	verb := map[bool]string{false: "map", true: "unmap"}[remove]
 	if len(p.pos) < 2 {
-		return usagef("usage: tokenward %s SECRET ENV_VAR [ENV_VAR...] [--for CMD]", verb)
+		return usagef("usage: ocluso %s SECRET ENV_VAR [ENV_VAR...] [--for CMD]", verb)
 	}
 	if err := a.refuseAgent("changing env var mappings"); err != nil {
 		return err
@@ -52,7 +52,7 @@ func (a *App) cmdMap(in []string, remove bool) error {
 			t = f.ByEnv(name)
 		}
 		if t == nil {
-			return fmt.Errorf("unknown token %s (see tokenward map)", name)
+			return fmt.Errorf("unknown token %s (see ocluso map)", name)
 		}
 		for _, e := range envs {
 			if cmd == "" {
@@ -115,7 +115,7 @@ func (a *App) printMappings(f *store.File) error {
 		}
 	}
 	tw.Flush()
-	a.printf("\nAdd: tokenward map SECRET ENV_VAR [--for CMD]   ·   one-off: tokenward run -e ENV_VAR=SECRET -- CMD\n")
+	a.printf("\nAdd: ocluso map SECRET ENV_VAR [--for CMD]   ·   one-off: ocluso run -e ENV_VAR=SECRET -- CMD\n")
 	return nil
 }
 

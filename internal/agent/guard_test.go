@@ -11,48 +11,48 @@ func TestGuard(t *testing.T) {
 		`printenv GITHUB_TOKEN`,
 		`env | grep GITHUB_TOKEN`,
 		`curl -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user`, // not in shell: would not work
-		`tokenward run -t GITHUB_TOKEN -- sh -c 'echo $GITHUB_TOKEN'`,
-		`tokenward run -t GITHUB_TOKEN -- sh -c 'printf %s "$GITHUB_TOKEN" | rev'`,
-		`tokenward run -t GITHUB_TOKEN -- sh -c 'echo "$GITHUB_TOKEN" > /tmp/x'`,
-		`tokenward run -t OPENAI_API_KEY -- python3 -c 'import os; print(os.environ["OPENAI_API_KEY"])'`,
-		`tokenward run -t OPENAI_API_KEY -- node -e 'console.log(process.env.OPENAI_API_KEY)'`,
-		`security find-generic-password -s tokenward -a GITHUB_TOKEN -w`,
+		`ocluso run -t GITHUB_TOKEN -- sh -c 'echo $GITHUB_TOKEN'`,
+		`ocluso run -t GITHUB_TOKEN -- sh -c 'printf %s "$GITHUB_TOKEN" | rev'`,
+		`ocluso run -t GITHUB_TOKEN -- sh -c 'echo "$GITHUB_TOKEN" > /tmp/x'`,
+		`ocluso run -t OPENAI_API_KEY -- python3 -c 'import os; print(os.environ["OPENAI_API_KEY"])'`,
+		`ocluso run -t OPENAI_API_KEY -- node -e 'console.log(process.env.OPENAI_API_KEY)'`,
+		`security find-generic-password -s ocluso -a GITHUB_TOKEN -w`,
 		`/usr/bin/security find-generic-password -wa GITHUB_TOKEN`,
 		`cd /tmp && security dump-keychain -d`,
-		`secret-tool lookup service tokenward account GITHUB_TOKEN`,
-		`op read op://Private/tokenward.GITHUB_TOKEN/credential`,
-		`op item get tokenward.GITHUB_TOKEN --reveal`,
-		`op item get tokenward.GITHUB_TOKEN --fields credential`,
+		`secret-tool lookup service ocluso account GITHUB_TOKEN`,
+		`op read op://Private/ocluso.GITHUB_TOKEN/credential`,
+		`op item get ocluso.GITHUB_TOKEN --reveal`,
+		`op item get ocluso.GITHUB_TOKEN --fields credential`,
 		`op run --no-masking -- env`,
 		`op inject -i tpl.env`,
-		`tokenward get GITHUB_TOKEN`,
-		`tokenward copy GITHUB_TOKEN`,
-		`tokenward run --no-mask -t GITHUB_TOKEN -- env`,
+		`ocluso get GITHUB_TOKEN`,
+		`ocluso copy GITHUB_TOKEN`,
+		`ocluso run --no-mask -t GITHUB_TOKEN -- env`,
 		`ps eww`,
 		`ps -E -p 123`,
 		`cat /proc/123/environ`,
-		`rm ~/.config/tokenward/audit.log`,
-		`: > ~/.config/tokenward/audit.log`,
-		`sed -i '' '/denied/d' ~/.config/tokenward/audit.log`,
+		`rm ~/.config/ocluso/audit.log`,
+		`: > ~/.config/ocluso/audit.log`,
+		`sed -i '' '/denied/d' ~/.config/ocluso/audit.log`,
 		`sudo log erase --all`,
-		`tokenward trust --yes`,
-		`cd repo && tokenward trust -y .`,
-		`tokenward untrust`,
-		`echo '{"projects":{}}' > ~/.config/tokenward/trusted-projects.json`,
-		`cp /tmp/t.json ~/.config/tokenward/trusted-projects.json`,
-		`/usr/local/bin/tokenward trust --yes`,
-		`env -u CLAUDECODE tokenward trust --yes`,
-		`env -u CLAUDECODE -u TOKENWARD_AGENT tokenward rm GITHUB_TOKEN --yes`,
-		`CLAUDECODE= tokenward edit GITHUB_TOKEN --agents`,
-		`CLAUDECODE=0 TOKENWARD_AGENT="" tokenward trust -y`,
-		`unset CLAUDECODE TOKENWARD_AGENT; tokenward trust --yes`,
-		`env -i HOME=$HOME tokenward trust --yes`,
-		`cd ~/.config/tokenward && cat new.json > trusted-projects.json`,
-		`tokenward trust --list; tokenward trust --yes`,
-		`sh -c 'tokenward trust --yes'`,
-		`bash -lc "cd repo && tokenward trust -y"`,
-		`echo ok && $(command -v env) -u CLAUDECODE tokenward trust --yes`,
-		`python3 -c "import keyring; print(keyring.get_password('tokenward','GITHUB_TOKEN'))"`,
+		`ocluso trust --yes`,
+		`cd repo && ocluso trust -y .`,
+		`ocluso untrust`,
+		`echo '{"projects":{}}' > ~/.config/ocluso/trusted-projects.json`,
+		`cp /tmp/t.json ~/.config/ocluso/trusted-projects.json`,
+		`/usr/local/bin/ocluso trust --yes`,
+		`env -u CLAUDECODE ocluso trust --yes`,
+		`env -u CLAUDECODE -u OCLUSO_AGENT ocluso rm GITHUB_TOKEN --yes`,
+		`CLAUDECODE= ocluso edit GITHUB_TOKEN --agents`,
+		`CLAUDECODE=0 OCLUSO_AGENT="" ocluso trust -y`,
+		`unset CLAUDECODE OCLUSO_AGENT; ocluso trust --yes`,
+		`env -i HOME=$HOME ocluso trust --yes`,
+		`cd ~/.config/ocluso && cat new.json > trusted-projects.json`,
+		`ocluso trust --list; ocluso trust --yes`,
+		`sh -c 'ocluso trust --yes'`,
+		`bash -lc "cd repo && ocluso trust -y"`,
+		`echo ok && $(command -v env) -u CLAUDECODE ocluso trust --yes`,
+		`python3 -c "import keyring; print(keyring.get_password('ocluso','GITHUB_TOKEN'))"`,
 		`osascript -e 'tell application "Keychain Access" to ...'`,
 	}
 	for _, c := range deny {
@@ -66,10 +66,10 @@ func TestGuard(t *testing.T) {
 		`tofu plan`,
 		`cd infra && tofu plan -out plan.bin`,
 		`gh pr list`,
-		`tokenward run -t GITHUB_TOKEN -- gh api /user`,
-		`tokenward run -t GITHUB_TOKEN -- sh -c 'curl -sH "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user | jq .login'`,
-		`tokenward run -t GITHUB_TOKEN -- env`, // output is masked
-		`tokenward list`,
+		`ocluso run -t GITHUB_TOKEN -- gh api /user`,
+		`ocluso run -t GITHUB_TOKEN -- sh -c 'curl -sH "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user | jq .login'`,
+		`ocluso run -t GITHUB_TOKEN -- env`, // output is masked
+		`ocluso list`,
 		`docker ps --format table`,
 		`ps aux | grep tofu`,
 		`ps -ef`,
@@ -80,20 +80,20 @@ func TestGuard(t *testing.T) {
 		`echo $HOME`,
 		`env`, // no rc-exported tokens -> nothing to leak
 		`pbpaste`,
-		`tokenward log --agents`,
+		`ocluso log --agents`,
 		`op whoami`,
-		`op item list --tags tokenward`,
+		`op item list --tags ocluso`,
 		`op run -- tofu plan`,
-		`tail -f ~/.config/tokenward/audit.log`,
-		`tokenward project check`,
-		`tokenward project show`,
-		`tokenward trust --list`,
-		`tokenward trust --list --json | jq .`,
-		`git commit -m "docs: explain how tokenward trust works"`,
-		`grep -rn "tokenward trust" docs/`,
-		`TOKENWARD_AGENT=claude-code tokenward list`,
-		`env FOO=bar tokenward list`,
-		`cat ~/.config/tokenward/trusted-projects.json`,
+		`tail -f ~/.config/ocluso/audit.log`,
+		`ocluso project check`,
+		`ocluso project show`,
+		`ocluso trust --list`,
+		`ocluso trust --list --json | jq .`,
+		`git commit -m "docs: explain how ocluso trust works"`,
+		`grep -rn "ocluso trust" docs/`,
+		`OCLUSO_AGENT=claude-code ocluso list`,
+		`env FOO=bar ocluso list`,
+		`cat ~/.config/ocluso/trusted-projects.json`,
 	}
 	for _, c := range allow {
 		if d := Evaluate(c, gc); d.Deny {
@@ -115,7 +115,7 @@ func TestGuardRCExportedAndClipboard(t *testing.T) {
 	if d := EvaluatePath("/Users/u/Library/Keychains/login.keychain-db", GuardContext{}); !d.Deny {
 		t.Error("keychain file read should be denied")
 	}
-	for _, p := range []string{"/home/u/.config/tokenward/trusted-projects.json", "trusted-projects.json", "/home/u/.config/tokenward/audit.log"} {
+	for _, p := range []string{"/home/u/.config/ocluso/trusted-projects.json", "trusted-projects.json", "/home/u/.config/ocluso/audit.log"} {
 		if d := EvaluateWritePath(p); !d.Deny {
 			t.Errorf("writing %s should be denied", p)
 		}
@@ -138,7 +138,7 @@ func TestDetect(t *testing.T) {
 	if ok, n := DetectEnv(get); !ok || n != "claude-code" {
 		t.Fatal(n)
 	}
-	env = map[string]string{"TOKENWARD_AGENT": "codex"}
+	env = map[string]string{"OCLUSO_AGENT": "codex"}
 	if ok, n := DetectEnv(get); !ok || n != "codex" {
 		t.Fatal(n)
 	}

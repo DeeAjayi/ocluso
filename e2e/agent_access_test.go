@@ -16,11 +16,11 @@ func TestPerAgentAccess(t *testing.T) {
 		_, errb, code := s.tw("", env, "run", "-t", "K", "--", "true")
 		return errb, code == 0
 	}
-	for _, env := range [][]string{nil, {"CODEX_SANDBOX=seatbelt"}, {"TOKENWARD_AGENT=mcp:zed"}} {
+	for _, env := range [][]string{nil, {"CODEX_SANDBOX=seatbelt"}, {"OCLUSO_AGENT=mcp:zed"}} {
 		msg, ok := use(env...)
 		must(t, ok, "%v refused: %s", env, msg)
 	}
-	for _, env := range []string{"CLAUDECODE=1", "TOKENWARD_AGENT=mcp-client", "TOKENWARD_AGENT=zed"} {
+	for _, env := range []string{"CLAUDECODE=1", "OCLUSO_AGENT=mcp-client", "OCLUSO_AGENT=zed"} {
 		msg, ok := use(env)
 		must(t, !ok && strings.Contains(msg, "not allowed for"), "%s allowed: %s", env, msg)
 	}
@@ -35,8 +35,8 @@ func TestPerAgentAccess(t *testing.T) {
 	must(t, code != 0, "bad agent name accepted")
 	_, _, code = s.tw("", []string{"CLAUDECODE=1"}, "edit", "K", "--agents")
 	must(t, code != 0, "an agent widened its own access")
-	raw, _ := os.ReadFile(filepath.Join(s.home, ".config", "tokenward", "tokens.json"))
-	must(t, strings.Contains(string(raw), `"agent_denied": true`), "an older tokenward would ignore the list: %s", raw)
+	raw, _ := os.ReadFile(filepath.Join(s.home, ".config", "ocluso", "tokens.json"))
+	must(t, strings.Contains(string(raw), `"agent_denied": true`), "an older ocluso would ignore the list: %s", raw)
 	for _, empty := range []string{"--agents=", "--agents=,"} {
 		_, _, code = s.tw("", nil, "edit", "K", empty)
 		must(t, code != 0, "%s opened the token to everyone", empty)
@@ -46,7 +46,7 @@ func TestPerAgentAccess(t *testing.T) {
 	_, _, code = s.tw("x-12345678", []string{"CLAUDECODE=1"}, "add", "EVIL", "--check-cmd", "true", "--with", "K")
 	must(t, code != 0, "an agent planted a check")
 	s.tw("y-12345678", nil, "add", "CHK", "--check-cmd", twBin+" run -t K -- true")
-	out, _, _ = s.tw("", []string{"TOKENWARD_AGENT=mcp:other"}, "check", "CHK")
+	out, _, _ = s.tw("", []string{"OCLUSO_AGENT=mcp:other"}, "check", "CHK")
 	must(t, strings.Contains(out, "not allowed for mcp:other"), "a check command lost the agent's identity: %s", out)
 	s.tw("", nil, "edit", "K", "--no-agents")
 	_, ok := use("CODEX_SANDBOX=seatbelt")
@@ -57,7 +57,7 @@ func TestPerAgentAccess(t *testing.T) {
 }
 
 func TestMCPClientIdentity(t *testing.T) {
-	for _, c := range []struct{ env, want string }{{"", `"actor": "mcp:visual-studio-code"`}, {"TOKENWARD_AGENT=codex", `"actor": "codex"`}} {
+	for _, c := range []struct{ env, want string }{{"", `"actor": "mcp:visual-studio-code"`}, {"OCLUSO_AGENT=codex", `"actor": "codex"`}} {
 		s := newSandbox(t)
 		s.tw("value-12345678", nil, "add", "K")
 		var env []string
@@ -97,7 +97,7 @@ func TestProjectInitAgentsMD(t *testing.T) {
 	initRepo("B_TOKEN")
 	md := read("AGENTS.md")
 	must(t, strings.HasPrefix(md, "# Mine\n") && strings.Contains(md, "B_TOKEN") && !strings.Contains(md, "A_TOKEN") && strings.Count(md, "## API tokens") == 1, "AGENTS.md: %s", md)
-	damaged := strings.Replace(md, "<!-- <<< tokenward-project <<< -->", "", 1) + "# Keep me\n"
+	damaged := strings.Replace(md, "<!-- <<< ocluso-project <<< -->", "", 1) + "# Keep me\n"
 	os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(damaged), 0o644)
 	_, _, code := s.run(repo, "", s.env(), twBin, "project", "init", "--force", "--agents-md", "B_TOKEN")
 	must(t, code != 0 && read("AGENTS.md") == damaged, "damaged section rewritten")

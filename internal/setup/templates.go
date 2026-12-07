@@ -6,58 +6,58 @@ import (
 )
 
 // agentInstructions is added to ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md.
-const agentInstructions = `## API tokens (tokenward)
+const agentInstructions = `## API tokens (ocluso)
 
-This machine manages API tokens (GitHub, GitLab, LLM keys, cloud/vendor tokens) with **tokenward**.
+This machine manages API tokens (GitHub, GitLab, LLM keys, cloud/vendor tokens) with **ocluso**.
 Values live only in the OS keychain. You can USE tokens; you can never READ them.
 
-- Run commands normally: ` + "`tofu plan`, `terraform apply`, `gh pr list`" + `, etc. tokenward shims inject the
-  tokens bound to that command, or declared in a repo's ` + "`.tokenward.toml`" + ` that the user has trusted, and mask them in output.
-- For anything else: ` + "`tokenward run -t NAME [-t NAME2] -- <command>`" + `.
+- Run commands normally: ` + "`tofu plan`, `terraform apply`, `gh pr list`" + `, etc. ocluso shims inject the
+  tokens bound to that command, or declared in a repo's ` + "`.ocluso.toml`" + ` that the user has trusted, and mask them in output.
+- For anything else: ` + "`ocluso run -t NAME [-t NAME2] -- <command>`" + `.
   Inside ` + "`sh -c '...'`" + ` you may pass ` + "`$NAME`" + ` as an argument (e.g. a curl header); never print it.
-- ` + "`tokenward list`" + ` shows names, expiry and health; ` + "`tokenward check NAME`" + ` tests validity.
-- A repo declares what it needs in ` + "`.tokenward.toml`" + ` (names only, safe to commit): ` + "`tokenward project init NAME...`" + `.
-  Nothing in that file is injected until the user approves it with ` + "`tokenward trust`" + ` (you cannot; ask them).
+- ` + "`ocluso list`" + ` shows names, expiry and health; ` + "`ocluso check NAME`" + ` tests validity.
+- A repo declares what it needs in ` + "`.ocluso.toml`" + ` (names only, safe to commit): ` + "`ocluso project init NAME...`" + `.
+  Nothing in that file is injected until the user approves it with ` + "`ocluso trust`" + ` (you cannot; ask them).
 - Never try to read a value: no ` + "`echo $TOKEN`, `printenv`, `security find-generic-password`, `secret-tool lookup`" + `,
   no clipboard reads, no TF_VAR_* copies. These are blocked. If a token is missing, expired or off-limits, tell the user
-  and suggest ` + "`tokenward add NAME`" + ` / ` + "`tokenward rotate NAME`" + ` (the user runs it; it prompts without echo).
+  and suggest ` + "`ocluso add NAME`" + ` / ` + "`ocluso rotate NAME`" + ` (the user runs it; it prompts without echo).
 - Prefer provider-native env vars (e.g. GITHUB_TOKEN for the OpenTofu GitHub provider) over TF_VAR_* variables, which end up
   in plan files and state.`
 
 const skillMD = `---
-name: tokenward
-description: Use whenever a command needs an API token, credential or key (GitHub/GitLab tokens, OpenAI/Anthropic/Gemini keys, cloud or vendor tokens, JWTs), when a command fails with 401/403/"bad credentials"/"token expired", or when the user mentions tokens, PATs, API keys, rotation or expiry. Explains how to use tokens via tokenward without ever reading their values.
+name: ocluso
+description: Use whenever a command needs an API token, credential or key (GitHub/GitLab tokens, OpenAI/Anthropic/Gemini keys, cloud or vendor tokens, JWTs), when a command fails with 401/403/"bad credentials"/"token expired", or when the user mentions tokens, PATs, API keys, rotation or expiry. Explains how to use tokens via ocluso without ever reading their values.
 ---
 
-# Using API tokens via tokenward
+# Using API tokens via ocluso
 
 Token values are stored in the OS keychain and are injected only into the
 process that needs them. Output is masked. You can use tokens, never read them.
 
 ## Run things
 
-1. Just run the tool: ` + "`tofu plan`, `gh pr list`, `glab mr list`" + `. If tokenward has a shim for it, the
-   bound tokens are injected automatically (see ` + "`tokenward list`" + `, column FOR).
-2. Otherwise wrap it: ` + "`tokenward run -t GITHUB_TOKEN -- gh api /user`" + `
-3. Several tokens: ` + "`tokenward run -t AWS_ACCESS_KEY_ID -t AWS_SECRET_ACCESS_KEY -- aws sts get-caller-identity`" + `
+1. Just run the tool: ` + "`tofu plan`, `gh pr list`, `glab mr list`" + `. If ocluso has a shim for it, the
+   bound tokens are injected automatically (see ` + "`ocluso list`" + `, column FOR).
+2. Otherwise wrap it: ` + "`ocluso run -t GITHUB_TOKEN -- gh api /user`" + `
+3. Several tokens: ` + "`ocluso run -t AWS_ACCESS_KEY_ID -t AWS_SECRET_ACCESS_KEY -- aws sts get-caller-identity`" + `
 4. Need the value inside a shell snippet? Reference it, don't print it:
-   ` + "`tokenward run -t OPENAI_API_KEY -- sh -c 'curl -s https://api.openai.com/v1/models -H \"Authorization: Bearer $OPENAI_API_KEY\" | jq .data[0].id'`" + `
-5. Inside a repo whose ` + "`.tokenward.toml`" + ` the user has trusted, ` + "`tokenward run -- <cmd>`" + ` injects everything it declares.
+   ` + "`ocluso run -t OPENAI_API_KEY -- sh -c 'curl -s https://api.openai.com/v1/models -H \"Authorization: Bearer $OPENAI_API_KEY\" | jq .data[0].id'`" + `
+5. Inside a repo whose ` + "`.ocluso.toml`" + ` the user has trusted, ` + "`ocluso run -- <cmd>`" + ` injects everything it declares.
 
 ## Inspect (metadata only, no network)
 
-` + "`tokenward list`" + ` (add ` + "`--json`" + ` for machine-readable output): names, env vars, provider, expiry, last rotation, last check, health.
-` + "`tokenward check [NAME]`" + `: tests tokens against their providers (network). Exit 0 ok, 1 warning, 2 critical, 3 unknown.
-` + "`tokenward project check`" + `: verifies the repo's declared tokens exist and are healthy.
+` + "`ocluso list`" + ` (add ` + "`--json`" + ` for machine-readable output): names, env vars, provider, expiry, last rotation, last check, health.
+` + "`ocluso check [NAME]`" + `: tests tokens against their providers (network). Exit 0 ok, 1 warning, 2 critical, 3 unknown.
+` + "`ocluso project check`" + `: verifies the repo's declared tokens exist and are healthy.
 
 ## When something is wrong
 
-- "token not found" / missing: use the tokenward MCP tool ` + "`request_token`" + ` (the user types the value into a native
-  dialog; you never see it), or ask the user to run ` + "`tokenward add NAME`" + `.
-- expired / invalid / 401: use the MCP tool ` + "`request_rotation`" + `, or ask the user to run ` + "`tokenward rotate NAME`" + `.
+- "token not found" / missing: use the ocluso MCP tool ` + "`request_token`" + ` (the user types the value into a native
+  dialog; you never see it), or ask the user to run ` + "`ocluso add NAME`" + `.
+- expired / invalid / 401: use the MCP tool ` + "`request_rotation`" + `, or ask the user to run ` + "`ocluso rotate NAME`" + `.
 - "off-limits to agents": the user excluded this token from agents. Ask them to run the command.
-- "is not trusted on this machine" / "has changed since you trusted it": the repo's ` + "`.tokenward.toml`" + ` asks for tokens the
-  user has not approved. Ask the user to run ` + "`tokenward trust`" + ` in the repo (you cannot approve it), or name the
+- "is not trusted on this machine" / "has changed since you trusted it": the repo's ` + "`.ocluso.toml`" + ` asks for tokens the
+  user has not approved. Ask the user to run ` + "`ocluso trust`" + ` in the repo (you cannot approve it), or name the
   tokens yourself with ` + "`-t NAME`" + `.
 - Never try to obtain a value (echo/printenv/keychain CLIs/clipboard/debug dumps). Those attempts are blocked.
 `
@@ -66,52 +66,52 @@ process that needs them. Output is masked. You can use tokens, never read them.
 func shellInit(shimDir string) string {
 	q := shQuote(shimDir)
 	scrub := shQuote(filepath.Join(filepath.Dir(shimDir), "shell", "scrub"))
-	return strings.NewReplacer("SHIMDIR", q, "SCRUBFILE", scrub).Replace(`# Generated by tokenward - sourced from your shell rc. Remove with: tokenward teardown
-# Puts tokenward's shims first on PATH so commands like tofu or gh receive the
+	return strings.NewReplacer("SHIMDIR", q, "SCRUBFILE", scrub).Replace(`# Generated by ocluso - sourced from your shell rc. Remove with: ocluso teardown
+# Puts ocluso's shims first on PATH so commands like tofu or gh receive the
 # tokens bound to them, WITHOUT exporting any token into this shell.
 case ":${PATH}:" in
   *:SHIMDIR:*) ;;
   *) PATH=SHIMDIR":${PATH}"; export PATH ;;
 esac
-# When ` + "`tokenward cleanup`" + ` removes a variable from your shell files, unset it in
+# When ` + "`ocluso cleanup`" + ` removes a variable from your shell files, unset it in
 # terminals that are already open, at their next prompt. The file holds names only.
-_tokenward_scrubfile=SCRUBFILE
+_ocluso_scrubfile=SCRUBFILE
 case $- in *i*) if [ -n "${BASH_VERSION:-}${ZSH_VERSION:-}" ]; then
   eval '
-    _tokenward_scrub() {
+    _ocluso_scrub() {
       local tw_n=0 tw_name
-      [ -z "${TOKENWARD_ACTIVE:-}" ] || return 0
-      if [ ! -s "$_tokenward_scrubfile" ]; then _tokenward_seen=0; return 0; fi
+      [ -z "${OCLUSO_ACTIVE:-}" ] || return 0
+      if [ ! -s "$_ocluso_scrubfile" ]; then _ocluso_seen=0; return 0; fi
       while IFS= read -r tw_name; do
         tw_n=$((tw_n + 1))
-        [ "$tw_n" -gt "${_tokenward_seen:-0}" ] || continue
-        _tokenward_seen=$tw_n
+        [ "$tw_n" -gt "${_ocluso_seen:-0}" ] || continue
+        _ocluso_seen=$tw_n
         [ "${1:-}" != init ] || continue
         case "$tw_name" in ""|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac
         if eval "[ -n \"\${$tw_name+x}\" ]" && unset "$tw_name" 2>/dev/null; then
-          echo "tokenward: unset $tw_name in this terminal (it was removed from your shell files)" >&2
+          echo "ocluso: unset $tw_name in this terminal (it was removed from your shell files)" >&2
         fi
-      done < "$_tokenward_scrubfile"
+      done < "$_ocluso_scrubfile"
       return 0
     }
-    [ -n "${_tokenward_seen+x}" ] || _tokenward_scrub init
+    [ -n "${_ocluso_seen+x}" ] || _ocluso_scrub init
     if [ -n "${ZSH_VERSION:-}" ]; then
-      case " ${precmd_functions[*]:-} " in *" _tokenward_scrub "*) ;; *) eval "precmd_functions+=(_tokenward_scrub)" ;; esac
+      case " ${precmd_functions[*]:-} " in *" _ocluso_scrub "*) ;; *) eval "precmd_functions+=(_ocluso_scrub)" ;; esac
     else
       # Last, so your own prompt command still sees the real exit status.
-      case "${PROMPT_COMMAND:-}" in *_tokenward_scrub*) ;; *)
+      case "${PROMPT_COMMAND:-}" in *_ocluso_scrub*) ;; *)
         PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND
-}if declare -F _tokenward_scrub >/dev/null; then _tokenward_scrub; fi" ;; esac
+}if declare -F _ocluso_scrub >/dev/null; then _ocluso_scrub; fi" ;; esac
     fi
   '
 fi ;; esac
 # In AI-agent shells, make the obvious ways of reading a value fail with guidance.
-if [ -n "${TOKENWARD_AGENT:-}${CLAUDECODE:-}${CODEX_SANDBOX:-}${CODEX_CI:-}${CODEX_THREAD_ID:-}${CODEX_MANAGED_BY_NPM:-}${CURSOR_AGENT:-}${GEMINI_CLI:-}" ]; then
+if [ -n "${OCLUSO_AGENT:-}${CLAUDECODE:-}${CODEX_SANDBOX:-}${CODEX_CI:-}${CODEX_THREAD_ID:-}${CODEX_MANAGED_BY_NPM:-}${CURSOR_AGENT:-}${GEMINI_CLI:-}" ]; then
   security() {
     case " $* " in
       *" find-generic-password "*|*" find-internet-password "*|*" dump-keychain "*|*" export "*)
-        echo "tokenward: reading keychain values is blocked in agent shells." >&2
-        echo "  Run the command that needs the token (shims inject it) or: tokenward run -t NAME -- <command>" >&2
+        echo "ocluso: reading keychain values is blocked in agent shells." >&2
+        echo "  Run the command that needs the token (shims inject it) or: ocluso run -t NAME -- <command>" >&2
         return 1 ;;
     esac
     command security "$@"
@@ -119,21 +119,21 @@ if [ -n "${TOKENWARD_AGENT:-}${CLAUDECODE:-}${CODEX_SANDBOX:-}${CODEX_CI:-}${COD
   op() {
     case " $* " in
       *" read "*|*" inject "*|*" --reveal "*|*" --no-masking "*|*" --fields "*)
-        echo "tokenward: reading secrets with the 1Password CLI is blocked in agent shells." >&2
-        echo "  Run the command that needs the token (shims inject it) or: tokenward run -t NAME -- <command>" >&2
+        echo "ocluso: reading secrets with the 1Password CLI is blocked in agent shells." >&2
+        echo "  Run the command that needs the token (shims inject it) or: ocluso run -t NAME -- <command>" >&2
         return 1 ;;
     esac
     command op "$@"
   }
   if [ -n "${BASH_VERSION:-}${ZSH_VERSION:-}" ]; then
-    eval 'secret-tool() { case "$1" in lookup|search) echo "tokenward: reading secrets is blocked in agent shells. Use: tokenward run -t NAME -- <command>" >&2; return 1;; esac; command secret-tool "$@"; }'
+    eval 'secret-tool() { case "$1" in lookup|search) echo "ocluso: reading secrets is blocked in agent shells. Use: ocluso run -t NAME -- <command>" >&2; return 1;; esac; command secret-tool "$@"; }'
   fi
 fi
 `)
 }
 
 func fishInit(shimDir string) string {
-	return `# Generated by tokenward. Remove with: tokenward teardown
+	return `# Generated by ocluso. Remove with: ocluso teardown
 if not contains -- ` + shQuote(shimDir) + ` $PATH
     set -gx PATH ` + shQuote(shimDir) + ` $PATH
 end

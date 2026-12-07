@@ -1,8 +1,8 @@
 // Package rcscan finds tokens exported in shell startup files. Such exports
 // leak into every process the shell starts - including every AI agent
 // session. Scanning only reports. Lines are removed only by an explicit
-// `tokenward cleanup` (see remove.go), and only when a line still holds
-// exactly the value tokenward has stored.
+// `ocluso cleanup` (see remove.go), and only when a line still holds
+// exactly the value ocluso has stored.
 package rcscan
 
 import (
@@ -93,11 +93,11 @@ func scanFiles(home string, files []string) (out []Finding, read []string) {
 			ln++
 			line := sc.Text()
 			// Our own shell integration block contains no secrets.
-			if strings.Contains(line, ">>> tokenward >>>") {
+			if strings.Contains(line, ">>> ocluso >>>") {
 				inBlock = true
 			}
 			if inBlock {
-				if strings.Contains(line, "<<< tokenward <<<") {
+				if strings.Contains(line, "<<< ocluso <<<") {
 					inBlock = false
 				}
 				continue

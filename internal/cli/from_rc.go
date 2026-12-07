@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/rcscan"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/rcscan"
 )
 
 // valueFromRC returns the value assigned at FILE:LINE, for `add --from-rc`.
@@ -16,11 +16,11 @@ import (
 func valueFromRC(ref string) (string, error) {
 	i := strings.LastIndexByte(ref, ':')
 	if i < 0 {
-		return "", usagef("--from-rc expects FILE:LINE as shown by `tokenward scan-rc`")
+		return "", usagef("--from-rc expects FILE:LINE as shown by `ocluso scan-rc`")
 	}
 	line, err := strconv.Atoi(ref[i+1:])
 	if err != nil {
-		return "", usagef("--from-rc expects FILE:LINE as shown by `tokenward scan-rc`")
+		return "", usagef("--from-rc expects FILE:LINE as shown by `ocluso scan-rc`")
 	}
 	for _, f := range rcscan.Scan(config.Home()) {
 		if f.File != filepath.Clean(ref[:i]) || f.Line != line {
@@ -31,9 +31,9 @@ func valueFromRC(ref string) (string, error) {
 		}
 		// The scanner is not a shell: refuse anything a shell would treat specially.
 		if f.Trailing || strings.ContainsAny(f.Value, " \t$\\'\"`;&|<>()") {
-			return "", fmt.Errorf("the value of %s uses shell syntax tokenward can't import; add it by hand", f.Name)
+			return "", fmt.Errorf("the value of %s uses shell syntax ocluso can't import; add it by hand", f.Name)
 		}
 		return f.Value, nil
 	}
-	return "", fmt.Errorf("no exported token at %s; the file may have changed (run `tokenward scan-rc`)", ref)
+	return "", fmt.Errorf("no exported token at %s; the file may have changed (run `ocluso scan-rc`)", ref)
 }

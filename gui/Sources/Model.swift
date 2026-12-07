@@ -28,7 +28,7 @@ struct HealthReport: Codable, Hashable {
     var rotation_in_days: Int?
 }
 
-/// Mirrors `tokenward list --json`. Metadata only: there is no value field.
+/// Mirrors `ocluso list --json`. Metadata only: there is no value field.
 struct Token: Codable, Identifiable, Hashable {
     var id: String { name }
     var name: String
@@ -94,7 +94,7 @@ struct Token: Codable, Identifiable, Hashable {
 
 struct ListResponse: Codable { var tokens: [Token] }
 
-/// Mirrors `tokenward check --json`.
+/// Mirrors `ocluso check --json`.
 struct CheckResponse: Codable {
     struct Outcome: Codable {
         var status: String // valid | invalid | error | skipped
@@ -145,7 +145,7 @@ struct CheckResponse: Codable {
     }
 }
 
-/// One line of `tokenward log --json` (never contains a value).
+/// One line of `ocluso log --json` (never contains a value).
 struct AuditEntry: Codable, Identifiable, Hashable {
     var id: String { "\(baseID)-\(seq)" }
     private var baseID: String { "\(time.timeIntervalSince1970)-\(pid ?? 0)-\(event)-\(entryID ?? "")-\((tokens ?? []).joined(separator: ","))" }
@@ -197,7 +197,7 @@ struct AuditEntry: Codable, Identifiable, Hashable {
 
 struct LogResponse: Codable { var entries: [AuditEntry] }
 
-/// Mirrors `tokenward scan-rc --json --no-compare`: a token exported in a shell file.
+/// Mirrors `ocluso scan-rc --json --no-compare`: a token exported in a shell file.
 struct RCFinding: Codable, Identifiable, Hashable {
     var id: String { location }
     var file: String
@@ -211,7 +211,7 @@ struct RCFinding: Codable, Identifiable, Hashable {
 
 struct RCResponse: Codable { var findings: [RCFinding] }
 
-/// Mirrors `tokenward cleanup --json` for shell-file lines (never contains a value).
+/// Mirrors `ocluso cleanup --json` for shell-file lines (never contains a value).
 struct CleanupResponse: Codable {
     struct Line: Codable {
         var name: String
@@ -225,7 +225,7 @@ struct CleanupResponse: Codable {
     var rc: [Line]
 }
 
-/// Mirrors `tokenward providers --json`.
+/// Mirrors `ocluso providers --json`.
 struct ProviderInfo: Codable, Identifiable, Hashable {
     var id: String { name }
     var name: String
@@ -237,7 +237,7 @@ struct ProviderInfo: Codable, Identifiable, Hashable {
 
 struct ProvidersResponse: Codable { var providers: [ProviderInfo] }
 
-/// Mirrors `tokenward aws-profiles --json`.
+/// Mirrors `ocluso aws-profiles --json`.
 struct AWSProfile: Codable, Identifiable, Hashable {
     var id: String { name }
     var name: String
@@ -248,7 +248,7 @@ struct AWSProfile: Codable, Identifiable, Hashable {
 
 struct AWSProfilesResponse: Codable { var profiles: [AWSProfile] }
 
-/// Mirrors `tokenward import --json` (never contains a value).
+/// Mirrors `ocluso import --json` (never contains a value).
 struct ImportResponse: Codable {
     struct Item: Codable, Identifiable {
         var id: String { "\(file):\(line):\(name)" }
@@ -262,7 +262,7 @@ struct ImportResponse: Codable {
     var items: [Item]
 }
 
-/// Mirrors `tokenward backend --json`.
+/// Mirrors `ocluso backend --json`.
 struct BackendResponse: Codable { var `default`: String }
 
 /// What the main window shows.
@@ -284,7 +284,7 @@ enum SheetKind: Identifiable {
 }
 
 enum Agents {
-    /// The agents `tokenward setup` connects.
+    /// The agents `ocluso setup` connects.
     static let known = ["claude-code", "codex", "cursor"]
     static func label(_ name: String) -> String {
         switch name {
@@ -340,7 +340,7 @@ enum LoadState: Equatable {
     var problem: String? {
         switch self {
         case .loading, .loaded: return nil
-        case .cliMissing: return "The tokenward command-line tool was not found, so this list may be out of date."
+        case .cliMissing: return "The ocluso command-line tool was not found, so this list may be out of date."
         case .failed(let m): return "Could not refresh tokens: \(m)"
         }
     }
@@ -491,7 +491,7 @@ final class TokenStore: ObservableObject {
             loadState = .loaded
             notifyTransitions()
         } catch {
-            loadState = .failed("unexpected output from the tokenward CLI (\(error.localizedDescription))")
+            loadState = .failed("unexpected output from the ocluso CLI (\(error.localizedDescription))")
         }
         if let day = await log(["--since", "24h", "-n", "0"]), day != activity { activity = day; activityRevision += 1 }
     }
@@ -717,14 +717,14 @@ enum Clipboard {
         if onePassword {
             guard let op = opPath else { return .failure(Failure(message: "1Password CLI (op) not found.")) }
             // 1Password asks for Touch ID / your password if needed.
-            let r = await CLI.run(["item", "get", "tokenward.\(name)", "--format", "json", "--reveal"], executable: op)
+            let r = await CLI.run(["item", "get", "ocluso.\(name)", "--format", "json", "--reveal"], executable: op)
             guard r.ok, let obj = try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8)) as? [String: Any],
                   let fields = obj["fields"] as? [[String: Any]],
                   let v = fields.first(where: { ($0["id"] as? String) == "credential" })?["value"] as? String
             else { return .failure(Failure(message: "Could not read \(name) from 1Password.")) }
             value = v
         } else {
-            let r = await CLI.run(["find-generic-password", "-s", "tokenward", "-a", name, "-w"], executable: "/usr/bin/security")
+            let r = await CLI.run(["find-generic-password", "-s", "ocluso", "-a", name, "-w"], executable: "/usr/bin/security")
             guard r.ok else { return .failure(Failure(message: "Could not read \(name) from the Keychain.")) }
             value = r.stdout
             if value.hasSuffix("\n") { value.removeLast() }
@@ -758,7 +758,7 @@ enum Clipboard {
     private static var markerPath: String {
         let env = ProcessInfo.processInfo.environment.filter { !$0.value.isEmpty }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return (env["TOKENWARD_HOME"] ?? (env["XDG_CONFIG_HOME"] ?? "\(home)/.config") + "/tokenward") + "/clipboard.json"
+        return (env["OCLUSO_HOME"] ?? (env["XDG_CONFIG_HOME"] ?? "\(home)/.config") + "/ocluso") + "/clipboard.json"
     }
 
     /// Tells the agent guard that a token is on the clipboard (no value stored).

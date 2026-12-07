@@ -1,7 +1,7 @@
-// Package project reads .tokenward.toml: the token NAMES a repository needs.
+// Package project reads .ocluso.toml: the token NAMES a repository needs.
 // The file never contains values and is meant to be committed.
 //
-//	# .tokenward.toml
+//	# .ocluso.toml
 //	tokens   = ["GITHUB_TOKEN", "OPENAI_API_KEY"]
 //	commands = ["tofu", "terraform"]   # optional: limit shim injection to these
 //
@@ -9,7 +9,7 @@
 //	GH_TOKEN = "GITHUB_TOKEN"
 //
 // Only this TOML subset is supported (strings, string arrays, one [env] table),
-// which keeps tokenward dependency-free.
+// which keeps ocluso dependency-free.
 package project
 
 import (
@@ -26,7 +26,7 @@ import (
 )
 
 // FileName is the per-repository declaration file.
-const FileName = ".tokenward.toml"
+const FileName = ".ocluso.toml"
 
 // Project is a parsed declaration.
 type Project struct {
@@ -217,10 +217,10 @@ func (p *Project) TokenNames() []string {
 func Render(tokens, commands []string) string {
 	var b strings.Builder
 	b.WriteString("# Tokens this repository needs. NAMES ONLY - values live in each\n")
-	b.WriteString("# developer's OS keychain via tokenward. Safe to commit.\n")
-	b.WriteString("#   tokenward add NAME          # store a value once per machine\n")
-	b.WriteString("#   tokenward trust             # approve this file once per machine (nothing is injected before that)\n")
-	b.WriteString("#   tokenward project check     # verify everything is present & healthy\n")
+	b.WriteString("# developer's OS keychain via ocluso. Safe to commit.\n")
+	b.WriteString("#   ocluso add NAME          # store a value once per machine\n")
+	b.WriteString("#   ocluso trust             # approve this file once per machine (nothing is injected before that)\n")
+	b.WriteString("#   ocluso project check     # verify everything is present & healthy\n")
 	b.WriteString("tokens = " + renderArray(tokens) + "\n")
 	if len(commands) > 0 {
 		b.WriteString("commands = " + renderArray(commands) + "\n")

@@ -1,5 +1,5 @@
 // Package keyring stores token values in the operating system's secure
-// storage. It is the ONLY place in tokenward that persists a value.
+// storage. It is the ONLY place in ocluso that persists a value.
 //
 //   - macOS: the login Keychain, via /usr/bin/security. Values are passed on
 //     stdin (hex-encoded, using `security -i`), never on argv, so they are not
@@ -51,7 +51,7 @@ func register(name string, f func(service string) (Backend, error)) {
 	extraBackends[name] = f
 }
 
-// Available lists backend names usable via $TOKENWARD_KEYRING.
+// Available lists backend names usable via $OCLUSO_KEYRING.
 func Available() []string {
 	names := []string{"macos-keychain", "secret-service", OnePasswordName}
 	extraMu.Lock()
@@ -66,9 +66,9 @@ func Available() []string {
 // OnePasswordName is the backend name for 1Password.
 const OnePasswordName = "1password"
 
-// PlatformDefault is the OS store name ($TOKENWARD_KEYRING overrides).
+// PlatformDefault is the OS store name ($OCLUSO_KEYRING overrides).
 func PlatformDefault() string {
-	if n := os.Getenv("TOKENWARD_KEYRING"); n != "" {
+	if n := os.Getenv("OCLUSO_KEYRING"); n != "" {
 		return n
 	}
 	switch runtime.GOOS {
@@ -102,6 +102,17 @@ func OpenNamed(name, service, opVault string) (Backend, error) {
 		return f(service)
 	}
 	return nil, fmt.Errorf("unknown keyring backend %q (available: %v)", name, Available())
+}
+
+// LegacyService is the keychain service used before the rename to ocluso.
+const LegacyService = "tokenward"
+
+// OpenLegacy opens the items stored under the old name.
+func OpenLegacy(name, opVault string) (Backend, error) {
+	if name == OnePasswordName {
+		return &onePassword{vault: opVault, prefix: LegacyService + "."}, nil
+	}
+	return OpenNamed(name, LegacyService, opVault)
 }
 
 // Memory is an in-process backend for unit tests.

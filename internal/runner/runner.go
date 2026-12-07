@@ -5,7 +5,7 @@
 // Two modes:
 //   - PTY mode (stdin and stdout are terminals): the child gets a real
 //     pseudo-terminal so prompts, colours, line editing and hidden password
-//     input behave exactly as without tokenward. Output passes through the
+//     input behave exactly as without ocluso. Output passes through the
 //     masking writer, which forwards prompts immediately.
 //   - Pipe mode (agents, CI, redirects): stdin is inherited directly; stdout
 //     and stderr are separate pipes, each masked.
@@ -26,7 +26,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/oladipupo/tokenward/internal/redact"
+	"github.com/oladipupo/ocluso/internal/redact"
 	"golang.org/x/term"
 )
 
@@ -44,8 +44,8 @@ type Options struct {
 	Idle           time.Duration // redactor idle flush (tests)
 }
 
-// ActiveEnv marks processes running under tokenward (used to avoid nested PTYs).
-const ActiveEnv = "TOKENWARD_ACTIVE"
+// ActiveEnv marks processes running under ocluso (used to avoid nested PTYs).
+const ActiveEnv = "OCLUSO_ACTIVE"
 
 // LookPath resolves name on PATH, skipping exclude (the shim directory).
 func LookPath(name, exclude string) (string, error) {
@@ -315,12 +315,12 @@ func CaptureContext(ctx context.Context, argv []string, env map[string]string, s
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		<-done
 		mw.Close()
-		return lw.String() + "\n[tokenward: timed out]", 124, nil
+		return lw.String() + "\n[ocluso: timed out]", 124, nil
 	case <-ctx.Done():
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		<-done
 		mw.Close()
-		return lw.String() + "\n[tokenward: cancelled]", 130, nil
+		return lw.String() + "\n[ocluso: cancelled]", 130, nil
 	}
 	mw.Close()
 	code, err := exitCode(werr, cmd.ProcessState)
@@ -353,7 +353,7 @@ func (l *limitWriter) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.truncated {
-		return l.b.String() + "\n[tokenward: output truncated]"
+		return l.b.String() + "\n[ocluso: output truncated]"
 	}
 	return l.b.String()
 }

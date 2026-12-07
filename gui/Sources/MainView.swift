@@ -234,7 +234,7 @@ struct Overview: View {
                 VStack(spacing: 24) {
                     VStack(spacing: 8) {
                         Image(systemName: "key.horizontal").font(.system(size: 44)).foregroundStyle(.secondary).accessibilityHidden(true)
-                        Text("Welcome to TokenWard").font(.largeTitle.weight(.bold))
+                        Text("Welcome to Ocluso").font(.largeTitle.weight(.bold))
                         Text("Store an API token once. Commands like tofu and gh will get it automatically, and AI agents can use it without seeing it.")
                             .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
                     }
@@ -389,7 +389,7 @@ struct LoadStateView: View {
             ContentUnavailableView {
                 Label("Command-line tool not found", systemImage: "terminal")
             } description: {
-                Text("TokenWard needs the tokenward command-line tool. Your stored tokens are not affected. Run ./install.sh from the tokenward repository, then try again.\n\nLooked in:\n\(CLI.installPaths.joined(separator: "\n"))")
+                Text("Ocluso needs the ocluso command-line tool. Your stored tokens are not affected. Run ./install.sh from the ocluso repository, then try again.\n\nLooked in:\n\(CLI.installPaths.joined(separator: "\n"))")
                     .textSelection(.enabled)
             } actions: { retry }
         case .failed(let message):
@@ -455,7 +455,7 @@ struct TokenDetail: View {
                             ForEach(cmds.prefix(3), id: \.self) { CommandSnippet(command: example(for: $0)) }
                         }
                         Text("Anything else:").font(.callout).foregroundStyle(.secondary)
-                        CommandSnippet(command: "tokenward run -t \(t.name) -- <command>")
+                        CommandSnippet(command: "ocluso run -t \(t.name) -- <command>")
                     }
                 }
                 Card(title: "Recent activity", symbol: "list.bullet.rectangle.portrait") {
@@ -607,7 +607,7 @@ struct TokenDetail: View {
                 }
                 HStack(alignment: .firstTextBaseline) {
                     Text("Auto for").frame(width: 70, alignment: .leading).foregroundStyle(.secondary)
-                    ChipRow(items: t.commands ?? [], mono: true, tint: .accentColor, empty: "Only via tokenward run")
+                    ChipRow(items: t.commands ?? [], mono: true, tint: .accentColor, empty: "Only via ocluso run")
                 }
                 HStack(alignment: .firstTextBaseline) {
                     Text("Agents").frame(width: 70, alignment: .leading).foregroundStyle(.secondary)

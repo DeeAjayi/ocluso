@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
-// Level follows Nagios plugin conventions, so `tokenward check` exit codes
+// Level follows Nagios plugin conventions, so `ocluso check` exit codes
 // are directly usable from cron/monitoring: 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN.
 type Level int
 
@@ -124,7 +124,7 @@ func Evaluate(t *store.Token, now time.Time, warnDays int) Report {
 		if r.Status == "ok" {
 			r.Status = "unchecked"
 		}
-		r.Reasons = append(r.Reasons, "never checked (run `tokenward check`)")
+		r.Reasons = append(r.Reasons, "never checked (run `ocluso check`)")
 	}
 	return r
 }

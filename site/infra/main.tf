@@ -1,9 +1,9 @@
-# Private S3 bucket + CloudFront (Origin Access Control) for the tokenward landing page.
+# Private S3 bucket + CloudFront (Origin Access Control) for the ocluso landing page.
 #
 #   tofu init
-#   tofu apply -var bucket_name=tokenward-site-example
+#   tofu apply -var bucket_name=ocluso-site-example
 #   # optional custom domain (ACM cert in us-east-1, already issued):
-#   tofu apply -var bucket_name=... -var domain_name=tokenward.example.com -var acm_certificate_arn=arn:aws:acm:us-east-1:...
+#   tofu apply -var bucket_name=... -var domain_name=ocluso.example.com -var acm_certificate_arn=arn:aws:acm:us-east-1:...
 #   BUCKET=$(tofu output -raw bucket) DISTRIBUTION_ID=$(tofu output -raw distribution_id) ../deploy.sh
 #
 # Works with OpenTofu >= 1.6 and Terraform >= 1.5. Keep state somewhere safe (add a backend block).
@@ -30,7 +30,7 @@ variable "bucket_name" {
 }
 
 variable "domain_name" {
-  description = "Optional custom domain, e.g. tokenward.example.com. Requires acm_certificate_arn."
+  description = "Optional custom domain, e.g. ocluso.example.com. Requires acm_certificate_arn."
   type        = string
   default     = ""
 }
@@ -92,7 +92,7 @@ data "aws_cloudfront_response_headers_policy" "security" {
 
 resource "aws_cloudfront_origin_access_control" "site" {
   name                              = "${var.bucket_name}-oac"
-  description                       = "tokenward landing page"
+  description                       = "ocluso landing page"
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
@@ -102,7 +102,7 @@ resource "aws_cloudfront_distribution" "site" {
   enabled             = true
   is_ipv6_enabled     = true
   http_version        = "http2and3"
-  comment             = "tokenward landing page"
+  comment             = "ocluso landing page"
   default_root_object = "index.html"
   price_class         = "PriceClass_100"
   aliases             = local.custom_domain ? [var.domain_name] : []

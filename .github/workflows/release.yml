@@ -27,11 +27,11 @@ jobs:
           mkdir -p dist
           for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
             os=${target%/*}; arch=${target#*/}
-            name="tokenward_${VERSION#v}_${os}_${arch}"
+            name="ocluso_${VERSION#v}_${os}_${arch}"
             mkdir -p "dist/$name"
             GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
-              -ldflags "-s -w -X github.com/oladipupo/tokenward/internal/cli.Version=$VERSION" \
-              -o "dist/$name/tokenward" ./cmd/tokenward
+              -ldflags "-s -w -X github.com/oladipupo/ocluso/internal/cli.Version=$VERSION" \
+              -o "dist/$name/ocluso" ./cmd/ocluso
             cp LICENSE NOTICE README.md SECURITY.md "dist/$name/"
             tar -C dist -czf "dist/$name.tar.gz" "$name"
           done

@@ -6,12 +6,12 @@ import (
 	"os"
 )
 
-const usage = `tokenward - keep API tokens in the OS keychain; let you and your AI agents USE them, never READ them.
+const usage = `ocluso - keep API tokens in the OS keychain; let you and your AI agents USE them, never READ them.
 
 Tokens
   add NAME [opts]          store a token (hidden prompt, piped stdin, or --from-env[=VAR])
       --env VAR              env var name(s) to inject as (default: NAME uppercased)
-      --provider P           usually detected; list them with: tokenward providers
+      --provider P           usually detected; list them with: ocluso providers
       --for tofu,gh          inject automatically when these commands run (via shims)
       --expires DATE|30d     record an expiry (providers/JWTs fill this on check)
       --rotate-every 90d     rotation policy;  --warn 14d   warning window
@@ -35,6 +35,7 @@ Storage (values live ONLY here)
   backend set 1password [--vault NAME]   store NEW tokens in 1Password (Touch ID-gated)
   backend set keychain     back to the OS keychain
   migrate --to 1password|keychain [NAME...] [--keep-old]   move existing tokens (verified)
+  migrate --from-tokenward [--remove-old]   copy everything stored under the old name
   add NAME --store 1password   per-token choice
   check [NAME...] [--json] [--quiet]   test tokens against providers (exit 0/1/2/3 = ok/warn/crit/unknown)
 
@@ -49,8 +50,8 @@ Env var mapping (which secret becomes which variable)
   unmap NAME VAR [--for CMD]    remove a mapping
   add/edit NAME --env VAR,... --command-env gh=GH_TOKEN,...   set them all at once
   copy NAME                copy to clipboard (humans only; auto-clears after 30s)
-  project init NAME...     write .tokenward.toml (names only) | project check | project show
-  trust [DIR] [--yes]      approve a repo's .tokenward.toml on this machine; until then nothing
+  project init NAME...     write .ocluso.toml (names only) | project check | project show
+  trust [DIR] [--yes]      approve a repo's .ocluso.toml on this machine; until then nothing
                            it declares is injected, and a changed file must be approved again
   trust --list [--json]    approved files  |  untrust [DIR]   withdraw an approval
   shims [list|sync|add CMD|rm CMD]   commands that get tokens automatically
@@ -63,7 +64,7 @@ Agents & shell
   setup --status           what is integrated
   scan-rc                  report tokens exported in shell rc files (never edits them)
   cleanup [FILE:LINE...] [--dry-run] [--yes] [--json]
-                           remove shell-file lines and history entries whose value tokenward
+                           remove shell-file lines and history entries whose value ocluso
                            already stores; list programs that still hold them (humans only)
 
 Audit
@@ -95,7 +96,7 @@ func (a *App) Run(argv []string) int {
 		fmt.Fprint(a.Stdout, usage)
 		return exitOK
 	case "version", "--version":
-		fmt.Fprintf(a.Stdout, "tokenward %s\n", Version)
+		fmt.Fprintf(a.Stdout, "ocluso %s\n", Version)
 		return exitOK
 	case "add":
 		err = a.cmdAdd(rest)
@@ -162,7 +163,7 @@ func (a *App) Run(argv []string) int {
 	case "get", "show", "reveal", "print", "export", "cat", "value", "env", "read":
 		err = a.refuseReveal(cmd)
 	default:
-		fmt.Fprintf(a.Stderr, "tokenward: unknown command %q\n\n%s", cmd, usage)
+		fmt.Fprintf(a.Stderr, "ocluso: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage
 	}
 	if err != nil {
@@ -175,10 +176,10 @@ func (a *App) Run(argv []string) int {
 			}
 			return ee.code
 		case errors.As(err, &ue):
-			fmt.Fprintln(a.Stderr, "tokenward: "+ue.msg)
+			fmt.Fprintln(a.Stderr, "ocluso: "+ue.msg)
 			return exitUsage
 		}
-		fmt.Fprintln(a.Stderr, "tokenward: "+err.Error())
+		fmt.Fprintln(a.Stderr, "ocluso: "+err.Error())
 		if code > 0 {
 			return code
 		}

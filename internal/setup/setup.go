@@ -1,4 +1,4 @@
-// Package setup integrates tokenward with the user's shell and AI agents, and
+// Package setup integrates ocluso with the user's shell and AI agents, and
 // undoes that integration.
 //
 // Guarantees:
@@ -8,8 +8,8 @@
 //     order preserved; text files get a clearly marked block.
 //   - Idempotent: planning again after applying yields no changes.
 //   - Reversible with one command (teardown). If a file is unchanged since
-//     tokenward wrote it, the original bytes are restored exactly; otherwise
-//     only tokenward's block/keys are removed, keeping the user's later edits.
+//     ocluso wrote it, the original bytes are restored exactly; otherwise
+//     only ocluso's block/keys are removed, keeping the user's later edits.
 package setup
 
 import (
@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/rcscan"
+	"github.com/oladipupo/ocluso/internal/rcscan"
 )
 
 // Components that can be set up.
@@ -34,8 +34,8 @@ var Components = []string{"shell", "claude", "codex", "cursor"}
 // Options for planning.
 type Options struct {
 	Home      string
-	ConfigDir string // tokenward config dir (holds manifest, init script, backups)
-	Bin       string // absolute path of the tokenward binary to reference
+	ConfigDir string // ocluso config dir (holds manifest, init script, backups)
+	Bin       string // absolute path of the ocluso binary to reference
 	Shell     string // $SHELL
 	Only      []string
 	Now       time.Time
@@ -73,7 +73,7 @@ type Change struct {
 	Diff      string `json:"diff"`
 	Note      string `json:"note,omitempty"`
 	// For the one-line summary: the path as the user knows it (~/…), what
-	// tokenward keeps in this file, and how many lines the change adds/removes.
+	// ocluso keeps in this file, and how many lines the change adds/removes.
 	Display string `json:"display_path"`
 	What    string `json:"what"`
 	Added   int    `json:"added"`
@@ -98,13 +98,13 @@ func (o Options) describe(ch *Change, t target) {
 	}
 }
 
-// what says, in a few words, what tokenward keeps in the file.
+// what says, in a few words, what ocluso keeps in the file.
 func (t target) what() string {
 	base := filepath.Base(t.path)
 	switch t.kind {
 	case "owned":
 		if base == "SKILL.md" {
-			return "tokenward skill for Claude Code"
+			return "ocluso skill for Claude Code"
 		}
 		return "shell integration script (shims on PATH, agent guards)"
 	case "block-sh":
@@ -121,7 +121,7 @@ func (t target) what() string {
 	case "json-cursor-hooks":
 		return "guard hook"
 	}
-	return "tokenward configuration"
+	return "ocluso configuration"
 }
 
 func sha(s string) string {
@@ -184,7 +184,7 @@ func (o Options) wanted() map[string]bool {
 	return Detected(o)
 }
 
-// target is one file tokenward manages.
+// target is one file ocluso manages.
 type target struct {
 	component string
 	path      string
@@ -220,14 +220,14 @@ func (o Options) targets(component string) []target {
 			ts = append(ts, target{component, rc, "block-sh", "", rcBlock(o.initPath()), ""})
 		}
 		if filepath.Base(o.Shell) == "fish" {
-			ts = append(ts, target{component, H(".config", "fish", "conf.d", "tokenward.fish"), "owned", fishInit(o.shimDir()), "", ""})
+			ts = append(ts, target{component, H(".config", "fish", "conf.d", "ocluso.fish"), "owned", fishInit(o.shimDir()), "", ""})
 		}
 		return ts
 	case "claude":
 		ts := []target{
 			{component, H(".claude", "CLAUDE.md"), "block-md", "", agentInstructions, ""},
 			{component, H(".claude", "settings.json"), "json-claude-settings", "", "", ""},
-			{component, H(".claude", "skills", "tokenward", "SKILL.md"), "owned", skillMD, "", ""},
+			{component, H(".claude", "skills", "ocluso", "SKILL.md"), "owned", skillMD, "", ""},
 		}
 		if _, ok, _ := readFile(H(".claude.json")); ok {
 			ts = append(ts, target{component, H(".claude.json"), "json-mcp", "", "", "claude-code"})
@@ -250,10 +250,10 @@ func (o Options) targets(component string) []target {
 
 func codexTOML(bin string) string {
 	b, _ := json.Marshal(bin)
-	return "[mcp_servers.tokenward]\ncommand = " + string(b) + "\nargs = [\"mcp\"]\nenv = { TOKENWARD_AGENT = \"codex\" }"
+	return "[mcp_servers.ocluso]\ncommand = " + string(b) + "\nargs = [\"mcp\"]\nenv = { OCLUSO_AGENT = \"codex\" }"
 }
 
-// PlanSetup computes the changes `tokenward setup` would make.
+// PlanSetup computes the changes `ocluso setup` would make.
 func PlanSetup(o Options) ([]Change, error) {
 	man, err := LoadManifest(o)
 	if err != nil {
@@ -332,13 +332,13 @@ func (o Options) applyTarget(t target, before string, existed bool, rec *FileRec
 		if t.kind == "block-md" {
 			m = mdMarkers
 		}
-		if t.component == "codex" && strings.Contains(before, "[mcp_servers.tokenward]") {
+		if t.component == "codex" && strings.Contains(before, "[mcp_servers.ocluso]") {
 			if s, _ := findBlock(before, m); s < 0 {
-				return before, "an [mcp_servers.tokenward] entry already exists; left unchanged", nil
+				return before, "an [mcp_servers.ocluso] entry already exists; left unchanged", nil
 			}
 		}
 		after, sep := upsertBlock(before, m, t.body)
-		if sep != "" || rec.Sep == "" && !strings.Contains(before, "tokenward >>>") {
+		if sep != "" || rec.Sep == "" && !strings.Contains(before, "ocluso >>>") {
 			rec.Sep = sep
 		}
 		return after, "", nil
@@ -369,7 +369,7 @@ func (o Options) applyTarget(t target, before string, existed bool, rec *FileRec
 	return d.src, note, nil
 }
 
-// PlanTeardown computes the changes `tokenward teardown` would make.
+// PlanTeardown computes the changes `ocluso teardown` would make.
 func PlanTeardown(o Options) ([]Change, error) {
 	man, err := LoadManifest(o)
 	if err != nil {
@@ -443,7 +443,7 @@ func PlanTeardown(o Options) ([]Change, error) {
 	return changes, nil
 }
 
-// revertTarget returns the content after removing tokenward's changes.
+// revertTarget returns the content after removing ocluso's changes.
 func (o Options) revertTarget(t target, rec *FileRecord, before string) (after string, del bool, action string, err error) {
 	if rec != nil && sha(before) == rec.AfterSHA {
 		if rec.Created {
@@ -459,7 +459,7 @@ func (o Options) revertTarget(t target, rec *FileRecord, before string) (after s
 	switch t.kind {
 	case "owned":
 		// only delete owned files that are recognisably ours
-		if strings.Contains(before, "tokenward") {
+		if strings.Contains(before, "ocluso") {
 			return "", true, "delete", nil
 		}
 		return before, false, "", nil
@@ -524,9 +524,9 @@ func Apply(o Options, changes []Change, isSetup bool) error {
 	for _, c := range changes {
 		if isSetup {
 			if c.existed && c.rec.Backup == "" && !c.rec.Created {
-				// Back up the pre-tokenward content (only if it has none of our changes).
-				if !strings.Contains(c.before, "tokenward >>>") && !strings.Contains(c.before, " hook claude-") &&
-					!strings.Contains(c.before, " hook codex-") && !strings.Contains(c.before, " hook cursor-") && !strings.Contains(c.before, `"tokenward"`) {
+				// Back up the pre-ocluso content (only if it has none of our changes).
+				if !strings.Contains(c.before, "ocluso >>>") && !strings.Contains(c.before, " hook claude-") &&
+					!strings.Contains(c.before, " hook codex-") && !strings.Contains(c.before, " hook cursor-") && !strings.Contains(c.before, `"ocluso"`) {
 					bp := filepath.Join(o.ConfigDir, "backups", stamp, strings.TrimPrefix(strings.ReplaceAll(o.rel(c.Path), "/", "__"), "~__"))
 					if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
 						return err
@@ -553,7 +553,7 @@ func Apply(o Options, changes []Change, isSetup bool) error {
 					os.Remove(d) // only succeeds if empty
 				}
 				createdDirs = append(createdDirs, c.rec.CreatedDirs...)
-			} else if strings.HasSuffix(c.Path, filepath.Join("skills", "tokenward", "SKILL.md")) {
+			} else if strings.HasSuffix(c.Path, filepath.Join("skills", "ocluso", "SKILL.md")) {
 				os.Remove(filepath.Dir(c.Path))
 			}
 		} else if err := writeAtomic(c.Path, c.after, true); err != nil {
@@ -563,7 +563,7 @@ func Apply(o Options, changes []Change, isSetup bool) error {
 	}
 	if !isSetup {
 		os.Remove(filepath.Join(o.ConfigDir, "shell", "scrub"))
-		// Everything tokenward added is gone; the manifest goes too (backups stay).
+		// Everything ocluso added is gone; the manifest goes too (backups stay).
 		if err := os.Remove(o.manifestPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -591,7 +591,7 @@ func writeAtomic(path, content string, existed bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokenward-tmp-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".ocluso-tmp-*")
 	if err != nil {
 		return err
 	}
@@ -614,7 +614,7 @@ func writeAtomic(path, content string, existed bool) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// Status reports, per component, whether tokenward's integration is present.
+// Status reports, per component, whether ocluso's integration is present.
 func Status(o Options) map[string]string {
 	out := map[string]string{}
 	for _, comp := range Components {
@@ -629,11 +629,11 @@ func Status(o Options) map[string]string {
 			case "owned":
 				installed++
 			case "block-sh", "block-md":
-				if strings.Contains(c, "tokenward >>>") {
+				if strings.Contains(c, "ocluso >>>") {
 					installed++
 				}
 			default:
-				if strings.Contains(c, "tokenward") {
+				if strings.Contains(c, "ocluso") {
 					installed++
 				}
 			}
@@ -652,7 +652,7 @@ func Status(o Options) map[string]string {
 	return out
 }
 
-// keySet tracks JSON key paths tokenward created.
+// keySet tracks JSON key paths ocluso created.
 type keySet struct{ m map[string]bool }
 
 func newKeySet(l []string) *keySet {
@@ -668,7 +668,7 @@ func (k *keySet) add(s string) {
 	}
 }
 
-// has: with no manifest (nil set) we assume tokenward created empty containers.
+// has: with no manifest (nil set) we assume ocluso created empty containers.
 func (k *keySet) has(s string) bool { return k == nil || k.m[s] }
 func (k *keySet) list() []string {
 	var out []string

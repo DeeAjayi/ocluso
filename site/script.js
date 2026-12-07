@@ -1,4 +1,4 @@
-/* tokenward landing page: copy-to-clipboard + terminal typing demo. No dependencies. */
+/* ocluso landing page: copy-to-clipboard + terminal typing demo. No dependencies. */
 (function () {
   'use strict';
 

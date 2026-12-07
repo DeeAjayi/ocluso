@@ -1,5 +1,5 @@
 // Command fakeop is a test stand-in for the 1Password CLI (`op`). It
-// implements the subset tokenward uses, stores items as JSON files in
+// implements the subset ocluso uses, stores items as JSON files in
 // $FAKE_OP_DIR, and appends every argv to $FAKE_OP_DIR/argv.log so tests
 // can assert that values never appear on a command line.
 package main

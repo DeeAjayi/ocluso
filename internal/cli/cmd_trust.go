@@ -9,14 +9,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/keyring"
-	"github.com/oladipupo/tokenward/internal/project"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/keyring"
+	"github.com/oladipupo/ocluso/internal/project"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
-// A repository's .tokenward.toml is a request, written by whoever wrote the
+// A repository's .ocluso.toml is a request, written by whoever wrote the
 // repository. projectGate is the answer: the declaration found for a
 // directory and whether the user has approved it on this machine.
 type projectGate struct {
@@ -45,7 +45,7 @@ func (a *App) lookupProject(dir string) (projectGate, error) {
 	}
 	tr, terr := project.LoadTrust(config.TrustedProjects())
 	if terr != nil {
-		a.eprintf("tokenward: warning: cannot read the trusted-projects list (%v); treating %s as untrusted\n", terr, project.FileName)
+		a.eprintf("ocluso: warning: cannot read the trusted-projects list (%v); treating %s as untrusted\n", terr, project.FileName)
 		return projectGate{proj: proj, state: project.TrustNone}, nil
 	}
 	return projectGate{proj: proj, state: tr.State(proj)}, nil
@@ -54,7 +54,7 @@ func (a *App) lookupProject(dir string) (projectGate, error) {
 // denyProject tells the user (or agent) that a declaration was ignored, and
 // records it. Called only when the declaration would have applied.
 func (a *App) denyProject(g projectGate, via, command, cwd string) {
-	a.eprintf("tokenward: %s\n", a.untrustedMsg(g))
+	a.eprintf("ocluso: %s\n", a.untrustedMsg(g))
 	a.audit(audit.Entry{Event: "denied", Via: via, Tokens: g.proj.TokenNames(), Command: command, Cwd: cwd,
 		Result: "project file not trusted (" + g.state + ")"})
 }
@@ -69,13 +69,13 @@ func (a *App) untrustedMsg(g projectGate) string {
 	}
 	names := g.proj.TokenNames()
 	requested := displayNames(names)
-	fix := "Review and allow it: tokenward trust"
+	fix := "Review and allow it: ocluso trust"
 	if a.Agent {
 		// The file's author chose these names, and this text goes into an
 		// agent's context: name only tokens the user really has.
 		f, _ := a.load()
 		requested = requestedForAgent(f, names)
-		fix = "Ask the user to run `tokenward trust` in " + project.Printable(filepath.Dir(g.proj.Path)) + " (agents cannot approve it)"
+		fix = "Ask the user to run `ocluso trust` in " + project.Printable(filepath.Dir(g.proj.Path)) + " (agents cannot approve it)"
 	}
 	return fmt.Sprintf("%s %s, so the tokens it requests (%s) were NOT injected. %s",
 		project.Printable(g.proj.Path), why, requested, fix)
@@ -132,11 +132,11 @@ func trustLine(g projectGate) string {
 	case project.TrustOK:
 		return "trusted on this machine"
 	case project.TrustChanged:
-		return "CHANGED since you trusted it: nothing it declares is injected until you run `tokenward trust` again"
+		return "CHANGED since you trusted it: nothing it declares is injected until you run `ocluso trust` again"
 	case project.TrustReplaced:
-		return "REPLACED: this directory is not the one you trusted at this path; nothing is injected until you run `tokenward trust` again"
+		return "REPLACED: this directory is not the one you trusted at this path; nothing is injected until you run `ocluso trust` again"
 	}
-	return "NOT TRUSTED: nothing it declares is injected until you run `tokenward trust`"
+	return "NOT TRUSTED: nothing it declares is injected until you run `ocluso trust`"
 }
 
 // describeRequest prints what a declaration asks for.
@@ -164,9 +164,9 @@ func (a *App) describeRequest(proj *project.Project, f *store.File) {
 		a.printf("  alias    $%s = %s\n", displayName(e), displayName(proj.Env[e]))
 	}
 	if len(proj.Commands) == 0 {
-		a.printf("  for      EVERY shimmed command run in this directory tree, and `tokenward run -- CMD`\n")
+		a.printf("  for      EVERY shimmed command run in this directory tree, and `ocluso run -- CMD`\n")
 	} else {
-		a.printf("  for      %s (and `tokenward run -- CMD`) in this directory tree\n", displayNames(proj.Commands))
+		a.printf("  for      %s (and `ocluso run -- CMD`) in this directory tree\n", displayNames(proj.Commands))
 	}
 	a.printf("Code in this repository that those commands run (build scripts, Terraform providers,\ntest hooks) will be able to use these tokens.\n")
 }
@@ -183,7 +183,7 @@ func (a *App) cmdTrust(in []string) error {
 		return err
 	}
 	if len(p.pos) > 1 {
-		return usagef("usage: tokenward trust [DIR] [--yes] | trust --list")
+		return usagef("usage: ocluso trust [DIR] [--yes] | trust --list")
 	}
 	dir := "."
 	if len(p.pos) == 1 {
@@ -235,7 +235,7 @@ func (a *App) cmdTrust(in []string) error {
 	}
 	a.audit(audit.Entry{Event: "trust", Via: "cli", Tokens: proj.TokenNames(), Cwd: filepath.Dir(proj.Path),
 		Result: "trusted " + project.FileName + " for " + scopeOf(proj.Commands)})
-	a.printf("Trusted. Undo with: tokenward untrust%s\n", dirArg(dir))
+	a.printf("Trusted. Undo with: ocluso untrust%s\n", dirArg(dir))
 	return nil
 }
 
@@ -262,7 +262,7 @@ func (a *App) cmdUntrust(in []string) error {
 		return err
 	}
 	if len(p.pos) > 1 {
-		return usagef("usage: tokenward untrust [DIR | PATH/TO/%s]", project.FileName)
+		return usagef("usage: ocluso untrust [DIR | PATH/TO/%s]", project.FileName)
 	}
 	target := "."
 	if len(p.pos) == 1 {
@@ -280,7 +280,7 @@ func (a *App) cmdUntrust(in []string) error {
 	}
 	if err := project.UpdateTrust(config.TrustedProjects(), func(tr *project.Trust) error {
 		if !tr.Revoke(path) {
-			return fmt.Errorf("%s is not in the trusted list (see `tokenward trust --list`)", printable(path))
+			return fmt.Errorf("%s is not in the trusted list (see `ocluso trust --list`)", printable(path))
 		}
 		return nil
 	}); err != nil {
@@ -323,7 +323,7 @@ func (a *App) trustList(asJSON bool) error {
 		return nil
 	}
 	if len(rows) == 0 {
-		a.printf("No trusted project files. Approve one with `tokenward trust` inside the repository.\n")
+		a.printf("No trusted project files. Approve one with `ocluso trust` inside the repository.\n")
 		return nil
 	}
 	for _, r := range rows {

@@ -30,15 +30,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/agent"
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/checks"
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/dialog"
-	"github.com/oladipupo/tokenward/internal/keyring"
-	"github.com/oladipupo/tokenward/internal/project"
-	"github.com/oladipupo/tokenward/internal/runner"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/agent"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/checks"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/dialog"
+	"github.com/oladipupo/ocluso/internal/keyring"
+	"github.com/oladipupo/ocluso/internal/project"
+	"github.com/oladipupo/ocluso/internal/runner"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 const mcpLatest = "2025-06-18"
@@ -183,7 +183,7 @@ func (s *mcpServer) handle(ctx context.Context, req rpcReq) (any, *rpcErr) {
 		return map[string]any{
 			"protocolVersion": pv,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]any{"name": "tokenward", "title": "tokenward", "version": Version},
+			"serverInfo":      map[string]any{"name": "ocluso", "title": "ocluso", "version": Version},
 			"instructions":    s.a.agentBriefing() + mcpInstructions,
 		}, nil
 	case "ping":
@@ -243,7 +243,7 @@ func (s *mcpServer) handle(ctx context.Context, req rpcReq) (any, *rpcErr) {
 const mcpInstructions = `
 Tools: list_tokens / check_tokens (inspect), run_command (use tokens; output masked),
 request_token / request_rotation (the USER types the value into a native dialog - you never see it),
-set_reminder (add or tighten expiry/rotation reminders), project_init (write names-only .tokenward.toml).
+set_reminder (add or tighten expiry/rotation reminders), project_init (write names-only .ocluso.toml).
 There is deliberately no tool that returns a value.
 `
 
@@ -272,7 +272,7 @@ func mcpTools() []map[string]any {
 		{
 			"name":         "list_tokens",
 			"title":        "List tokens",
-			"description":  "List API tokens managed by tokenward: names, env var names (incl. per-command), provider, store, bound commands, expiry, last rotation, last check and health. Never returns values. No network.",
+			"description":  "List API tokens managed by ocluso: names, env var names (incl. per-command), provider, store, bound commands, expiry, last rotation, last check and health. Never returns values. No network.",
 			"inputSchema":  schemaObj(map[string]any{}),
 			"outputSchema": schemaObj(map[string]any{"tokens": anyObjs, "worst": jstr("worst health level")}, "tokens"),
 			"annotations":  annotations("List tokens", true, false, true, false),
@@ -289,7 +289,7 @@ func mcpTools() []map[string]any {
 			"name":  "run_command",
 			"title": "Run a command with tokens",
 			"description": "Run a shell command with tokens injected as environment variables; output is masked so values never appear. " +
-				"If `tokens` is omitted, the repo's .tokenward.toml (in cwd) applies once the user has trusted it (`tokenward trust`, which only they can run), and shimmed commands get their bound tokens. " +
+				"If `tokens` is omitted, the repo's .ocluso.toml (in cwd) applies once the user has trusted it (`ocluso trust`, which only they can run), and shimmed commands get their bound tokens. " +
 				"Supports cancellation and progress notifications.",
 			"inputSchema": schemaObj(map[string]any{
 				"command":         jstr("Shell command (run with /bin/sh -c)"),
@@ -344,7 +344,7 @@ func mcpTools() []map[string]any {
 		{
 			"name":         "project_init",
 			"title":        "Declare a repo's tokens",
-			"description":  "Create or extend .tokenward.toml in a directory: the token NAMES the repo needs (never values; safe to commit). The file is a request: nothing in it is injected until the user runs `tokenward trust` in that directory.",
+			"description":  "Create or extend .ocluso.toml in a directory: the token NAMES the repo needs (never values; safe to commit). The file is a request: nothing in it is injected until the user runs `ocluso trust` in that directory.",
 			"inputSchema":  schemaObj(map[string]any{"dir": jstr("Repository directory (absolute)"), "tokens": jstrs("Token names"), "commands": jstrs("Optional: limit automatic injection to these commands")}, "dir", "tokens"),
 			"outputSchema": statusOut,
 			"annotations":  annotations("Declare a repo's tokens", false, false, true, false),
@@ -454,7 +454,7 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 		}
 		gate, perr := a.lookupProject(dir)
 		if perr != nil {
-			a.eprintf("tokenward: warning: %v\n", perr)
+			a.eprintf("ocluso: warning: %v\n", perr)
 		}
 		if proj := gate.trusted(); proj != nil {
 			names, aliases = proj.TokenNames(), proj.Env
@@ -470,7 +470,7 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 	}
 	// Shimmed commands inside the snippet still get their bound tokens.
 	r.env["PATH"] = config.ShimDir() + string(filepath.ListSeparator) + os.Getenv("PATH")
-	r.env["TOKENWARD_AGENT"] = a.AgentName
+	r.env["OCLUSO_AGENT"] = a.AgentName
 	timeout := 300 * time.Second
 	if args.Timeout > 0 {
 		timeout = time.Duration(min(args.Timeout, 3600)) * time.Second
@@ -616,12 +616,12 @@ func (s *mcpServer) requestToken(ctx context.Context, a *App, raw json.RawMessag
 	msg += "\nAgent's reason: " + dialog.Clean(args.Reason, 240) +
 		"\n\nPaste the value below. It goes straight into " + where + "; the agent never sees it. Cancel if you didn't expect this."
 	a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "add requested: " + dialog.Clean(args.Reason, 120)})
-	v, status := s.askUser(ctx, "add:"+t.Name, "tokenward: add "+t.Name, msg, "Store", progress)
+	v, status := s.askUser(ctx, "add:"+t.Name, "ocluso: add "+t.Name, msg, "Store", progress)
 	if status != "" {
 		a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "add " + status})
 		m := dialogOutcome[status]
 		if status == "unavailable" {
-			m = "no dialog available; ask the user to run `tokenward add " + t.Name + "` in a terminal"
+			m = "no dialog available; ask the user to run `ocluso add " + t.Name + "` in a terminal"
 		}
 		return requestStatus(status, t.Name, m)
 	}
@@ -672,7 +672,7 @@ func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMes
 		return requestStatus("not_found", args.Name, "no such token; use request_token")
 	}
 	if t.AWSProfile != "" {
-		return requestStatus("error", t.Name, "this is an AWS profile with nothing to rotate; ask the user to run: tokenward login "+t.Name)
+		return requestStatus("error", t.Name, "this is an AWS profile with nothing to rotate; ask the user to run: ocluso login "+t.Name)
 	}
 	where := checks.DefaultAPI(t.Provider)
 	if where == "" {
@@ -683,12 +683,12 @@ func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMes
 		a.agentLabel(), t.Name, strings.Join(t.Env, ", $"), t.LastRotated().Local().Format("2006-01-02"),
 		dialog.Clean(args.Reason, 240), where)
 	a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "rotation requested: " + dialog.Clean(args.Reason, 120)})
-	v, status := s.askUser(ctx, "rotate:"+t.Name, "tokenward: rotate "+t.Name, msg, "Rotate", progress)
+	v, status := s.askUser(ctx, "rotate:"+t.Name, "ocluso: rotate "+t.Name, msg, "Rotate", progress)
 	if status != "" {
 		a.audit(audit.Entry{Event: "request", Via: "mcp", Tokens: []string{t.Name}, Result: "rotation " + status})
 		m := dialogOutcome[status]
 		if status == "unavailable" {
-			m = "no dialog available; ask the user to run `tokenward rotate " + t.Name + "`"
+			m = "no dialog available; ask the user to run `ocluso rotate " + t.Name + "`"
 		}
 		return requestStatus(status, t.Name, m)
 	}
@@ -818,7 +818,7 @@ func (s *mcpServer) projectInit(a *App, raw json.RawMessage) (any, string, bool)
 	return requestStatus("ok", "", "created "+path+". "+needsTrust)
 }
 
-const needsTrust = "Ask the user to run `tokenward trust` in that directory: until they do, nothing in the file is injected."
+const needsTrust = "Ask the user to run `ocluso trust` in that directory: until they do, nothing in the file is injected."
 
 func contains(l []string, s string) bool {
 	for _, x := range l {

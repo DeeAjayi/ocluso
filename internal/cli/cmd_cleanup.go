@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/procscan"
-	"github.com/oladipupo/tokenward/internal/rcscan"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/procscan"
+	"github.com/oladipupo/ocluso/internal/rcscan"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // rcLine is one exported token found in a shell file and what cleanup does
@@ -34,7 +34,7 @@ type rcLine struct {
 type cleanupPlan struct {
 	RC      []rcLine            `json:"rc"`
 	History []rcscan.HistoryHit `json:"history"`
-	Backups int                 `json:"backups"` // tokenward's own copies of config files that hold a value
+	Backups int                 `json:"backups"` // ocluso's own copies of config files that hold a value
 	Running []procscan.Proc     `json:"running"`
 	Skipped []string            `json:"skipped"` // what could not be checked
 	Checked []string            `json:"checked"` // history files read; empty when only named lines were asked for
@@ -123,11 +123,11 @@ func (a *App) cmdCleanup(in []string) error {
 	doRC, doHistory, doBackups := remove > 0, len(plan.History) > 0, plan.Backups > 0
 	if !p.has("yes") && (doRC || doHistory || doBackups) {
 		if !a.stdinTTY() {
-			return errors.New("nothing changed: review with `tokenward cleanup --dry-run`, then re-run with --yes")
+			return errors.New("nothing changed: review with `ocluso cleanup --dry-run`, then re-run with --yes")
 		}
 		doRC = doRC && a.confirm(fmt.Sprintf("\nRemove %s from your shell files?", plural(remove, "value")))
 		doHistory = doHistory && a.confirm("\nDelete those history entries? This cannot be undone.")
-		doBackups = doBackups && !doRC && a.confirm("\nBlank the values in tokenward's setup backups?")
+		doBackups = doBackups && !doRC && a.confirm("\nBlank the values in ocluso's setup backups?")
 	}
 	// One file failing must not stop the rest.
 	var errs []error
@@ -159,11 +159,11 @@ func (a *App) cmdCleanup(in []string) error {
 		return errors.Join(append(errs, json.NewEncoder(a.Stdout).Encode(plan))...)
 	}
 	if n > 0 {
-		a.printf("Blanked the same values in %s tokenward kept from setup.\n", plural(n, "backup"))
+		a.printf("Blanked the same values in %s ocluso kept from setup.\n", plural(n, "backup"))
 	}
 	if rcDone > 0 {
-		if b, _ := os.ReadFile(config.ShellInit()); strings.Contains(string(b), "_tokenward_scrub") {
-			a.printf("zsh and bash terminals opened since your last `tokenward setup` drop the variables at their next prompt. Close the others.\n")
+		if b, _ := os.ReadFile(config.ShellInit()); strings.Contains(string(b), "_ocluso_scrub") {
+			a.printf("zsh and bash terminals opened since your last `ocluso setup` drop the variables at their next prompt. Close the others.\n")
 		} else {
 			a.printf("Terminals that are open now keep the variables until you close them.\n")
 		}
@@ -172,7 +172,7 @@ func (a *App) cmdCleanup(in []string) error {
 		a.printf("Open terminals can write their own history back when they close. Close them, then run this again to check.\n")
 	}
 	if rcDone+histDone > 0 {
-		a.printf("These values were in plain text. Replace each one at its provider, then: tokenward rotate NAME\n")
+		a.printf("These values were in plain text. Replace each one at its provider, then: ocluso rotate NAME\n")
 	}
 	return errors.Join(errs...)
 }
@@ -214,7 +214,7 @@ func planRC(f *store.File, stored map[string]string, refs []string) ([]rcLine, e
 	for _, r := range refs {
 		i := strings.LastIndexByte(r, ':')
 		if i < 0 {
-			return nil, usagef("usage: tokenward cleanup [FILE:LINE...] [--dry-run] [--yes] (FILE:LINE as shown by `tokenward scan-rc`)")
+			return nil, usagef("usage: ocluso cleanup [FILE:LINE...] [--dry-run] [--yes] (FILE:LINE as shown by `ocluso scan-rc`)")
 		}
 		n, err := strconv.Atoi(r[i+1:])
 		if err != nil {
@@ -247,17 +247,17 @@ func planRC(f *store.File, stored map[string]string, refs []string) ([]rcLine, e
 		case x.Kind != "literal":
 			l.Reason = "a command sets it when the shell starts; edit the line by hand"
 		case t == nil:
-			l.Reason = fmt.Sprintf("not stored yet: tokenward add %s --from-rc %s:%d", x.Name, x.File, x.Line)
+			l.Reason = fmt.Sprintf("not stored yet: ocluso add %s --from-rc %s:%d", x.Name, x.File, x.Line)
 		case stored[t.Name] == "":
 			l.StoredAs, l.Reason = t.Name, "the stored value could not be compared"
 		case stored[t.Name] != x.Value:
-			l.StoredAs, l.Reason = t.Name, "tokenward has a different value; check which one is current"
+			l.StoredAs, l.Reason = t.Name, "ocluso has a different value; check which one is current"
 		default:
 			l.StoredAs, l.InGit = t.Name, rcscan.InGitRepo(x.File)
 			l.Unbound = len(t.Commands) == 0 || !contains(t.AllNames(), x.Name)
 			base := filepath.Base(x.File)
 			if len(refs) == 0 && (strings.HasPrefix(base, ".env") || strings.HasSuffix(base, ".env")) {
-				l.Reason = fmt.Sprintf("other programs may read this .env file; to remove it anyway: tokenward cleanup %s:%d", x.File, x.Line)
+				l.Reason = fmt.Sprintf("other programs may read this .env file; to remove it anyway: ocluso cleanup %s:%d", x.File, x.Line)
 			} else if ok, why := rcscan.CanRemove(x, files); ok {
 				l.Action = "remove"
 			} else {
@@ -267,7 +267,7 @@ func planRC(f *store.File, stored map[string]string, refs []string) ([]rcLine, e
 		out = append(out, l)
 	}
 	for k := range want {
-		return nil, fmt.Errorf("no exported token at %s; the file may have changed (run `tokenward scan-rc`)", k)
+		return nil, fmt.Errorf("no exported token at %s; the file may have changed (run `ocluso scan-rc`)", k)
 	}
 	return out, nil
 }
@@ -343,7 +343,7 @@ func (a *App) printCleanup(plan cleanupPlan) {
 		}
 		a.printf("  remove  %s:%d  %s=••••  (same value stored as %s)\n", tilde(l.File), l.Line, l.Name, l.StoredAs)
 		if l.Unbound {
-			a.printf("          programs that expect $%s will stop getting it; bind them first:\n          tokenward edit %s --for COMMAND   or run them with: tokenward run -t %s -- COMMAND\n", l.Name, l.StoredAs, l.StoredAs)
+			a.printf("          programs that expect $%s will stop getting it; bind them first:\n          ocluso edit %s --for COMMAND   or run them with: ocluso run -t %s -- COMMAND\n", l.Name, l.StoredAs, l.StoredAs)
 		}
 		if l.InGit {
 			a.printf("          this file is in a git repository; the value may remain in its history\n")
@@ -361,7 +361,7 @@ func (a *App) printCleanup(plan cleanupPlan) {
 		a.printf("  delete  %s from %s  (%s)\n", plural(h.Entries, "entry"), tilde(h.File), strings.Join(h.Tokens, ", "))
 	}
 	if plan.Backups > 0 {
-		a.printf("\nSetup backups: %s kept by tokenward will have the values blanked.\n", plural(plan.Backups, "file"))
+		a.printf("\nSetup backups: %s kept by ocluso will have the values blanked.\n", plural(plan.Backups, "file"))
 	}
 	// One line per program: its helpers usually restart with it.
 	shells := 0

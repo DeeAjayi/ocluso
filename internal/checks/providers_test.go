@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 func TestProviderTable(t *testing.T) {
@@ -100,10 +100,10 @@ func TestAWSSignatureMatchesCurl(t *testing.T) {
 	}
 }
 
-// Sends made-up tokens to the real APIs: TOKENWARD_LIVE=1 go test -run Live -v
+// Sends made-up tokens to the real APIs: OCLUSO_LIVE=1 go test -run Live -v
 func TestLiveFakeTokensAreInvalid(t *testing.T) {
-	if os.Getenv("TOKENWARD_LIVE") == "" {
-		t.Skip("set TOKENWARD_LIVE=1")
+	if os.Getenv("OCLUSO_LIVE") == "" {
+		t.Skip("set OCLUSO_LIVE=1")
 	}
 	var b bytes.Buffer
 	for _, p := range table {

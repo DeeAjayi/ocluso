@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/checks"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/checks"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // storeNewToken writes value to the token's store and records metadata.

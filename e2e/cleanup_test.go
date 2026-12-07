@@ -47,7 +47,7 @@ func TestCleanup(t *testing.T) {
 	}
 	must(t, code == 0 && json.Unmarshal([]byte(out), &res) == nil && res.Applied && len(res.RC) == 1, "one line: %s %s", out, errb)
 	now, _ = os.ReadFile(rc)
-	must(t, string(now) == strings.Replace(string(before), "export TW_E2E_ANT_KEY="+v1+"\n", ": # TW_E2E_ANT_KEY is now in tokenward\n", 1), "only that line may go:\n%d vs %d bytes", len(before), len(now))
+	must(t, string(now) == strings.Replace(string(before), "export TW_E2E_ANT_KEY="+v1+"\n", ": # TW_E2E_ANT_KEY is now in ocluso\n", 1), "only that line may go:\n%d vs %d bytes", len(before), len(now))
 	h, _ := os.ReadFile(hist)
 	must(t, strings.Contains(string(h), v1), "a named line must not touch history")
 
@@ -61,13 +61,13 @@ func TestCleanup(t *testing.T) {
 	os.WriteFile(rc, before, 0o644)
 	s.tw("", nil, "teardown", "--yes", "--only", "shell")
 	b, _ := os.ReadFile(rc)
-	must(t, !strings.Contains(string(b), "value removed by tokenward") && strings.Contains(string(b), v1) && !strings.Contains(string(b), ">>> tokenward"), "teardown restored a blanked copy")
+	must(t, !strings.Contains(string(b), "value removed by ocluso") && strings.Contains(string(b), v1) && !strings.Contains(string(b), ">>> ocluso"), "teardown restored a blanked copy")
 	os.WriteFile(rc, now, 0o644)
 
 	// Teardown works on the cleaned file.
 	_, errb, code = s.tw("", nil, "teardown", "--yes")
 	now, _ = os.ReadFile(rc)
-	must(t, code == 0 && string(now) == "alias ll='ls -l'\n: # TW_E2E_ANT_KEY is now in tokenward\nexport TW_E2E_OTHER_API_KEY="+v2+"\nexport EDITOR=vim\n", "teardown: %s", errb)
+	must(t, code == 0 && string(now) == "alias ll='ls -l'\n: # TW_E2E_ANT_KEY is now in ocluso\nexport TW_E2E_OTHER_API_KEY="+v2+"\nexport EDITOR=vim\n", "teardown: %s", errb)
 }
 
 // A terminal that is already open drops the variable at its next prompt, keeps

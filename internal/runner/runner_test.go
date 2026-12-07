@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/oladipupo/tokenward/internal/redact"
+	"github.com/oladipupo/ocluso/internal/redact"
 )
 
 const secret = "glpat-" + "Q7wE9rT2yU4iO6pA8sD0"

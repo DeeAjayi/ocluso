@@ -8,9 +8,9 @@ package agent
 import "os"
 
 // Markers are environment variables that indicate an agent context, mapped
-// to the agent's name. TOKENWARD_AGENT is set by `tokenward setup`.
+// to the agent's name. OCLUSO_AGENT is set by `ocluso setup`.
 var Markers = []struct{ Env, Agent string }{
-	{"TOKENWARD_AGENT", ""}, // value is the agent name
+	{"OCLUSO_AGENT", ""}, // value is the agent name
 	{"CLAUDECODE", "claude-code"},
 	{"CLAUDE_CODE_ENTRYPOINT", "claude-code"},
 	{"CODEX_SANDBOX", "codex"},

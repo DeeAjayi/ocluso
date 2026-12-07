@@ -51,7 +51,7 @@ type Token struct {
 	Store           string              `json:"store,omitempty"`          // where the value lives: macos-keychain|secret-service|1password ("" = platform keychain)
 	AWSProfile      string              `json:"aws_profile,omitempty"`    // no stored value: temporary credentials for this AWS profile
 	AgentDenied     bool                `json:"agent_denied,omitempty"`   // off-limits to every agent not in AgentsAllowed
-	AgentsAllowed   []string            `json:"agents_allowed,omitempty"` // set together with AgentDenied, so a tokenward that predates it refuses too
+	AgentsAllowed   []string            `json:"agents_allowed,omitempty"` // set together with AgentDenied, so an ocluso that predates it refuses too
 	Note            string              `json:"note,omitempty"`
 	CreatedAt       time.Time           `json:"created_at"`
 	RotatedAt       *time.Time          `json:"rotated_at,omitempty"`

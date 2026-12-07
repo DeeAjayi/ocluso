@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/checks"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/checks"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 // rotateAuto has the provider replace the token itself. Only GitLab offers
@@ -23,7 +23,7 @@ import (
 // stored before anything else afterwards.
 func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 	if t.Provider != "gitlab" {
-		return fmt.Errorf("only GitLab tokens can rotate themselves; create a new %s token and run: tokenward rotate %s", t.Name, t.Name)
+		return fmt.Errorf("only GitLab tokens can rotate themselves; create a new %s token and run: ocluso rotate %s", t.Name, t.Name)
 	}
 	days := t.RotateEveryDays
 	if days == 0 {
@@ -64,7 +64,7 @@ func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 		return fmt.Errorf("the store is not writable, so nothing was rotated: %w", err)
 	}
 	if err := a.update(func(*store.File) error { return nil }); err != nil {
-		return fmt.Errorf("tokenward's settings are not writable, so nothing was rotated: %w", err)
+		return fmt.Errorf("ocluso's settings are not writable, so nothing was rotated: %w", err)
 	}
 	// From here until the new value is stored, being interrupted would lose it.
 	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -82,7 +82,7 @@ func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("no answer from GitLab. Check the token: if it is no longer valid, GitLab did rotate it and you need to create a new one: tokenward check %s", t.Name)
+		return fmt.Errorf("no answer from GitLab. Check the token: if it is no longer valid, GitLab did rotate it and you need to create a new one: ocluso check %s", t.Name)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -97,7 +97,7 @@ func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 		Token string `json:"token"`
 	}
 	if json.Unmarshal(raw, &out) != nil || validateValue(out.Token) != nil {
-		return fmt.Errorf("GitLab rotated %s but sent no usable new value; create a new token and run: tokenward rotate %s", t.Name, t.Name)
+		return fmt.Errorf("GitLab rotated %s but sent no usable new value; create a new token and run: ocluso rotate %s", t.Name, t.Name)
 	}
 	retry := func(fn func() error) (err error) {
 		for try := 1; try <= 5; try++ {
@@ -109,7 +109,7 @@ func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 		return err
 	}
 	if err := retry(func() error { return kr.Set(t.Name, out.Token) }); err != nil {
-		return fmt.Errorf("GitLab rotated %s but the new value could not be stored (%v); create a new token and run: tokenward rotate %s", t.Name, err, t.Name)
+		return fmt.Errorf("GitLab rotated %s but the new value could not be stored (%v); create a new token and run: ocluso rotate %s", t.Name, err, t.Name)
 	}
 	now := a.Now().UTC()
 	if err := retry(func() error { return a.recordRotation(t.Name, out.Token, nil, now, "auto") }); err != nil {
@@ -124,7 +124,7 @@ func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 			return nil
 		})
 	}
-	a.printf("GitLab rotated %s at %s. The old value is revoked; update anything outside tokenward that used it.\n", t.Name, now.Local().Format("2006-01-02 15:04"))
+	a.printf("GitLab rotated %s at %s. The old value is revoked; update anything outside ocluso that used it.\n", t.Name, now.Local().Format("2006-01-02 15:04"))
 	_, err = a.runChecks([]string{t.Name}, false, true)
 	return err
 }

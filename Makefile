@@ -1,13 +1,13 @@
 .PHONY: build test test-keychain app install clean
 build:
-	go build -o build/tokenward ./cmd/tokenward
+	go build -o build/ocluso ./cmd/ocluso
 test:
 	go test ./...
 # Round-trips a throwaway item through the REAL macOS keychain / Secret Service.
 test-keychain:
-	TOKENWARD_KEYCHAIN_IT=1 go test ./internal/keyring/ -run RealKeychain -v
+	OCLUSO_KEYCHAIN_IT=1 go test ./internal/keyring/ -run RealKeychain -v
 app: build
-	gui/build-app.sh build/tokenward
+	gui/build-app.sh build/ocluso
 install:
 	./install.sh
 clean:

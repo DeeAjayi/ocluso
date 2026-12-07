@@ -1,16 +1,16 @@
 # Security policy
 
-tokenward handles API tokens, so we treat security reports as the highest priority.
+ocluso handles API tokens, so we treat security reports as the highest priority.
 
 ## Reporting a vulnerability
 
 **Please don't open a public issue.** Report privately through GitHub:
 **Security → Report a vulnerability** on
-[github.com/oladipupo/tokenward](https://github.com/oladipupo/tokenward/security/advisories/new).
+[github.com/oladipupo/ocluso](https://github.com/oladipupo/ocluso/security/advisories/new).
 
 Include:
 
-- the version (`tokenward version`) and OS
+- the version (`ocluso version`) and OS
 - steps to reproduce, or a proof of concept
 - what an attacker gains: a token value, guard bypass, masking bypass, audit-log tampering…
 
@@ -24,7 +24,7 @@ What to expect:
 
 ## Scope
 
-Read [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) first. It lists what tokenward does
+Read [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) first. It lists what ocluso does
 **not** protect against. Most importantly, an agent or process running as your own user can
 read any token if it really tries. Those are known limits, not vulnerabilities.
 
@@ -36,7 +36,7 @@ read any token if it really tries. Those are known limits, not vulnerabilities.
 - a `--no-agents` token injected into a detected agent process
 - `setup`/`teardown` corrupting or losing a user's config files
 - a release binary that can store values outside the Keychain, Secret Service or 1Password
-- command injection through `.tokenward.toml`, metadata or provider responses
+- command injection through `.ocluso.toml`, metadata or provider responses
 
 **Out of scope**: the same-user attacks listed in the threat model, guard bypasses using
 techniques the threat model already names (`python -c`, encoded `eval`, transformed output),

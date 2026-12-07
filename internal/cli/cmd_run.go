@@ -13,17 +13,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oladipupo/tokenward/internal/audit"
-	"github.com/oladipupo/tokenward/internal/awsprofile"
-	"github.com/oladipupo/tokenward/internal/clip"
-	"github.com/oladipupo/tokenward/internal/config"
-	"github.com/oladipupo/tokenward/internal/project"
-	"github.com/oladipupo/tokenward/internal/runner"
-	"github.com/oladipupo/tokenward/internal/store"
+	"github.com/oladipupo/ocluso/internal/audit"
+	"github.com/oladipupo/ocluso/internal/awsprofile"
+	"github.com/oladipupo/ocluso/internal/clip"
+	"github.com/oladipupo/ocluso/internal/config"
+	"github.com/oladipupo/ocluso/internal/project"
+	"github.com/oladipupo/ocluso/internal/runner"
+	"github.com/oladipupo/ocluso/internal/store"
 )
 
 func selfPath() (string, error) {
-	if p := os.Getenv("TOKENWARD_BIN"); p != "" {
+	if p := os.Getenv("OCLUSO_BIN"); p != "" {
 		return p, nil
 	}
 	p, err := os.Executable()
@@ -33,8 +33,8 @@ func selfPath() (string, error) {
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		p = r
 	}
-	// Prefer the stable path on PATH (e.g. ~/.local/bin/tokenward symlink).
-	if lp, err := exec.LookPath("tokenward"); err == nil {
+	// Prefer the stable path on PATH (e.g. ~/.local/bin/ocluso symlink).
+	if lp, err := exec.LookPath("ocluso"); err == nil {
 		if r, err := filepath.EvalSymlinks(lp); err == nil && r == p {
 			if abs, err := filepath.Abs(lp); err == nil {
 				return abs, nil
@@ -54,7 +54,7 @@ func (a *App) cmdRun(in []string) (int, error) {
 		argv = append(p.pos, argv...)
 	}
 	if len(argv) == 0 {
-		return exitUsage, usagef("usage: tokenward run [-t NAME]... -- COMMAND [ARGS...]")
+		return exitUsage, usagef("usage: ocluso run [-t NAME]... -- COMMAND [ARGS...]")
 	}
 	if p.has("no-mask") {
 		if err := a.refuseAgent("--no-mask"); err != nil {
@@ -98,11 +98,11 @@ func (a *App) cmdRun(in []string) (int, error) {
 		if gate.blocked() {
 			a.denyProject(gate, "run", strings.Join(argv, " "), "")
 			if len(names) == 0 {
-				return exitErr, exitError{exitErr, "tokenward: nothing to inject, so the command was not run (pass -t NAME to choose tokens yourself)"}
+				return exitErr, exitError{exitErr, "ocluso: nothing to inject, so the command was not run (pass -t NAME to choose tokens yourself)"}
 			}
 		}
 		if len(names) == 0 {
-			return exitUsage, usagef("no tokens selected: pass -t NAME, bind tokens to %s (tokenward edit NAME --for %s), or declare them in %s",
+			return exitUsage, usagef("no tokens selected: pass -t NAME, bind tokens to %s (ocluso edit NAME --for %s), or declare them in %s",
 				filepath.Base(argv[0]), filepath.Base(argv[0]), project.FileName)
 		}
 	}
@@ -138,7 +138,7 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 	}
 	f, err := a.load()
 	if err != nil {
-		a.eprintf("tokenward: warning: %v\n", err)
+		a.eprintf("ocluso: warning: %v\n", err)
 		f = nil
 	}
 	var names []string
@@ -146,7 +146,7 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 	if f != nil {
 		gate, perr := a.lookupProject(".")
 		if perr != nil {
-			a.eprintf("tokenward: warning: %v\n", perr)
+			a.eprintf("ocluso: warning: %v\n", perr)
 		}
 		// Tokens the user bound to this command are always injected; what the
 		// repository's file asks for is injected only once the user trusts it.
@@ -160,7 +160,7 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 	if len(names) > 0 {
 		r, err := a.resolveTokens(f, names, aliases, false, filepath.Base(cmd))
 		if err != nil {
-			a.eprintf("tokenward: warning: %v\n", err)
+			a.eprintf("ocluso: warning: %v\n", err)
 		} else if len(r.names) > 0 {
 			opts.Env, opts.Secrets, opts.Mask = r.env, r.secrets, true
 			injected = r.names
@@ -186,7 +186,7 @@ func (a *App) cmdCopy(in []string) error {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return usagef("usage: tokenward copy NAME [--clear-after 30s]")
+		return usagef("usage: ocluso copy NAME [--clear-after 30s]")
 	}
 	if !a.stdinTTY() {
 		return errors.New("copy is interactive-only (run it from a terminal)")
@@ -223,7 +223,7 @@ func (a *App) cmdCopy(in []string) error {
 	}
 	_ = clip.WriteMarker(config.ClipboardMarker(), t.Name, a.Now().Add(after))
 	if err := spawnClearer(v, after); err != nil {
-		a.eprintf("tokenward: warning: could not schedule clipboard clearing: %v\n", err)
+		a.eprintf("ocluso: warning: could not schedule clipboard clearing: %v\n", err)
 	}
 	a.audit(audit.Entry{Event: "copy", Via: "cli", Tokens: []string{t.Name}, Result: "clipboard, clears in " + after.String()})
 	a.printf("Copied %s to the clipboard; it will be cleared in %s.\n", t.Name, after)
@@ -233,7 +233,7 @@ func (a *App) cmdCopy(in []string) error {
 // cmdAuditCopy lets the GUI record its own copy-to-clipboard events.
 func (a *App) cmdAuditCopy(in []string) error {
 	if len(in) != 1 {
-		return usagef("usage: tokenward _audit-copy NAME")
+		return usagef("usage: ocluso _audit-copy NAME")
 	}
 	a.audit(audit.Entry{Event: "copy", Via: "gui", Tokens: []string{in[0]}, Result: "clipboard, clears in 30s"})
 	return nil
@@ -291,8 +291,8 @@ func (a *App) cmdClipClear(in []string) error {
 
 func (a *App) refuseReveal(cmd string) error {
 	a.audit(audit.Entry{Event: "denied", Via: "cli", Command: cmdline(), Result: "no command prints values"})
-	return exitError{exitErr, fmt.Sprintf(`tokenward never prints token values (%q is not a command, on purpose).
-  • To use a token:      tokenward run -t NAME -- <command>
-  • To paste it somewhere (humans, interactive terminal): tokenward copy NAME   (auto-clears)
-  • To see metadata:     tokenward list`, cmd)}
+	return exitError{exitErr, fmt.Sprintf(`ocluso never prints token values (%q is not a command, on purpose).
+  • To use a token:      ocluso run -t NAME -- <command>
+  • To paste it somewhere (humans, interactive terminal): ocluso copy NAME   (auto-clears)
+  • To see metadata:     ocluso list`, cmd)}
 }

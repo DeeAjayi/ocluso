@@ -3,7 +3,7 @@
 package keyring
 
 // This file is compiled ONLY with `-tags testkeyring` (used by the end-to-end
-// tests, which must run many separate tokenward processes without touching
+// tests, which must run many separate ocluso processes without touching
 // the real keychain). Release builds cannot store values on disk.
 
 import (
@@ -15,9 +15,9 @@ import (
 
 func init() {
 	register("testfile", func(service string) (Backend, error) {
-		dir := os.Getenv("TOKENWARD_TEST_KEYRING_DIR")
+		dir := os.Getenv("OCLUSO_TEST_KEYRING_DIR")
 		if dir == "" {
-			return nil, errors.New("TOKENWARD_TEST_KEYRING_DIR not set")
+			return nil, errors.New("OCLUSO_TEST_KEYRING_DIR not set")
 		}
 		return &testFile{dir: filepath.Join(dir, service)}, nil
 	})

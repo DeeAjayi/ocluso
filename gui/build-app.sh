@@ -1,24 +1,26 @@
 #!/bin/sh
-# Builds TokenWard.app (SwiftUI menu-bar app) into ./build. macOS 14+.
-# Usage: gui/build-app.sh [path/to/tokenward-cli-to-bundle]
+# Builds Ocluso.app (SwiftUI menu-bar app) into ./build. macOS 14+.
+# Usage: gui/build-app.sh [path/to/ocluso-cli-to-bundle]
 set -eu
 cd "$(dirname "$0")/.."
-OUT=build/TokenWard.app
-CLI=${1:-build/tokenward}
+OUT=build/Ocluso.app
+CLI=${1:-build/ocluso}
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 ARCH=$(uname -m)
 swiftc -O -parse-as-library -target "$ARCH-apple-macos14.0" \
-  -o "$OUT/Contents/MacOS/TokenWard" gui/Sources/*.swift
-if [ -x "$CLI" ]; then cp "$CLI" "$OUT/Contents/Resources/tokenward"; fi
+  -o "$OUT/Contents/MacOS/Ocluso" gui/Sources/*.swift
+cp gui/AppIcon.icns "$OUT/Contents/Resources/"
+if [ -x "$CLI" ]; then cp "$CLI" "$OUT/Contents/Resources/ocluso"; fi
 cat > "$OUT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>TokenWard</string>
-  <key>CFBundleDisplayName</key><string>TokenWard</string>
-  <key>CFBundleIdentifier</key><string>dev.tokenward.app</string>
-  <key>CFBundleExecutable</key><string>TokenWard</string>
+  <key>CFBundleName</key><string>Ocluso</string>
+  <key>CFBundleDisplayName</key><string>Ocluso</string>
+  <key>CFBundleIdentifier</key><string>dev.ocluso.app</string>
+  <key>CFBundleExecutable</key><string>Ocluso</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>

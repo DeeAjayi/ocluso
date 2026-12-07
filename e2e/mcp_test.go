@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// mcpClient drives `tokenward mcp` like an agent would.
+// mcpClient drives `ocluso mcp` like an agent would.
 type mcpClient struct {
 	t      *testing.T
 	cmd    *exec.Cmd
@@ -31,7 +31,7 @@ func startMCP(t *testing.T, s *sandbox, extraEnv ...string) *mcpClient {
 	c := &mcpClient{t: t, resp: map[int]json.RawMessage{}}
 	c.cmd = exec.Command(twBin, "mcp")
 	c.cmd.Dir = s.root
-	c.cmd.Env = s.env(append([]string{"TOKENWARD_AGENT=test-agent"}, extraEnv...)...)
+	c.cmd.Env = s.env(append([]string{"OCLUSO_AGENT=test-agent"}, extraEnv...)...)
 	c.in, _ = c.cmd.StdinPipe()
 	out, _ := c.cmd.StdoutPipe()
 	c.cmd.Stderr = os.Stderr
@@ -205,7 +205,7 @@ func TestMCPRequestTokenAndRotation(t *testing.T) {
 	os.WriteFile(dlg, []byte(fakeDialog), 0o755)
 	logf := filepath.Join(s.root, "dialog.log")
 	v1, v2 := randomToken("ghp_", 36), randomToken("ghp_", 36)
-	env := []string{"TOKENWARD_DIALOG=" + dlg, "DIALOG_LOG=" + logf, "DIALOG_VALUE=" + v1}
+	env := []string{"OCLUSO_DIALOG=" + dlg, "DIALOG_LOG=" + logf, "DIALOG_VALUE=" + v1}
 	c := startMCP(t, s, env...)
 
 	// The agent asks; the "user" types the value into the dialog.
@@ -227,7 +227,7 @@ func TestMCPRequestTokenAndRotation(t *testing.T) {
 	must(t, res["status"] == "exists", "exists: %v", res)
 
 	// Rotation: new MCP server with a different dialog answer.
-	c2 := startMCP(t, s, "TOKENWARD_DIALOG="+dlg, "DIALOG_LOG="+logf, "DIALOG_VALUE="+v2)
+	c2 := startMCP(t, s, "OCLUSO_DIALOG="+dlg, "DIALOG_LOG="+logf, "DIALOG_VALUE="+v2)
 	c2.call(32, "request_rotation", map[string]any{"name": "GITHUB_TOKEN", "reason": "gh returned 401"})
 	res, isErr = c2.structured(32, 10*time.Second)
 	must(t, !isErr && res["status"] == "rotated", "rotation: %v", res)
@@ -235,7 +235,7 @@ func TestMCPRequestTokenAndRotation(t *testing.T) {
 	must(t, strings.Contains(lj, `"rotated_at"`), "rotation not recorded")
 
 	// A declined dialog: reported, and not re-shown straight away.
-	c3 := startMCP(t, s, "TOKENWARD_DIALOG="+dlg, "DIALOG_LOG="+logf, "DIALOG_MODE=cancel")
+	c3 := startMCP(t, s, "OCLUSO_DIALOG="+dlg, "DIALOG_LOG="+logf, "DIALOG_MODE=cancel")
 	c3.call(33, "request_token", map[string]any{"name": "OPENAI_API_KEY", "reason": "evals"})
 	res, isErr = c3.structured(33, 5*time.Second)
 	must(t, isErr && res["status"] == "cancelled", "cancel: %v", res)
@@ -287,7 +287,7 @@ func TestMCPRemindersProjectAndChecks(t *testing.T) {
 	step(47, "project_init", map[string]any{"dir": repo, "tokens": []string{"VENDOR"}}, "ok")
 	step(48, "project_init", map[string]any{"dir": repo, "tokens": []string{"GITHUB_TOKEN"}}, "ok")
 	step(49, "project_init", map[string]any{"dir": repo, "tokens": []string{"ghp_notaname value"}}, "error")
-	b, _ := os.ReadFile(filepath.Join(repo, ".tokenward.toml"))
+	b, _ := os.ReadFile(filepath.Join(repo, ".ocluso.toml"))
 	must(t, strings.Contains(string(b), `tokens = ["VENDOR", "GITHUB_TOKEN"]`), "project file: %s", b)
 
 	c.call(50, "check_tokens", map[string]any{"names": []string{"VENDOR"}})

@@ -1,4 +1,4 @@
-// Decodes real `tokenward list --json` and `tokenward log --json` output with
+// Decodes real `ocluso list --json` and `ocluso log --json` output with
 // the GUI's model types. Run: gui/check-contract.sh
 import Foundation
 let args = CommandLine.arguments

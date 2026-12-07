@@ -30,7 +30,7 @@ func (k *macOS) Set(name, value string) error {
 	// `security -i` reads commands from stdin, so the value never appears in
 	// argv. -X takes the password as hex, which avoids any quoting issues.
 	line := fmt.Sprintf("add-generic-password -U -s %s -a %s -l %s -X %s\n",
-		k.service, name, quote("tokenward: "+name), hex.EncodeToString([]byte(value)))
+		k.service, name, quote("ocluso: "+name), hex.EncodeToString([]byte(value)))
 	if len(line) > maxInteractiveLine {
 		return fmt.Errorf("value too long for the macOS keychain CLI (%d bytes max)", (maxInteractiveLine-200)/2)
 	}
