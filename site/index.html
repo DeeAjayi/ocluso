@@ -60,16 +60,20 @@
 
 <section class="band" id="how">
   <div class="wrap">
+    <div class="starts">
+      <div><h2>Keys all over your laptop?</h2><p>See which ones any program could read right now. It changes nothing and sends nothing.</p><div class="cmd"><code><span class="p" aria-hidden="true">$ </span>ocluso report</code><button class="copy" type="button" data-copy="ocluso report" aria-label="Copy the report command"><svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg></button></div></div>
+      <div><h2>New people on your project?</h2><p>They clone it and type <code>ocluso</code>. It shows which keys the project needs and where your team keeps them.</p><a class="btn main" href="#w-join" data-step="join">Watch someone join</a></div>
+    </div>
     <div class="center"><h2>Try it without installing it</h2></div>
     <div class="walk">
       <div class="steps" role="tablist" aria-label="How it works" aria-orientation="vertical">
         <button type="button" role="tab" id="t0" aria-controls="w0" aria-selected="true">Keys pile up</button>
+        <button type="button" role="tab" id="join" aria-controls="w-join" aria-selected="false">Join a team</button>
         <button type="button" role="tab" id="t1" aria-controls="w1" aria-selected="false">Run one command</button>
         <button type="button" role="tab" id="t2" aria-controls="w2" aria-selected="false">Work as usual</button>
         <button type="button" role="tab" id="t3" aria-controls="w3" aria-selected="false">Bring your AI agent</button>
         <button type="button" role="tab" id="t4" aria-controls="w4" aria-selected="false">Stay ahead of expiry</button>
         <button type="button" role="tab" id="t5" aria-controls="w5" aria-selected="false">Check the past</button>
-        <button type="button" role="tab" id="t6" aria-controls="w6" aria-selected="false">Join a team</button>
         <button type="button" class="btn main next">Next</button>
       </div>
       <div>
@@ -79,6 +83,19 @@ export EDITOR=vim
 export GITHUB_TOKEN=ghp_9fK2…
 <span class="dim"># export GITHUB_TOKEN=ghp_old…   still valid?</span>
 export OPENAI_API_KEY=sk-pr…     <span class="dim"># expires in March?</span></pre></figure>
+      <figure id="w-join" role="tabpanel" aria-labelledby="join"><figcaption>New to a project? It lists the keys it needs and where your team keeps them. You approve once, with nothing to copy.</figcaption>
+<pre><span class="dim">$</span> <kbd>git clone git@github.com:acme/shop &amp;&amp; cd shop</kbd>
+<span class="dim">$</span> <kbd>ocluso</kbd>
+This project needs keys.
+
+  STRIPE_KEY   op://Engineering/Stripe/test key
+               will be read from 1Password
+  GITHUB_TOKEN you already have it: yours is used
+
+Do you trust this project with these keys? [y/N] <kbd>y</kbd>
+<span class="good">Done.</span>
+
+<span class="dim">$</span> <kbd>npm run dev</kbd></pre></figure>
       <figure id="w1" role="tabpanel" aria-labelledby="t1"><figcaption>Type one word. Ocluso finds your keys, shows a plan and asks once. Nothing changes until you say yes.</figcaption>
 <pre><span class="dim">$</span> <kbd>ocluso</kbd>
 Keys in your shell files:
@@ -92,7 +109,7 @@ Ocluso will store them, connect your shell, Claude
 and Cursor, and take them out of those files.
 
 Go ahead? [y/N] <kbd>y</kbd></pre></figure>
-      <figure id="w2" role="tabpanel" aria-labelledby="t2"><figcaption>Open a new terminal. Your commands get the key they need, and nothing else does.</figcaption>
+      <figure id="w2" role="tabpanel" aria-labelledby="t2"><figcaption>Open a new terminal. Each command gets the keys you linked to it. Your terminal holds none.</figcaption>
 <pre><span class="dim">$</span> <kbd>gh pr list</kbd>
 #42  Add retry to deploy step     deploy-retry
 
@@ -110,14 +127,15 @@ ready on http://localhost:3000
   would expose a token value.</span></pre></figure>
       <figure id="w4" role="tabpanel" aria-labelledby="t4"><figcaption>Ocluso checks with each provider and warns you 14 days before a key runs out, in your menu bar or from cron.</figcaption>
 <pre><span class="dim">$</span> <kbd>ocluso list</kbd>
-NAME            FOR       EXPIRES            CHECKED
-GITHUB_TOKEN    gh,tofu   <span class="bad">2026-12-16 (9d)</span>    <span class="good">valid</span> 1h ago
-OPENAI_API_KEY  python3   unknown            <span class="good">valid</span> 1h ago
+NAME            WORKS        RUNS OUT   USED BY
+GITHUB_TOKEN    <span class="good">yes, 1h ago</span>  <span class="bad">in 9 days</span>  gh, tofu
+OPENAI_API_KEY  <span class="good">yes, 1h ago</span>  unknown    python3
 
 <span class="dim">$</span> <kbd>ocluso rotate GITHUB_TOKEN --check</kbd>
 Rotated GITHUB_TOKEN at 2026-12-07 09:14.
 <span class="good">valid</span>: authenticated as you
-The old value no longer works.</pre></figure>
+<span class="bad">The OLD value still works. Revoke it:</span>
+https://github.com/settings/tokens</pre></figure>
       <figure id="w5" role="tabpanel" aria-labelledby="t5"><figcaption>Agents save their conversations on your machine. Ocluso searches them for your keys, without showing any.</figcaption>
 <pre><span class="dim">$</span> <kbd>ocluso seen</kbd>
 Searching 2.4 GB saved by Claude Code, Codex.
@@ -126,19 +144,6 @@ GITHUB_TOKEN     not found
 OPENAI_API_KEY   <span class="bad">SEEN by Claude Code in 1 conversation,
                  last on 5 Nov 2026 in ~/api</span>
                  replace it, then: ocluso rotate OPENAI_API_KEY</pre></figure>
-      <figure id="w6" role="tabpanel" aria-labelledby="t6"><figcaption>New to a project? It lists the keys it needs and where your team keeps them. You approve once, with nothing to copy.</figcaption>
-<pre><span class="dim">$</span> <kbd>git clone git@github.com:acme/shop &amp;&amp; cd shop</kbd>
-<span class="dim">$</span> <kbd>ocluso</kbd>
-This project needs keys.
-
-  STRIPE_KEY   op://Engineering/Stripe/test key
-               will be read from 1Password
-  GITHUB_TOKEN you already have it: yours is used
-
-Do you trust this project with these keys? [y/N] <kbd>y</kbd>
-<span class="good">Done.</span>
-
-<span class="dim">$</span> <kbd>npm run dev</kbd></pre></figure>
       </div>
     </div>
   </div>
@@ -150,7 +155,7 @@ Do you trust this project with these keys? [y/N] <kbd>y</kbd>
     <ol class="path">
       <li><h3>You or an agent</h3><code>gh pr list</code><p>You type the usual command. There's no key in your terminal.</p></li>
       <li class="in"><h3>The shim</h3><code>shims/gh</code><p>Your shell finds this <code>gh</code> first. It asks Ocluso for the key from your keychain.</p></li>
-      <li class="in"><h3>The real gh</h3><code>GITHUB_TOKEN=ghp_…</code><p>Only this program gets the key. It's gone when the program ends.</p></li>
+      <li class="in"><h3>The real gh</h3><code>GITHUB_TOKEN=ghp_…</code><p>Only this command, and anything it starts, gets the key. Your terminal never holds it.</p></li>
       <li><h3>What gets printed</h3><code>[REDACTED:GITHUB_TOKEN]</code><p>If the key shows up in the output, it's replaced before you or the agent see it.</p></li>
       <li class="zone" aria-hidden="true"><span>The key is only in here</span></li>
     </ol>

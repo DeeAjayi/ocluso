@@ -97,6 +97,18 @@
     });
   });
   next.addEventListener('click', function () { show(at + 1); play(at); });
+  // Links elsewhere on the page that open a step.
+  document.querySelectorAll('[data-step]').forEach(function (l) {
+    l.addEventListener('click', function (e) {
+      var i = tabs.indexOf(document.getElementById(l.dataset.step));
+      if (i < 0) return;
+      e.preventDefault();
+      show(i);
+      walk.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
+      tabs[i].focus({ preventScroll: true });
+      play(i);
+    });
+  });
   show(0);
   // The first step starts when it comes into view.
   if ('IntersectionObserver' in window) {

@@ -174,8 +174,8 @@ Stored GITHUB_TOKEN in macOS Keychain.
 <span class="p">$ </span>ocluso run -t GITHUB_TOKEN -- sh -c 'echo "value is $GITHUB_TOKEN"'
 value is [REDACTED:GITHUB_TOKEN]
 <span class="p">$ </span>ocluso list
-NAME          ENV           PROVIDER  FOR                  EXPIRES  ROTATED   CHECKED  HEALTH
-GITHUB_TOKEN  GITHUB_TOKEN  github    tofu, terraform, gh  -        just now  never    ok (unchecked)
+NAME          WORKS        RUNS OUT  USED BY
+GITHUB_TOKEN  not checked  unknown   tofu, terraform, gh
 <span class="p">$ </span>ocluso check            <span class="cm"># asks each provider; records the real expiry</span></code></pre>
     </figure>
     <div class="next">

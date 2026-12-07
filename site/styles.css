@@ -88,6 +88,14 @@ p code, li code, td code, dd code { background: var(--tint); border-radius: 5px;
 }
 @keyframes rise { from { transform: translateY(70px); opacity: 0; } }
 
+/* two ways to start */
+.starts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-bottom: clamp(64px, 9vw, 110px); }
+.starts > div { display: flex; flex-direction: column; align-items: flex-start; border-radius: 28px; padding: clamp(24px, 3.2vw, 40px); color: #1c1433; background: linear-gradient(160deg, #ffe3b0, #ffb98f); }
+.starts > div + div { background: linear-gradient(160deg, #d6dfff, #b6afff); }
+.starts h2 { font-size: clamp(1.6rem, 2.7vw, 2.2rem); }
+.starts p { margin: 12px 0 24px; font-size: 1.08rem; line-height: 1.5; }
+.starts .cmd, .starts .btn { margin-top: auto; }
+
 /* walkthrough */
 .center { text-align: center; }
 .center .lead { margin-inline: auto; }
@@ -240,7 +248,7 @@ td:first-child { color: var(--ink); }
   .stage .a { left: 5%; top: 34px; width: 150%; max-width: none; }
   .stage .b { right: 6%; top: 88px; width: 62%; }
   .hero .sun { width: 130vw; top: -4%; }
-  .walk, .grid, .after { grid-template-columns: minmax(0, 1fr); }
+  .starts, .walk, .grid, .after { grid-template-columns: minmax(0, 1fr); }
   .two pre { font-size: 0.74rem; padding: 18px; }
   .walk { border-radius: 20px; padding: 14px; gap: 10px; }
   .js .steps { flex-direction: row; align-items: center; }
