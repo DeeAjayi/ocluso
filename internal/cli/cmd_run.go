@@ -256,8 +256,14 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 	var names []string
 	var sel selection
 	aliases := map[string]string{}
+	// The keys of a folder are for what works in it: npm --prefix other, or
+	// docker compose -f other/compose.yml, gets the other folder's or none.
+	at, unsure := workDir(filepath.Base(cmd), in[1:])
 	if f != nil {
-		gate, perr := a.lookupProject(".")
+		gate, perr := projectGate{}, error(nil)
+		if unsure == "" {
+			gate, perr = a.lookupProject(at)
+		}
 		if perr != nil {
 			a.eprintf("ocluso: warning: %v\n", perr)
 		}
@@ -297,8 +303,27 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 			opts.Env[v] = runner.Unset
 		}
 	}
+	// Inside a script, another repository must not inherit this one's keys.
+	// Between the packages of one repository that is the script's choice.
+	if useEnv && (unsure != "" || envRoot(at) != envRoot(".")) {
+		opts.Env = map[string]string{}
+		for v := range outerRefs() {
+			opts.Env[v] = runner.Unset
+		}
+	}
+	if useEnv && unsure != "" {
+		useEnv = false
+		if g, err := a.lookupEnv(".", nil); err == nil && len(g.refs) > 0 {
+			a.eprintf("ocluso: the keys of .env were not given to %s: %s. If you want that: ocluso run -- %s ...\n", filepath.Base(cmd), unsure, filepath.Base(cmd))
+		}
+	}
 	if useEnv {
-		if env, err = a.lookupEnv(".", nil); err != nil {
+		if at, cwd := envDir(at), envDir("."); at != cwd {
+			if g, err := a.lookupEnv(".", nil); err == nil && len(g.refs) > 0 {
+				a.eprintf("ocluso: %s works in %s, so it does not get the keys of the .env in %s. If you want that: ocluso run -- %s ...\n", filepath.Base(cmd), printable(tilde(at)), printable(tilde(cwd)), filepath.Base(cmd))
+			}
+		}
+		if env, err = a.lookupEnv(at, nil); err != nil {
 			a.eprintf("ocluso: warning: %v (file ignored)\n", err)
 			env = envGate{}
 		}
@@ -311,6 +336,9 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 				}
 			}
 		}
+	}
+	for v := range env.refs {
+		delete(opts.Env, v) // addEnvRefs sees to an outer value
 	}
 	var injected []string
 	res := ""
