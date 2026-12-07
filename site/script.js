@@ -1,4 +1,4 @@
-/* Copy buttons and the blind. The page works without this file. */
+/* Copy buttons and the walkthrough. The page works without this file. */
 (function () {
   'use strict';
   var status = document.getElementById('copy-status');
@@ -30,10 +30,81 @@
     }, function () { if (status) status.textContent = 'Copy failed; select the text instead'; });
   });
 
-  var cord = document.querySelector('.cord');
-  if (cord) cord.addEventListener('click', function () {
-    var open = cord.closest('.blind').classList.toggle('open');
-    cord.querySelector('span').textContent = open ? 'Close' : 'Open';
-    cord.setAttribute('aria-pressed', String(open));
+  // Walkthrough: one step at a time. Without this script every step is shown.
+  var walk = document.querySelector('.walk');
+  if (!walk) return;
+  var tabs = Array.prototype.slice.call(walk.querySelectorAll('[role="tab"]'));
+  var panes = Array.prototype.slice.call(walk.querySelectorAll('figure'));
+  var next = walk.querySelector('.next');
+  var at = 0;
+
+  // Type each command, then print its output. A click on the terminal skips ahead.
+  var still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var pres = panes.map(function (p) { return p.querySelector('pre'); });
+  var full = pres.map(function (p) { return Array.prototype.slice.call(p.childNodes); });
+  var timer = 0;
+  var playing = -1;
+  function finish() {
+    clearTimeout(timer);
+    if (playing < 0) return;
+    pres[playing].replaceChildren.apply(pres[playing], full[playing]);
+    pres[playing].style.minHeight = '';
+    playing = -1;
+  }
+  function play(i) {
+    finish();
+    if (still || !pres[i].replaceChildren) return;
+    var pre = pres[i];
+    var steps = []; // [milliseconds to wait, what to do]
+    var cursor = document.createElement('span');
+    cursor.className = 'cursor';
+    full[i].forEach(function (node) {
+      if (node.nodeName === 'KBD') {
+        var kbd = document.createElement('kbd');
+        steps.push([450, function () { pre.insertBefore(kbd, cursor); }]);
+        node.textContent.split('').forEach(function (ch) { steps.push([45, function () { kbd.textContent += ch; }]); });
+        steps.push([350, function () {}]);
+      } else if (node.nodeType === 3) {
+        (node.data.match(/[^\n]*\n|[^\n]+/g) || []).forEach(function (line) {
+          steps.push([line.trim() ? 110 : 0, function () { pre.insertBefore(document.createTextNode(line), cursor); }]);
+        });
+      } else {
+        steps.push([60, function () { pre.insertBefore(node.cloneNode(true), cursor); }]);
+      }
+    });
+    pre.style.minHeight = pre.offsetHeight + 'px';
+    pre.replaceChildren(cursor);
+    playing = i;
+    var n = 0;
+    (function tick() {
+      if (n === steps.length) { finish(); return; }
+      timer = setTimeout(function () { steps[n++][1](); tick(); }, steps[n][0]);
+    })();
+  }
+  pres.forEach(function (p) { p.addEventListener('click', finish); });
+
+  function show(i, focus) {
+    at = (i + tabs.length) % tabs.length;
+    tabs.forEach(function (t, k) { t.setAttribute('aria-selected', String(k === at)); t.tabIndex = k === at ? 0 : -1; panes[k].hidden = k !== at; });
+    next.textContent = at === tabs.length - 1 ? 'Start again' : 'Next';
+    if (focus) tabs[at].focus();
+  }
+  tabs.forEach(function (t, i) {
+    t.addEventListener('click', function () { show(i); play(i); });
+    t.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); show(at + 1, true); play(at); }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); show(at - 1, true); play(at); }
+    });
   });
+  next.addEventListener('click', function () { show(at + 1); play(at); });
+  show(0);
+  // The first step starts when it comes into view.
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (es) {
+      if (!es[0].isIntersecting) return;
+      io.disconnect();
+      if (at === 0 && playing < 0) play(0);
+    }, { threshold: 0.4 });
+    io.observe(pres[0]);
+  }
 })();
