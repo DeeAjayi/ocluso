@@ -334,7 +334,15 @@ func (a *App) moveMCPFile(file, bin string, servers []setup.MCPServer, st *mcpSt
 	if err := a.recordMCP(setup.Launches(out, servers...)); err != nil {
 		return nil, err
 	}
-	return used, rcscan.ReplaceFile(real, string(b), out)
+	if err := rcscan.ReplaceFile(real, string(b), out); err != nil {
+		return used, err
+	}
+	var names []string
+	for _, n := range used {
+		names = append(names, n)
+	}
+	a.countRemoved(names)
+	return used, nil
 }
 
 // recordMCP remembers which servers mcp-run may start. Without this, anything

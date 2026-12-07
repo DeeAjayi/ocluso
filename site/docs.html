@@ -155,7 +155,7 @@
 <pre><code><span class="p">$ </span>cd my-project &amp;&amp; ocluso    <span class="cm"># preview only: ocluso start --dry-run</span></code></pre>
     </figure>
     <p>Anything unclear stays where it is and is listed at the end: a key set twice, a file git tracks, a key another program's settings rely on. Run it again any time; it only does what is left.</p>
-    <p>Only curious? <code>ocluso report</code> lists the keys any program could read right now. It changes, stores and sends nothing. <code>--share</code> prints one line without names that you can post.</p>
+    <p>Only curious? <code>ocluso report</code> lists the keys any program could read right now. It changes, stores and sends nothing. <code>--share</code> prints one line without names that you can post: how many keys Ocluso has taken out of your files, and how many are left. That count is kept on your computer.</p>
     <p>Or step by step: store a token, bind it to the commands that need it, then wire up your shell and agents.</p>
     <figure class="code">
 <pre><code><span class="p">$ </span>ocluso add GITHUB_TOKEN --for tofu,terraform,gh
@@ -229,6 +229,7 @@ GITHUB_TOKEN  not checked  unknown   tofu, terraform, gh
       <li>Empty or placeholder lines use your stored key of that name, or ask you to paste one.</li>
       <li>Ordinary settings stay. So does a variable that <code>.env.test</code> or another mode file also sets, because the stored key would win over it. The plan gives each reason; choose such variables with <code>--only VAR</code>.</li>
       <li>The project's runner (npm, pnpm, yarn, bun, uv, poetry or docker) gets the keys by itself, only in folders you approved. Installing packages gets none, because that runs code from every dependency. For anything else: <code>ocluso run -- COMMAND</code>.</li>
+      <li>In a project, <code>ocluso</code> also names keys the code or <code>.env.example</code> reads and that neither Ocluso nor the env files there have, with file and line. <code>ocluso convert --need STRIPE_KEY</code> asks for one and links it to the project.</li>
       <li><code>ocluso convert --example</code> writes <code>.env.example</code> without values, for teammates.</li>
       <li>A program started without ocluso gets the text <code>ocluso://…</code>. So do programs that read only the file, such as Docker's <code>env_file:</code>.</li>
     </ul>

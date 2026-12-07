@@ -19,6 +19,9 @@ const tmpMark = ".ocluso-tmp-"
 // Writable says why the file can't be rewritten in place, or nil.
 func (f *File) Writable() error {
 	p := project.Printable(f.Path)
+	if f.isNew {
+		return f.creatable()
+	}
 	if f.Link {
 		return fmt.Errorf("%s is a symlink; name the file it points to", p)
 	}
@@ -50,6 +53,9 @@ func (f *File) Write(data string) error {
 	if err := f.Writable(); err != nil {
 		return err
 	}
+	if f.isNew {
+		return f.create(data)
+	}
 	fi, err := os.Lstat(f.Path)
 	if err != nil {
 		return err
@@ -77,8 +83,7 @@ func (f *File) Write(data string) error {
 	if err = errors.Join(err, tmp.Chmod(fi.Mode().Perm()), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
-	now, err := Load(f.Path)
-	if err != nil || now.Link || now.Src != f.Src {
+	if !f.Same() {
 		return fmt.Errorf("%s changed meanwhile, so it was left alone; run this again", project.Printable(f.Path))
 	}
 	return os.Rename(tmp.Name(), f.Path)

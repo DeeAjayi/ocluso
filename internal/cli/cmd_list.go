@@ -60,7 +60,7 @@ func (a *App) cmdList(in []string) error {
 	case p.has("json"):
 		enc := json.NewEncoder(a.Stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(map[string]any{"tokens": views, "worst": worst.String(), "agent_context": a.Agent}); err != nil {
+		if err := enc.Encode(map[string]any{"tokens": views, "worst": worst.String(), "agent_context": a.Agent, "removed_keys": removedKeys(f)}); err != nil {
 			return err
 		}
 	case p.has("quiet"):

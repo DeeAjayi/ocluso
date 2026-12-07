@@ -33,23 +33,24 @@ import (
 )
 
 // Version is set at build time.
-var Version = "0.5.0"
+var Version = "0.6.0"
 
 // App holds process-wide state; tests construct it directly.
 type App struct {
-	Stdin          *os.File
-	Stdout, Stderr io.Writer
-	Now            func() time.Time
-	HTTP           *http.Client
-	Agent          bool
-	AgentName      string
-	parent         *agent.Parent // the agent process that started this one, if any
-	byParent       bool          // only the process tree says this is an agent
-	Client         string        // what an MCP client calls itself, for the audit log
-	plain          bool          // --no-color
-	kr             *keyring.Router
-	askFor, askDir string   // the command a key is for and its folder, shown in a Touch ID prompt
-	toolDirs       []string // where to look for secret managers' tools besides PATH
+	Stdin                  *os.File
+	Stdout, Stderr         io.Writer
+	Now                    func() time.Time
+	HTTP                   *http.Client
+	Agent                  bool
+	AgentName              string
+	parent                 *agent.Parent // the agent process that started this one, if any
+	byParent               bool          // only the process tree says this is an agent
+	Client                 string        // what an MCP client calls itself, for the audit log
+	plain                  bool          // --no-color
+	kr                     *keyring.Router
+	removedNow, removedAll int      // keys this command took out of plain-text files, and the total
+	askFor, askDir         string   // the command a key is for and its folder, shown in a Touch ID prompt
+	toolDirs               []string // where to look for secret managers' tools besides PATH
 }
 
 // NewApp builds an App from the real environment.

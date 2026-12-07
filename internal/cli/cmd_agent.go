@@ -637,6 +637,11 @@ func (a *App) cmdProject(in []string) error {
 			return err
 		}
 		proj := gate.proj
+		if dir, ok := startDir(); ok && in[0] == "check" {
+			if f, err := a.load(); err == nil {
+				defer a.printMissing(f, dir)
+			}
+		}
 		if proj == nil {
 			return fmt.Errorf("no %s found in this directory or its parents", project.FileName)
 		}

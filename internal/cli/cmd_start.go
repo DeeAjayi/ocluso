@@ -145,6 +145,11 @@ func (a *App) cmdStart(in []string) error {
 		if len(notMoved) > 0 {
 			a.printf("\nLeft for you to look at:\n  %s\n", strings.Join(notMoved, "\n  "))
 		}
+		if dir, ok := startDir(); ok && !p.has("json") && !a.repoNeeds(dir) {
+			if f, err := a.load(); err == nil {
+				a.printMissing(f, dir)
+			}
+		}
 	}()
 	if p.has("json") {
 		return startJSON(out, ks, changes, envPlan, mcpMove, notMoved)

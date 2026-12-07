@@ -475,6 +475,7 @@ func (a *App) kubeMove(p *args) error {
 		before[u.f] = u.f.text
 	}
 	var moved *kubeUser
+	var names []string
 	for _, u := range todo {
 		name, err := a.moveKube(u, p.has("no-agents"))
 		if err != nil {
@@ -483,6 +484,7 @@ func (a *App) kubeMove(p *args) error {
 			continue
 		}
 		a.printf("  %-28s stored as %s\n", printable(u.User), name)
+		names = append(names, name)
 		if moved == nil {
 			moved = u
 		}
@@ -503,6 +505,7 @@ func (a *App) kubeMove(p *args) error {
 			}
 			return fmt.Errorf("kubectl can't sign in through ocluso here, so your kubeconfig is as it was: %s", why)
 		}
+		a.countRemoved(names)
 		a.printf("\n%s To put a login back: ocluso kube restore NAME\nThe old logins were in plain text. If anyone could have read them, get new ones and run this again.\n", works)
 	}
 	if len(failed) > 0 {

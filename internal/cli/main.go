@@ -177,6 +177,7 @@ func (a *App) Run(argv []string) int {
 		err = a.unknownCommand(cmd, rest)
 	}
 	defer a.noteUpgrade(cmd)
+	a.noteRemoved(argv)
 	if err != nil {
 		var ee exitError
 		var ue usageError

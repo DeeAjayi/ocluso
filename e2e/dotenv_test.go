@@ -437,8 +437,9 @@ func TestConvertPrompts(t *testing.T) {
 	env := filepath.Join(b.repo, ".env")
 	const before = "FIRST_KEY=\nSECOND_KEY=your-key-here\nPORT=1\n"
 	b.write(env, before)
+	args := []string{"convert"}
 	run := func(answers ...[2]string) string {
-		cmd := exec.Command(twBin, "convert")
+		cmd := exec.Command(twBin, args...)
 		cmd.Dir, cmd.Env = b.repo, b.env("TERM=dumb")
 		tty, err := pty.Start(cmd)
 		must(t, err == nil, "pty: %v", err)
@@ -482,6 +483,55 @@ func TestConvertPrompts(t *testing.T) {
 	out := run([2]string{"Go ahead?", "y"}, [2]string{"  FIRST_KEY: ", typed}, [2]string{"  SECOND_KEY: ", ""})
 	must(t, read(env) == "FIRST_KEY=ocluso://FIRST_KEY\nSECOND_KEY=your-key-here\nPORT=1\n", "%s\n%s", read(env), out)
 	b.assertNoLeak(typed)
+
+	// --need adds the line and asks; without an answer the file is as before.
+	args = []string{"convert", "--need", "STRIPE_KEY"}
+	was := read(env)
+	run([2]string{"Go ahead?", "n"})
+	must(t, read(env) == was, "refused, but changed: %s", read(env))
+	run([2]string{"Go ahead?", "y"}, [2]string{"  STRIPE_KEY: ", ""})
+	must(t, read(env) == was, "skipped, but changed: %s", read(env))
+	needed := randomToken("typ_", 30)
+	out = run([2]string{"Go ahead?", "y"}, [2]string{"  STRIPE_KEY: ", needed})
+	must(t, read(env) == was+"STRIPE_KEY=ocluso://STRIPE_KEY\n", "%s\n%s", read(env), out)
+	b.assertNoLeak(needed)
+	os.Remove(env) // and where there is no .env yet
+	run([2]string{"Go ahead?", "n"})
+	_, err := os.Lstat(env)
+	must(t, err != nil, "left a file behind")
+	out = run([2]string{"Go ahead?", "y"})
+	must(t, read(env) == "STRIPE_KEY=ocluso://STRIPE_KEY\n", "the stored key: %s\n%s", read(env), out)
+
+	// Ctrl-C at either question: nothing was written yet.
+	for _, as := range [][][2]string{{{"Go ahead?", "\x03"}}, {{"Go ahead?", "y"}, {"  OTHER_KEY: ", "\x03"}}} {
+		args, was = []string{"convert", "--need", "OTHER_KEY"}, read(env)
+		run(as...)
+		must(t, read(env) == was, "after Ctrl-C: %s", read(env))
+	}
+	// Of two, one is skipped: only the other gets a line.
+	args = []string{"convert", "--need", "A_TOKEN,B_TOKEN"}
+	run([2]string{"Go ahead?", "y"}, [2]string{"  A_TOKEN: ", ""}, [2]string{"  B_TOKEN: ", randomToken("typ_", 30)})
+	must(t, read(env) == was+"B_TOKEN=ocluso://B_TOKEN\n", "one of two: %s", read(env))
+
+	was = read(env) // names that end alike
+	args = []string{"convert", "--need", "KEY,API_KEY,MY_API_KEY"}
+	run([2]string{"Go ahead?", "y"}, [2]string{"  KEY: ", ""}, [2]string{"  API_KEY: ", ""}, [2]string{"  MY_API_KEY: ", randomToken("typ_", 30)})
+	must(t, read(env) == was+"MY_API_KEY=ocluso://MY_API_KEY\n", "ends alike: %s", read(env))
+
+	// The key goes to the package whose code reads it.
+	b.write(filepath.Join(b.repo, "web", ".env"), "PORT=2")
+	b.write(filepath.Join(b.repo, "web", "mail.js"), "process.env.RESEND_API_KEY\n")
+	args = []string{"convert", "--need", "RESEND_API_KEY"}
+	was = read(env)
+	out = run([2]string{"Go ahead?", "y"}, [2]string{"  RESEND_API_KEY: ", randomToken("re_", 30)})
+	must(t, read(env) == was && read(filepath.Join(b.repo, "web", ".env")) == "PORT=2\nRESEND_API_KEY=ocluso://RESEND_API_KEY\n", "monorepo: %s", out)
+
+	// With a template and no .env, the rest of the template comes along.
+	os.Remove(env)
+	b.write(filepath.Join(b.repo, ".env.example"), "PORT=3000\nSTRIPE_KEY=\n")
+	args = []string{"convert", "--need", "STRIPE_KEY"}
+	out = run([2]string{"[y/N]", "y"})
+	must(t, strings.Contains(read(env), "PORT=3000\n") && strings.Contains(read(env), "STRIPE_KEY=ocluso://STRIPE_KEY"), "template: %s\n%s", read(env), out)
 }
 
 // Killed at any moment, or two at once, no key is ever lost: it is in the

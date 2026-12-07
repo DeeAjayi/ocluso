@@ -140,7 +140,7 @@ struct Token: Codable, Identifiable, Hashable {
     }
 }
 
-struct ListResponse: Codable { var tokens: [Token] }
+struct ListResponse: Codable { var tokens: [Token]; var removed_keys: Int? }
 
 /// Mirrors `ocluso policy --json`, as far as the app needs it.
 struct PolicyResponse: Decodable {
@@ -430,6 +430,7 @@ final class TokenStore: ObservableObject {
     static let shared = TokenStore()
 
     @Published var tokens: [Token] = []
+    @Published var removedKeys = 0 // taken out of plain-text files so far
     /// The last 24 hours, newest first.
     @Published private(set) var activity: [AuditEntry] = []
     /// Goes up whenever `activity` changes, including when a running command ends.
@@ -628,6 +629,7 @@ final class TokenStore: ObservableObject {
         do {
             let resp = try Fmt.decoder().decode(ListResponse.self, from: Data(r.stdout.utf8))
             tokens = resp.tokens
+            removedKeys = resp.removed_keys ?? 0
             loadState = .loaded
             notifyTransitions()
         } catch {

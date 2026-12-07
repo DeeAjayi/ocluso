@@ -100,26 +100,36 @@ func envFilesListed(dir string) []string {
 	return out
 }
 
-// envFilesBelow finds the env files of a monorepo's packages. It looks only
+// envFilesBelow finds the env files of a monorepo's packages.
+func envFilesBelow(dir string) []string { return below(dir, envFilesListed) }
+
+// below collects what list finds in the folders below dir. It looks only
 // inside a repository, a few levels down, and not into nested repositories.
-func envFilesBelow(dir string) []string {
+func below(dir string, list func(dir string) []string) []string {
 	if _, err := os.Lstat(filepath.Join(envRoot(dir), ".git")); err != nil {
 		return nil
 	}
+	return walkBelow(dir, list)
+}
+
+func walkBelow(dir string, list func(dir string) []string) []string {
 	var out []string
-	left := 3000
+	left := 3000 // folders
 	var walk func(d string, depth int)
 	walk = func(d string, depth int) {
 		entries, _ := os.ReadDir(d)
 		for _, e := range entries {
 			sub := filepath.Join(d, e.Name())
-			if left--; left < 0 || !e.IsDir() || skipDirRe.MatchString(e.Name()) {
+			if !e.IsDir() || skipDirRe.MatchString(e.Name()) {
 				continue
+			}
+			if left--; left < 0 {
+				return
 			}
 			if _, err := os.Lstat(filepath.Join(sub, ".git")); err == nil {
 				continue
 			}
-			out = append(out, envFilesListed(sub)...)
+			out = append(out, list(sub)...)
 			if depth < 4 {
 				walk(sub, depth+1)
 			}

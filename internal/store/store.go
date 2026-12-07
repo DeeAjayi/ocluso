@@ -76,6 +76,7 @@ type Token struct {
 	WarnDays        int                 `json:"warn_days,omitempty"`
 	Check           *CustomCheck        `json:"check,omitempty"`
 	LastCheck       *CheckResult        `json:"last_check,omitempty"`
+	Cleaned         bool                `json:"cleaned,omitempty"`  // its value was taken out of a plain-text file
 	Replaced        []Replaced          `json:"replaced,omitempty"` // fingerprints of values rotated out
 
 	rest, restExtra jsonkeep.Rest // fields of a newer ocluso (see disk.go)
@@ -248,6 +249,12 @@ type LogTo struct {
 	Service string `json:"service,omitempty"`
 }
 
+// Removed counts the keys taken out of plain-text files. Numbers only.
+type Removed struct {
+	Keys  int       `json:"keys"`
+	Since time.Time `json:"since"`
+}
+
 // Settings are global preferences.
 type Settings struct {
 	WarnDays   int      `json:"warn_days,omitempty"`   // default 14
@@ -266,6 +273,7 @@ type Settings struct {
 	Repos    map[string]map[string]string `json:"repos,omitempty"`
 	MCP      []MCPLaunch                  `json:"mcp,omitempty"`       // servers `mcp-run` may start
 	PrintKey string                       `json:"print_key,omitempty"` // random key for the fingerprints of replaced values
+	Removed  *Removed                     `json:"removed,omitempty"`
 	LogTo    *LogTo                       `json:"log_to,omitempty"`
 	// CommitHooks: git hooks that run `ocluso commit-check` -> the folder they belong to.
 	CommitHooks map[string]string `json:"commit_hooks,omitempty"`

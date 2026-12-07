@@ -189,6 +189,9 @@ STRIPE_KEY=ocluso://MY_APP_STRIPE_KEY
 - `--dry-run` only shows the plan. `--yes` doesn't ask, leaves out what the plan warns about, and
   gives no stored key to an empty line, unless `--only` names the variable. To go back: `ocluso copy NAME` and paste
   it over the reference.
+- **Keys nobody wrote down.** In a project, `ocluso` and `ocluso project check` also name keys that the code or
+  `.env.example` reads and that neither ocluso nor the env files here have, with file and line. It only looks at the code's text, so it
+  can't tell which are optional. `ocluso convert --need STRIPE_KEY` asks for one and links it to the project.
 - `ocluso convert --example` writes `.env.example` with names and references but no values, for
   teammates.
 

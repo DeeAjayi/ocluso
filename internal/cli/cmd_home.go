@@ -47,6 +47,9 @@ func (a *App) cmdHome() error {
 	// A repository a teammate set up: its keys come before anything else.
 	if inProject && a.repoNeeds(dir) {
 		_, err := a.joinRepo(dir)
+		if f, lerr := a.load(); err == nil && lerr == nil {
+			a.printMissing(f, dir)
+		}
 		return err
 	}
 	a.printNeeds(a.views(f))
@@ -66,6 +69,7 @@ func (a *App) cmdHome() error {
 		for _, line := range a.configKeys(f, dir) {
 			a.printf("\nThis folder: %s\n", line)
 		}
+		a.printMissing(f, dir)
 	}
 	a.printf("\nAll keys: ocluso list   Add one: ocluso add NAME   Something not working: ocluso doctor   Everything else: ocluso help\n")
 	return nil
@@ -97,31 +101,39 @@ func (a *App) printNeeds(views []tokenView) {
 	}
 }
 
-// configKeys mentions config files right here that hold keys `ocluso convert`
-// can move for sure. Only the kinds whose program then needs no other command.
+// configFilesAt lists the config files in dir of the kinds whose program needs
+// no other command after `ocluso convert`.
+func configFilesAt(dir string) (out []string) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if linkCommands[configKind(e.Name(), &dotenv.File{})] != nil && e.Type().IsRegular() {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
+}
+
+// configKeys mentions config files here, and in the repository's folders below,
+// that hold keys `ocluso convert` can move for sure.
 func (a *App) configKeys(f *store.File, dir string) (out []string) {
-	entries, err := os.ReadDir(dir)
-	tr, terr := project.LoadTrust(config.TrustedProjects())
-	if err != nil || terr != nil {
+	tr, err := project.LoadTrust(config.TrustedProjects())
+	if err != nil {
 		return nil
 	}
 	var st *convertStore
-	for _, e := range entries {
-		kind := configKind(e.Name(), &dotenv.File{})
-		if linkCommands[kind] == nil || !e.Type().IsRegular() {
-			continue
-		}
-		d, err := a.loadConfig(filepath.Join(dir, e.Name()))
+	for _, path := range append(configFilesAt(dir), below(dir, configFilesAt)...) {
+		d, err := a.loadConfig(path)
 		if err != nil {
 			continue
 		}
+		name, _ := filepath.Rel(dir, path)
 		if st == nil {
 			if st, err = a.newConvertStore(f, false); err != nil {
 				return nil
 			}
 		}
 		if cc := a.planConfig(f, tr, st, d, nil, map[string]bool{}); cc.Error == "" && cc.todo() > 0 {
-			out = append(out, fmt.Sprintf("%s in plain text in %s. Move: ocluso convert %s", plural(cc.todo(), "key"), printable(e.Name()), typedPath(e.Name())))
+			out = append(out, fmt.Sprintf("%s in plain text in %s. Move: ocluso convert %s", plural(cc.todo(), "key"), printable(name), typedPath(name)))
 		}
 	}
 	return out

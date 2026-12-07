@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -37,6 +38,7 @@ type convertChange struct {
 	// Hazard is something in the folder that breaks if this line becomes a reference.
 	Hazard string `json:"hazard,omitempty"`
 	entry  int
+	plain  string // what a config file holds, whether it can be moved or not
 	value  string // to store; for "add", what the user typed
 }
 
@@ -70,7 +72,8 @@ type convertOptions struct {
 	files   []string // named files
 	only    []string
 	noShim  bool
-	careful bool // nobody looks at the plan (--yes): leave out hazards, and give no stored key to an empty line
+	need    map[string][]string // file, which may not exist yet -> variables it shall have
+	careful bool                // nobody looks at the plan (--yes): leave out hazards, and give no stored key to an empty line
 }
 
 // todo counts the changes that need no more input, and those that need a value.
@@ -126,14 +129,19 @@ func (a *App) planConvert(o convertOptions) (*convertPlan, error) {
 		if exampleRe.MatchString(path) && len(o.files) > 0 {
 			return nil, fmt.Errorf("%s is a template. Copy it to .env first, then: ocluso convert", printable(path))
 		}
-		v, err := a.viewDotenv(f, tr, path)
-		if err != nil {
+		var v *dotenvView
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) && o.need[path] != nil {
+			v = &dotenvView{File: path, Trust: "none", file: dotenv.New(path)}
+		} else if v, err = a.viewDotenv(f, tr, path); err != nil {
 			return nil, err
 		}
 		if done[v.File] {
 			continue
 		}
 		done[v.File] = true
+		if names := o.need[path]; names != nil && v.file != nil {
+			v.file = v.file.With(names)
+		}
 		cf := &convertFile{File: v.File, Changes: []*convertChange{}, Hazards: []string{}, InGit: v.InGit, trust: v.Trust, file: v.file, Error: v.Problem}
 		pl.Files = append(pl.Files, cf)
 		if v.file == nil {
@@ -304,16 +312,20 @@ func (a *App) convertOne(cf *convertFile, st *convertStore) error {
 		return fmt.Errorf("%s: %w", shown(cf.File), err)
 	}
 	dotenv.Tidy(cf.File)
-	if now, err := dotenv.Load(cf.File); err != nil || now.Src != cf.file.Src {
+	if !cf.file.Same() {
 		return fmt.Errorf("%s changed meanwhile, so it was left alone; run this again", shown(cf.File))
 	}
 	same := func(err error) error {
 		return fmt.Errorf("%s was not changed: %w\n  Keys stored so far stay stored; running this again uses them", shown(cf.File), err)
 	}
 	var failed error
+	var plain []*convertChange // the file itself held the key
 	all := todo
 	todo = nil
 	for _, c := range all {
+		if c.value != "" && c.Action != "add" {
+			plain = append(plain, c)
+		}
 		if c.value != "" {
 			name, isNew, err := st.put(filepath.Dir(cf.File), c.Var, c.value, c.Action == "add")
 			if err != nil { // too long for the keychain, say: the others can still go
@@ -356,6 +368,7 @@ func (a *App) convertOne(cf *convertFile, st *convertStore) error {
 	}
 	out, err := cf.file.Replace(tokens)
 	if err == nil {
+		out = cf.file.Trim(out)
 		err = cf.file.Write(out)
 	}
 	if err != nil {
@@ -368,6 +381,13 @@ func (a *App) convertOne(cf *convertFile, st *convertStore) error {
 	}
 	a.audit(audit.Entry{Event: "edit", Via: "cli", Tokens: keys(used), Cwd: filepath.Dir(cf.File), Result: "moved keys out of " + cf.File})
 	a.approveConverted(cf, out)
+	var removed []string
+	for _, c := range plain {
+		if c.Action != "keep" {
+			removed = append(removed, c.Token)
+		}
+	}
+	a.countRemoved(removed)
 	if cf.InGit {
 		cf.notes = append(cf.notes, "This file is in git: the old keys stay in its history, so they MUST be replaced at their provider.",
 			"Teammates who pull the change need ocluso, with keys of the same names.")
@@ -547,12 +567,30 @@ func (a *App) cmdConvert(in []string) error {
 	if err := a.refuseAgent("converting env files"); err != nil {
 		return err
 	}
-	p, err := parse(in, []spec{{"only", "", kMulti}, {"dry-run", "n", kBool}, {"yes", "y", kBool}, {"json", "", kBool}, {"no-shim", "", kBool}, {"example", "", kBool}, {"vault", "", kString}}, false)
+	p, err := parse(in, []spec{{"only", "", kMulti}, {"dry-run", "n", kBool}, {"yes", "y", kBool}, {"json", "", kBool}, {"no-shim", "", kBool}, {"example", "", kBool}, {"vault", "", kString}, {"need", "", kMulti}}, false)
 	if err != nil {
 		return err
 	}
 	if p.has("json") && !p.has("dry-run") && !p.has("yes") {
 		return usagef("--json needs --dry-run or --yes")
+	}
+	only := p.multi("only")
+	var needIn map[string][]string
+	if need := p.multi("need"); len(need) > 0 {
+		if len(p.pos)+len(only) > 0 || p.has("yes") || p.has("dry-run") || p.has("example") || p.has("vault") {
+			return usagef("usage: ocluso convert --need NAME[,NAME...]")
+		}
+		if !a.stdinTTY() {
+			return errors.New("--need asks for the key, so run it in a terminal")
+		}
+		if done, err := a.needPlan(need); done {
+			return err
+		}
+		f, err := a.load()
+		if err != nil {
+			return err
+		}
+		only, needIn = need, a.needFiles(f, need)
 	}
 	if done, err := a.convertConfig(p); done {
 		return err
@@ -567,7 +605,15 @@ func (a *App) cmdConvert(in []string) error {
 		return a.convertVault(p)
 	}
 	ask := !p.has("yes") && !p.has("dry-run")
-	pl, err := a.planConvert(convertOptions{files: p.pos, only: p.multi("only"), noShim: p.has("no-shim"), careful: p.has("yes")})
+	files := p.pos
+	if needIn != nil {
+		files = nil
+		for path := range needIn {
+			files = append(files, path)
+		}
+		sort.Strings(files)
+	}
+	pl, err := a.planConvert(convertOptions{files: files, need: needIn, only: only, noShim: p.has("no-shim"), careful: p.has("yes")})
 	if err != nil {
 		return err
 	}
@@ -615,7 +661,7 @@ func (a *App) cmdConvert(in []string) error {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	if ready+add == 0 && (pl.Shim == "" || !pl.refs) {
-		if len(p.multi("only")) > 0 && !pl.refs {
+		if len(only) > 0 && !pl.refs {
 			return exitError{exitErr, "Nothing was changed."}
 		}
 		a.printStart(pl)

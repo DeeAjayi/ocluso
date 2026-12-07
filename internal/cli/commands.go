@@ -187,7 +187,7 @@ var commands = []*command{
 		usage: []string{"convert [FILE...] [options]", "convert --example [FILE]"}, human: true, takes: "files", also: "move env-file migrate-env tfvars npmrc compose",
 		long: "The file keeps VAR=ocluso://NAME. Shows the plan and asks once. Also takes terraform.tfvars, .npmrc, .yarnrc.yml and compose.yaml (the program then gets the key as a variable), and any other config file (start the program with run --file).",
 		opts: []option{{"only", "", "VAR,...", "only these variables", ""}, oDry, oYes, {"no-shim", "", "", "don't link the command that starts the project", ""},
-			{"example", "", "", "write .env.example for teammates: names, no values", ""}, {"vault", "", "NAME", "find the keys in this 1Password vault and write their addresses", ""}, oJSON},
+			{"example", "", "", "write .env.example for teammates: names, no values", ""}, {"vault", "", "NAME", "find the keys in this 1Password vault and write their addresses", ""}, {"need", "", "NAME,...", "add keys this project needs: asks for each, hidden", ""}, oJSON},
 		ex: [][2]string{{"See the plan", "ocluso convert --dry-run"}, {"Terraform variables", "ocluso convert terraform.tfvars"}, {"For your team", "ocluso convert --example"}}, see: "dotenv, trust, import"},
 	{name: "kube", group: gFiles, short: "keep the logins in your kubeconfig in ocluso", takes: "move|restore|approve|protect|unprotect|allow", also: "kubernetes kubectl k8s kubeconfig helm",
 		usage: []string{"kube [--json]", "kube move [options]", "kube restore NAME", "kube protect|unprotect CONTEXT", "kube approve", "kube allow PROGRAM"},

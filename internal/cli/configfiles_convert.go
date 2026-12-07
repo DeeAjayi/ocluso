@@ -132,7 +132,7 @@ func brief(s string) string {
 
 // planConfig works out what to do with one file.
 func (a *App) planConfig(f *store.File, tr *project.Trust, st *convertStore, d *configDoc, only []string, seen map[string]bool) *configConvert {
-	cc := &configConvert{File: d.path, Kind: d.kind, Changes: []*convertChange{}, InGit: gitTracked(d.path), Unread: unread(d.conf), doc: d, env: map[string]string{}, vars: map[int]string{}}
+	cc := &configConvert{File: d.path, Kind: d.kind, Changes: []*convertChange{}, Unread: unread(d.conf), doc: d, env: map[string]string{}, vars: map[int]string{}}
 	old := tr.Files[(&project.ConfigFile{Path: d.path}).Key()]
 	req, err := d.request(f, old, false)
 	if err != nil {
@@ -205,6 +205,7 @@ func (a *App) planConfig(f *store.File, tr *project.Trust, st *convertStore, d *
 		if kind != plainKey {
 			continue
 		}
+		ch.plain = e.Value
 		if ch.Reason = why; ch.Reason == "" {
 			ch.Reason = d.obstacle(v, tf)
 		}
@@ -245,6 +246,7 @@ func (a *App) planConfig(f *store.File, tr *project.Trust, st *convertStore, d *
 		cc.Error = fmt.Sprintf("%s was left alone: it %s", shown(d.path), why)
 	}
 	if cc.todo() > 0 {
+		cc.InGit = st.kr != nil && gitTracked(d.path) // not for a report
 		if err := d.file.Writable(); err != nil {
 			cc.Error = err.Error()
 		} else if _, err := d.rewrite(cc.Changes, cc.vars); err != nil { // before anything is stored
@@ -728,6 +730,7 @@ func (a *App) applyOneConfig(cc *configConvert, st *convertStore) error {
 	}
 	cc.Done = true
 	a.audit(audit.Entry{Event: "edit", Via: "cli", Tokens: keys(used), Cwd: filepath.Dir(d.path), Result: "moved keys out of " + d.path})
+	a.countRemoved(keys(used))
 	if approve {
 		cc.state = project.TrustOK
 		a.audit(audit.Entry{Event: "trust", Via: "cli", Tokens: req.Names(), Cwd: filepath.Dir(d.path), Result: "trusted " + filepath.Base(d.path) + " written by convert"})

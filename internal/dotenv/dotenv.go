@@ -84,6 +84,11 @@ type File struct {
 	Src     string
 	Link    bool // reached through a symlink
 	Entries []Entry
+
+	isNew  bool     // see New
+	before *string  // what the disk has, if Src has more (see With)
+	added  []string // names With added
+	nl     string
 }
 
 // ErrNotFile means the path is a directory, a pipe or the like. Some password

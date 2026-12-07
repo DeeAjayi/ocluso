@@ -136,14 +136,10 @@ func (a *App) cmdReport(in []string) error {
 		}
 	}
 	if p.has("json") {
-		return json.NewEncoder(a.Stdout).Encode(map[string]any{"total": total, "places": places.list(), "folders_looked_in": looked})
+		return json.NewEncoder(a.Stdout).Encode(map[string]any{"total": total, "places": places.list(), "folders_looked_in": looked, "removed_keys": removedKeys(f)})
 	}
 	if p.has("share") { // safe to post: no names, no paths
-		if total == 0 {
-			a.printf("My computer has no API keys lying around in plain text, checked with ocluso report. Yours? https://deeajayi.github.io/ocluso/\n")
-		} else {
-			a.printf("%s lying around in plain text on my computer, says ocluso report. Yours? https://deeajayi.github.io/ocluso/\n", plural(total, "API key"))
-		}
+		a.printf("%s\n", shareLine(removedKeys(f), total))
 		return nil
 	}
 	if total == 0 {
@@ -176,6 +172,9 @@ func (a *App) cmdReport(in []string) error {
 	}
 	if own.Keys > 0 {
 		a.printf("\nOcluso doesn't clean other programs' sign-in files. Where you can, sign in again with their own keychain option.\n")
+	}
+	if n := removedKeys(f); n > 0 {
+		a.printf("\nTaken out of plain-text files with ocluso since %s: %s.\n", f.Settings.Removed.Since.Local().Format("2 Jan 2006"), plural(n, "key"))
 	}
 	a.printf("\nLooked at your shell files and history, this terminal, MCP settings, known sign-in files and %s.\n"+
 		"Not the whole disk, and nothing was changed, stored or sent. Keys in the keychain are safer, not out of reach:\n"+
@@ -297,6 +296,7 @@ func (a *App) reportPlaces(f *store.File, unattended bool) (places reportPlaces,
 	for _, d := range setup.ClaudeFolders(home) {
 		folders[d] = true
 	}
+	conf := place("config_files", "Projects' other config files (tfvars, .npmrc, .yarnrc.yml, compose)", "ocluso convert FILE")
 	tr, _ := project.LoadTrust(config.TrustedProjects())
 	done := map[string]bool{}
 	for _, d := range keys(folders) {
@@ -327,6 +327,21 @@ func (a *App) reportPlaces(f *store.File, unattended bool) (places reportPlaces,
 				}
 			}
 			env.add(printable(tilde(v.File)), ns, vs...)
+		}
+		for _, file := range configFilesAt(d) {
+			doc, err := a.loadConfig(file)
+			if err != nil || tr == nil || done[doc.path] || filepath.Dir(doc.path) == physical(home) { // those are below
+				continue
+			}
+			done[doc.path] = true
+			var ns, vs []string
+			// With no stored values to compare with, nothing can ask the user anything.
+			for _, c := range a.planConfig(f, tr, &convertStore{a: a, names: map[string]string{}, planned: map[string]bool{}}, doc, nil, map[string]bool{}).Changes {
+				if c.plain != "" {
+					ns, vs = append(ns, c.Var), append(vs, c.plain)
+				}
+			}
+			conf.add(printable(tilde(doc.path)), ns, vs...)
 		}
 	}
 
@@ -432,6 +447,7 @@ func (a *App) reportSummary(f *store.File, asJSON bool) error {
 		Version   string         `json:"ocluso"`
 		At        string         `json:"at"`
 		Plain     int            `json:"plain_text_keys"`
+		Removed   int            `json:"removed_keys"`
 		Places    map[string]int `json:"places"`
 		Stored    int            `json:"stored_keys"`
 		Due       int            `json:"overdue_keys"`
@@ -440,12 +456,12 @@ func (a *App) reportSummary(f *store.File, asJSON bool) error {
 		Guarded   int            `json:"ai_agents_guarded"`
 		Looked    int            `json:"folders_looked_in"`
 		Skipped   int            `json:"folders_skipped"`
-	}{1, Version, a.Now().UTC().Format("2006-01-02T15:04Z"), total, by, len(f.Tokens), due, offLimits, agents, guarded, looked, skipped}
+	}{1, Version, a.Now().UTC().Format("2006-01-02T15:04Z"), total, removedKeys(f), by, len(f.Tokens), due, offLimits, agents, guarded, looked, skipped}
 	// The person whose computer this is can see that it was asked for.
 	a.audit(audit.Entry{Event: "report", Via: "cli", Cwd: "/", Command: "ocluso report --summary", Result: fmt.Sprintf("numbers only: %d in plain text, %d overdue", total, due)})
 	if asJSON {
 		return json.NewEncoder(a.Stdout).Encode(out)
 	}
-	a.printf("plain-text keys: %d, overdue keys: %d of %d, AI agents guarded: %d of %d\n", out.Plain, out.Due, out.Stored, out.Guarded, out.Agents)
+	a.printf("plain-text keys: %d, taken out so far: %d, overdue keys: %d of %d, AI agents guarded: %d of %d\n", out.Plain, out.Removed, out.Due, out.Stored, out.Guarded, out.Agents)
 	return nil
 }

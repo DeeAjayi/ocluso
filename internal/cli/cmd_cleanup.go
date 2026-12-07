@@ -151,6 +151,7 @@ func (a *App) cmdCleanup(in []string) error {
 				continue
 			}
 			histDone += k
+			a.countRemoved(h.Tokens)
 			a.audit(audit.Entry{Event: "cleanup", Via: "cli", Tokens: h.Tokens, Result: fmt.Sprintf("deleted %s from %s", plural(k, "history entry"), h.File)})
 			if !p.has("json") {
 				a.printf("Deleted %s from %s.\n", plural(k, "entry"), tilde(h.File))
@@ -330,6 +331,7 @@ func (a *App) removeRC(lines []rcLine) (int, error) {
 			removed[l.Name] = true
 		}
 		a.audit(audit.Entry{Event: "cleanup", Via: "cli", Tokens: tokens, Result: "removed " + strings.Join(at, ", ") + " from " + file})
+		a.countRemoved(tokens)
 		a.eprintf("Removed %s from %s\n", strings.Join(at, ", "), tilde(file))
 	}
 	// A variable some other line still sets must stay set.

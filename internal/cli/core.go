@@ -117,6 +117,7 @@ func (a *App) recordRotation(name, old, value string, expires *time.Time, now ti
 			}
 		}
 		t.RotatedAt = &now
+		t.Cleaned = false // the new value has not been in a file yet
 		t.LastCheck = nil
 		if t.ExpirySource != "manual" {
 			t.ExpiresAt, t.ExpirySource = nil, ""
