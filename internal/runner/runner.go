@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 type Options struct {
 	Env     map[string]string // variables to inject (name -> value)
 	Secrets []redact.Secret   // values to mask in output
+	Hidden  *atomic.Int64     // if set, counts the values masked
 	Mask    bool              // false: exec directly, no output filtering
 	PTY     string            // "auto" (default), "always", "never"
 	// ExcludePathDir is removed from PATH when resolving argv[0] (shim dir).
@@ -192,7 +194,9 @@ func runPipes(cmd *exec.Cmd, o Options) (int, error) {
 	outW.Close()
 	errW.Close()
 	mo := redact.NewWriter(o.Stdout, o.Secrets, o.Idle)
+	mo.Hidden = o.Hidden
 	me := redact.NewWriter(o.Stderr, o.Secrets, o.Idle)
+	me.Hidden = o.Hidden
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go pump(mo, outR, &wg)
@@ -268,6 +272,7 @@ func runPTY(cmd *exec.Cmd, o Options) (int, error) {
 	}()
 	go func() { _, _ = io.Copy(ptmx, o.Stdin) }()
 	mo := redact.NewWriter(o.Stdout, o.Secrets, o.Idle)
+	mo.Hidden = o.Hidden
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go pump(mo, ptmx, &wg)
@@ -286,7 +291,7 @@ func Capture(argv []string, env map[string]string, secrets []redact.Secret, dir 
 
 // CaptureContext is Capture that also stops (killing the whole process group)
 // when ctx is cancelled; it then returns exit code 130.
-func CaptureContext(ctx context.Context, argv []string, env map[string]string, secrets []redact.Secret, dir string, timeout time.Duration, limit int) (string, int, error) {
+func CaptureContext(ctx context.Context, argv []string, env map[string]string, secrets []redact.Secret, dir string, timeout time.Duration, limit int, hidden ...*atomic.Int64) (string, int, error) {
 	path, err := LookPath(argv[0], "")
 	if err != nil {
 		return "", 127, err
@@ -301,6 +306,9 @@ func CaptureContext(ctx context.Context, argv []string, env map[string]string, s
 	cmd.Stdin = devnull
 	lw := &limitWriter{limit: limit}
 	mw := redact.NewWriter(lw, secrets, time.Hour)
+	if len(hidden) > 0 {
+		mw.Hidden = hidden[0]
+	}
 	cmd.Stdout = mw
 	cmd.Stderr = mw
 	if err := cmd.Start(); err != nil {

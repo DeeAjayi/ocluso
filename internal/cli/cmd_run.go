@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -143,10 +144,11 @@ func (a *App) cmdRun(in []string) (int, error) {
 		res = "unmasked (interactive)"
 	}
 	a.audit(audit.Entry{ID: id, Event: "access", Via: "run", Tokens: r.names, Command: strings.Join(argv, " "), Result: res}, r.secrets...)
-	code, err := runner.Run(argv, runner.Options{Env: r.env, Secrets: r.secrets, Mask: !p.has("no-mask"),
+	var hidden atomic.Int64
+	code, err := runner.Run(argv, runner.Options{Hidden: &hidden, Env: r.env, Secrets: r.secrets, Mask: !p.has("no-mask"),
 		PTY: pty, ExcludePathDir: config.ShimDir(), Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr})
 	a.audit(audit.Entry{ID: id, Event: "end", Via: "run", Tokens: r.names, Command: strings.Join(argv, " "),
-		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds()}, r.secrets...)
+		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load()}, r.secrets...)
 	return code, err
 }
 
@@ -200,9 +202,11 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 	}
 	id, start := audit.NewID(), time.Now()
 	a.audit(audit.Entry{ID: id, Event: "access", Via: "shim", Tokens: injected, Command: strings.Join(in, " ")}, opts.Secrets...)
+	var hidden atomic.Int64
+	opts.Hidden = &hidden
 	code, err := runner.Run(in, opts)
 	a.audit(audit.Entry{ID: id, Event: "end", Via: "shim", Tokens: injected, Command: strings.Join(in, " "),
-		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds()}, opts.Secrets...)
+		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load()}, opts.Secrets...)
 	return code, err
 }
 

@@ -40,6 +40,7 @@ type Entry struct {
 	Parent     string    `json:"parent,omitempty"` // parent process name and pid, e.g. "zsh[123]"
 	Result     string    `json:"result,omitempty"` // exit code, check status, guard rule…
 	DurationMS int64     `json:"duration_ms,omitempty"`
+	Hidden     int64     `json:"hidden,omitempty"` // how often a value was masked in the output
 }
 
 // MaxSize triggers rotation.

@@ -77,6 +77,7 @@ Agents & shell
 Audit
   log [NAME] [--since 24h] [--agents] [--event access|denied|check|…] [-n 50] [--json] [-f]
                            who used which token, when, for which command (never values)
+  seen [NAME...] [--json]  search saved AI agent conversations on this machine for your stored keys
   guard -- 'CMD'           test whether the agent guard would block CMD
   mcp                      MCP server (stdio) for agents
   hook <name>              agent hook entry points (used by setup)
@@ -147,6 +148,8 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdImport(rest)
 	case "project":
 		err = a.cmdProject(rest)
+	case "seen":
+		err = a.cmdSeen(rest)
 	case "start":
 		err = a.cmdStart(rest)
 	case "use":

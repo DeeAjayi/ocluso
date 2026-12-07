@@ -161,6 +161,18 @@ The file then holds a placeholder, `{{ocluso:API_KEY}}`, and the server starts t
 because the app sends that key itself. `mcp-run` starts only servers recorded by `move`; if you
 edit one by hand, run `ocluso mcp-keys approve`. Codex's `config.toml` isn't covered.
 
+### Has an AI agent already seen a key?
+
+```bash
+ocluso seen
+```
+
+Claude Code, Codex, Cursor and Gemini CLI save their conversations on your machine. This
+searches them for your stored keys, without showing any, and says which agent saw which key and
+when. A key found there was most likely sent to the AI provider too, so replace it. "Not found"
+is no proof: deleted conversations, other machines and scrambled values can't be checked. The
+audit log also notes when a key was hidden from a command's output.
+
 ### Old keys
 
 When you rotate a key, ocluso keeps a fingerprint of the old one, never the value. If the old

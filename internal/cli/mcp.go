@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DeeAjayi/ocluso/internal/agent"
@@ -495,10 +496,11 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 			}
 		}
 	}()
-	out, code, err := runner.CaptureContext(ctx, []string{"/bin/sh", "-c", args.Command}, r.env, r.secrets, args.Cwd, timeout, 200*1024)
+	var hidden atomic.Int64
+	out, code, err := runner.CaptureContext(ctx, []string{"/bin/sh", "-c", args.Command}, r.env, r.secrets, args.Cwd, timeout, 200*1024, &hidden)
 	close(stop)
 	a.audit(audit.Entry{ID: id, Event: "end", Via: "mcp", Tokens: r.names, Command: args.Command, Cwd: args.Cwd,
-		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds()}, r.secrets...)
+		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load()}, r.secrets...)
 	if err != nil {
 		return cmdFail(err.Error())
 	}

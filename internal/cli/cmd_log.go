@@ -117,6 +117,9 @@ func (a *App) printEntries(es []audit.Entry) {
 			what = what[:69] + "…"
 		}
 		res := e.Result
+		if e.Hidden > 0 {
+			res += ", value hidden from output"
+		}
 		if e.DurationMS > 0 {
 			res += fmt.Sprintf(" (%s)", (time.Duration(e.DurationMS) * time.Millisecond).Round(time.Millisecond))
 		}

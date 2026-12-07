@@ -362,6 +362,7 @@ func (a *App) startClean(ks []*startKey) error {
 
 // startHints points at other plain-text copies, without changing anything.
 func (a *App) startHints() {
+	a.printf("Has an AI agent already seen these keys? ocluso seen\n")
 	if f, err := a.load(); err == nil {
 		if stored, err := a.storedValues(f, &cleanupPlan{}); err == nil {
 			if hits, _ := rcscan.ScanHistory(rcscan.HistoryFiles(config.Home()), stored); len(hits) > 0 {

@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -109,6 +110,7 @@ type Writer struct {
 	timer   *time.Timer
 	err     error
 	closed  bool
+	Hidden  *atomic.Int64 // if set, counts the values masked
 }
 
 // NewWriter returns a masking writer. idle<=0 uses DefaultIdle.
@@ -176,6 +178,24 @@ func (w *Writer) properPrefix(rest []byte) *pattern {
 	return nil
 }
 
+func (w *Writer) count() {
+	if w.Hidden != nil {
+		w.Hidden.Add(1)
+	}
+}
+
+// Forms returns the ways a value is recognised: plain, escaped and encoded.
+func Forms(s Secret) [][]byte {
+	by, _ := buildPatterns([]Secret{s})
+	var out [][]byte
+	for _, ps := range by {
+		for _, p := range ps {
+			out = append(out, p.b)
+		}
+	}
+	return out
+}
+
 // process emits everything that is decidable and holds the rest.
 func (w *Writer) process() {
 	off := len(w.carry)
@@ -189,6 +209,7 @@ func (w *Writer) process() {
 	for i < off {
 		if p := w.matchAt(data, i); p != nil && i+len(p.b) > off {
 			out.Write(p.label)
+			w.count()
 			i += len(p.b)
 			last = i
 			break
@@ -206,6 +227,7 @@ func (w *Writer) process() {
 		if p := w.matchAt(data, i); p != nil {
 			out.Write(data[last:i])
 			out.Write(p.label)
+			w.count()
 			i += len(p.b)
 			last = i
 			continue
