@@ -224,9 +224,11 @@ func splitLines(s string) []string {
 	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 
+const maxDiff = 4_000_000
+
 func lcsOps(a, b []string) []string {
 	n, m := len(a), len(b)
-	if n*m > 4_000_000 { // pathological: show replace
+	if n*m > maxDiff { // pathological: show replace
 		var out []string
 		for _, l := range a {
 			out = append(out, "-"+l)

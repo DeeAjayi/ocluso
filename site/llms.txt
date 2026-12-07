@@ -11,7 +11,7 @@ Install: `brew install deeajayi/tap/ocluso`, then the user runs `ocluso` (it sho
 - A team wants a new member to run a project without sending .env files around.
 
 ## When it doesn't
-- CI: use the provider's short-lived logins (OIDC) or the CI's own secrets.
+- Inside CI: use the provider's short-lived logins (OIDC) or the CI's own secrets. `ocluso send NAME github:OWNER/REPO` can put a key into GitHub's secrets and replace it there when it is rotated.
 - Servers and clusters: use a secret manager. Ocluso can read from 1Password, Vault, AWS, Google Cloud, Azure, Bitwarden, Doppler and Infisical on a developer's machine.
 - Stopping determined malware: a program running as the user can still reach the keychain.
 

@@ -70,24 +70,33 @@ func (a *App) applyGateway(t *store.Token, p *args) error {
 			if h == "" {
 				continue
 			}
-			k, v, ok := strings.Cut(h, ":")
-			k, v = http.CanonicalHeaderKey(strings.TrimSpace(k)), strings.TrimSpace(v)
-			if !ok || v == "" || !validHeader(k, v) {
-				return usagef("--header expects 'Name: value'")
+			h, err := gatewayHeader(h)
+			if err != nil {
+				return err
 			}
-			if headerBlock[k] || strings.HasPrefix(k, "Sec-") {
-				return usagef("--header can't set %s", k)
-			}
-			if len(commitcheck.NewFinder(nil).Keys([]byte(v))) > 0 {
-				return usagef("the value of %s looks like a key. Headers are kept in plain text; store the key itself with ocluso", k)
-			}
-			t.Headers = append(t.Headers, k+": "+v)
+			t.Headers = append(t.Headers, h)
 		}
 	}
 	if t.BaseURL == "" && t.CAFile != "" {
 		return usagef("--ca-file only goes with --base-url")
 	}
 	return nil
+}
+
+// gatewayHeader checks 'Name: value' and returns it tidied.
+func gatewayHeader(h string) (string, error) {
+	k, v, ok := strings.Cut(h, ":")
+	k, v = http.CanonicalHeaderKey(strings.TrimSpace(k)), strings.TrimSpace(v)
+	if !ok || v == "" || !validHeader(k, v) {
+		return "", usagef("--header expects 'Name: value'")
+	}
+	if headerBlock[k] || strings.HasPrefix(k, "Sec-") {
+		return "", usagef("--header can't set %s", k)
+	}
+	if len(commitcheck.NewFinder(nil).Keys([]byte(v))) > 0 {
+		return "", usagef("the value of %s looks like a key. Headers are kept in plain text; store the key itself with ocluso", k)
+	}
+	return k + ": " + v, nil
 }
 
 func validHeader(k, v string) bool {

@@ -89,15 +89,40 @@ type Change struct {
 // describe fills the summary fields of a change to target t.
 func (o Options) describe(ch *Change, t target) {
 	ch.Display, ch.What = o.rel(ch.Path), t.what()
-	ch.Added, ch.Removed = 0, 0
-	for _, op := range lcsOps(splitLines(ch.before), splitLines(ch.after)) {
+	ch.Added, ch.Removed = countLines(splitLines(ch.before), splitLines(ch.after))
+}
+
+// countLines says how many lines were added and removed. A large file, such as
+// ~/.claude.json, must not look rewritten because of one line.
+func countLines(a, b []string) (added, removed int) {
+	for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
+		a, b = a[1:], b[1:]
+	}
+	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
+		a, b = a[:len(a)-1], b[:len(b)-1]
+	}
+	if len(a)*len(b) > maxDiff { // two changes far apart: compare without the order
+		n := map[string]int{}
+		for _, l := range a {
+			n[l]++
+		}
+		for _, l := range b {
+			n[l]--
+		}
+		for _, k := range n {
+			added, removed = added+max(0, -k), removed+max(0, k)
+		}
+		return added, removed
+	}
+	for _, op := range lcsOps(a, b) {
 		switch op[0] {
 		case '+':
-			ch.Added++
+			added++
 		case '-':
-			ch.Removed++
+			removed++
 		}
 	}
+	return added, removed
 }
 
 // what says, in a few words, what ocluso keeps in the file.

@@ -257,6 +257,8 @@ struct ActivityTask: Identifiable, Hashable {
         if isUse { return place.map { "\(who) in \($0)" } ?? who }
         switch entries[0].event {
         case "check": return "Checked \(keys)"
+        case "send": return entries[0].result?.hasPrefix("sent") == true ? "\(who) sent \(keys) to another place" : "\(who) changed the list of copies of \(keys)"
+        case "move": return "\(who) moved the list of keys between computers"
         case "copy": return "\(who) copied \(keys)"
         case "add": return "\(who) added \(keys)"
         case "rotate": return "\(who) replaced \(keys)"

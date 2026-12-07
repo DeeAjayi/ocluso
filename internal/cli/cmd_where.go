@@ -465,6 +465,9 @@ func (a *App) cmdWhere(in []string) error {
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", x.label(), firstNonEmpty(strings.Join(x.Commands, ", "), "-"), last, times, strings.Join(notes, "; "))
 		}
 		tw.Flush()
+		if in := copiesOf(f.Get(v.Name)); in != "" {
+			a.printf("  Copies in %s\n", in)
+		}
 		var idle []string
 		for _, c := range v.Commands {
 			if !used[c] {

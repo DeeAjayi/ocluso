@@ -12,7 +12,6 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/checks"
 	"github.com/DeeAjayi/ocluso/internal/config"
 	"github.com/DeeAjayi/ocluso/internal/dotenv"
-	"github.com/DeeAjayi/ocluso/internal/keyring"
 	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
@@ -97,7 +96,7 @@ func (a *App) cmdImport(in []string) error {
 			it.Action, it.Reason = "skip", "an old value of "+retired.Name+", replaced on "+at.Local().Format("2 Jan 2006")
 		case f.Locked(it.value) != nil: // a second copy would get round Touch ID
 			it.Action, it.Reason = "skip", "ocluso has it behind Touch ID as "+f.Locked(it.value).Name
-		case keyring.ValidateName(it.Name) != nil:
+		case validName(it.Name) != nil:
 			it.Action, it.Reason = "skip", "not a usable token name"
 		case seen[it.Name]:
 			it.Action, it.Reason = "skip", "already taken from another file"

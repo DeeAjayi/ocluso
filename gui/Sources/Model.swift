@@ -52,7 +52,23 @@ struct Token: Codable, Identifiable, Hashable {
     var warn_days: Int?
     var check: CustomCheck?
     var last_check: LastCheck?
+    var copies: [Copy]?
     var health: HealthReport
+
+    /// A place outside this Mac that has the key too (`ocluso send`).
+    struct Copy: Codable, Hashable {
+        var place: String
+        var secret: String? // on GitHub; nil = the user put it there
+        var app: String?
+        var env: String?
+        var at: Date?
+        var label: String {
+            guard let s = secret else { return Outside.text(place, max: 80) }
+            return Outside.text("\(place) (\(s)\(env.map { ", environment \($0)" } ?? app.map { ", \($0)" } ?? ""))", max: 160)
+        }
+    }
+    /// Copies made before the key was last replaced.
+    var oldCopies: [Copy] { (copies ?? []).filter { c in c.at.map { $0 < (lastRotated ?? .distantPast) } ?? true } }
 
     var lastRotated: Date? { rotated_at ?? created_at }
     var inOnePassword: Bool { store == "1password" }
@@ -106,7 +122,8 @@ struct Token: Codable, Identifiable, Hashable {
     var canReplace: Bool { hasValue && !isElsewhere }
     /// Something the user has to act on. A check that could not run is usually
     /// just being offline, so it is not enough on its own.
-    var needsAttention: Bool { health.level == 1 || health.level == 2 || !alerts(seen: []).isEmpty }
+    /// An old copy elsewhere is not a reason to replace the key; its page says so.
+    var needsAttention: Bool { (health.level == 1 && health.status != "old_copy") || health.level == 2 || !alerts(seen: []).isEmpty }
     /// Nothing is known to be wrong, but the last check did not confirm it works.
     var isUnverified: Bool { !needsAttention && last_check?.status != "valid" }
     var isHealthy: Bool { !needsAttention && !isUnverified }

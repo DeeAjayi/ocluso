@@ -111,6 +111,8 @@ ocluso check                              # online: tests each token, records re
 | `check [NAME…] [--quiet] [--json]` | Live validity check |
 | `run [-t NAME]… -- CMD` | Run with tokens in the child's environment; output masked |
 | `copy NAME` | Clipboard, auto-cleared after 30s. Humans only |
+| `send NAME github:OWNER/REPO` | Put a key into GitHub's secrets and keep that copy in step. Humans only. See [below](#copies-in-github-and-other-places) |
+| `move --save` / `move FILE` | Set up your keys [on a new computer](#a-new-computer). Humans only |
 | `project init NAME…` / `project check` | `.ocluso.toml`: per-repo token names, safe to commit. `--agents-md` also adds a section to the repo's AGENTS.md |
 | `trust [DIR\|FILE] [--yes]` / `untrust [DIR\|FILE]` / `trust --list` | Approve a repo's `.ocluso.toml` and the references in its `.env` on this machine. Nothing they ask for is injected before that. Humans only |
 | `shims [list\|sync\|add CMD\|rm CMD]` | Commands that get tokens automatically |
@@ -409,6 +411,41 @@ ocluso where [NAME…]     # folders, commands, last use, how often
 This comes from the audit log, approved `.ocluso.toml` files, `ocluso use` and approved MCP
 servers. Worktrees count as their main repository, and folders that are gone are marked. `rm` and
 `rotate` also name the folders.
+
+### Copies in GitHub and other places
+
+Cloud agents and CI can't reach your keychain, so they need a copy of the key.
+
+```bash
+ocluso send OPENAI_API_KEY github:acme/shop              # a secret for GitHub Actions
+ocluso send OPENAI_API_KEY github:acme/shop --env prod   # only for that deployment environment
+ocluso send OPENAI_API_KEY --by-hand Cursor              # you pasted it there yourself: note it
+ocluso send                                              # every copy, and which ones are old
+ocluso send OPENAI_API_KEY                               # bring old copies up to date
+```
+
+- GitHub's own tool, [`gh`](https://cli.github.com), encrypts the key and sends it. The key goes to `gh` through a
+  pipe. It signs in with your `gh` login, or with the key you linked to `gh`.
+- Ocluso shows the repository and asks before the first time. A secret that is already there is only replaced if you say so.
+- `ocluso rotate` then replaces the copy on GitHub too (`--no-send` doesn't). If somebody changed or deleted it there
+  meanwhile, ocluso leaves it alone and tells you.
+- Ocluso can't see or change a copy noted with `--by-hand`. It reminds you after you replace the key.
+- A copy is out of ocluso's hands: code in a workflow can read it, and the activity log doesn't see it being used. Give each
+  place its own key with as few rights as possible.
+- `hacked`, `where` and `rm` name the copies. `--forget PLACE` stops tracking one; delete it there yourself.
+
+### A new computer
+
+```bash
+ocluso move --save              # old computer: writes ocluso-keys.json
+ocluso move ocluso-keys.json    # new computer: shows what it will do, asks first
+```
+
+The file has names and settings, never a key. Anything in it that could change where a key goes is shown with CHECK
+before you say yes. Keys kept in 1Password or another secret manager, and AWS profiles, work
+again once you are signed in there. For the rest, ocluso asks you to paste a new key. Run it again to continue
+later. To take the same keys along, run `ocluso migrate --to 1password` before you save the list. Your own check
+commands, project approvals and Kubernetes logins don't come along; ocluso says what to do about them.
 
 ### Has an AI agent already seen a key?
 
@@ -815,7 +852,7 @@ What fails, with a message pointing at the right command:
 - Changing ocluso's own files or switching off its hooks, `git credential fill`, and saving a
   token in a git remote's address
 
-The tool itself also refuses `copy`, `--no-mask`, `rotate`, `edit`, `rm` and `setup` when
+The tool itself also refuses `copy`, `send`, `move`, `--no-mask`, `rotate`, `edit`, `rm` and `setup` when
 it detects an agent, and never injects `--no-agents` tokens into agent processes.
 `--agents=claude-code,codex` limits a token to those agents. An MCP client that setup didn't
 configure is called `mcp:` plus the name it gives itself. Names are self-reported, so this keeps

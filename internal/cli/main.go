@@ -69,6 +69,8 @@ func (a *App) Run(argv []string) int {
 		code, err = a.cmdRun(rest)
 	case "shim-exec":
 		code, err = a.cmdShimExec(rest)
+	case "send":
+		err = a.cmdSend(rest)
 	case "copy":
 		err = a.cmdCopy(rest)
 	case "map":
@@ -77,6 +79,8 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdMap(rest, true)
 	case "backend":
 		err = a.cmdBackend(rest)
+	case "move":
+		err = a.cmdMove(rest)
 	case "migrate":
 		err = a.cmdMigrate(rest)
 	case "log":

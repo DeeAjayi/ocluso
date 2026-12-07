@@ -366,6 +366,11 @@ GITHUB_TOKEN  not checked  unknown   tofu, terraform, gh
     <p><code>ocluso seen</code> searches the conversations Claude Code, Codex, Cursor and Gemini CLI save on your machine for your stored keys, without showing any. A key found there was most likely sent to the AI provider too, so replace it. "Not found" is no proof: deleted conversations, other machines and scrambled values can't be checked.</p>
     <h3 id="where">Where is a key used?</h3>
     <p><code>ocluso where</code> lists the folders, commands and MCP servers that use each key, and when they last did. Look there before you replace or delete one.</p>
+    <h3 id="send">Copies in GitHub and other places</h3>
+    <p>Cloud agents and CI can't reach your keychain, so they need a copy of the key. <code>ocluso send OPENAI_API_KEY github:acme/shop</code> puts it into GitHub's secrets for Actions, through GitHub's own tool, <code>gh</code>. It asks first. When you replace the key with <code>ocluso rotate</code>, the copy on GitHub is replaced too, unless somebody changed it there meanwhile.</p>
+    <p>Did you paste a key into Cursor or Devin? Note it with <code>ocluso send OPENAI_API_KEY --by-hand Cursor</code>. Ocluso can't change it there, but reminds you after you replace the key. <code>ocluso send</code> lists every copy. A copy is out of ocluso's hands, so give each place its own key with as few rights as possible.</p>
+    <h3 id="move">Move to a new computer</h3>
+    <p>On the old one, <code>ocluso move --save</code> writes a file with the names and settings of your keys, never a key itself. On the new one, <code>ocluso move ocluso-keys.json</code> sets them up. Keys in 1Password or another secret manager work again once you are signed in; for the rest, ocluso asks you to paste a new key.</p>
     <h3 id="hacked">If your computer was hacked</h3>
     <p><code>ocluso hacked</code> lists every key, the most dangerous first, with the page that cancels it, and keeps track of what you replaced. It starts with the most important advice: if this computer may not be clean, make the new keys on another one.</p>
     <h3 id="old-keys">Old keys</h3>
@@ -847,6 +852,8 @@ ocluso run -- make deploy</code></pre>
         <tbody>
           <tr><td class="nw"><code>ocluso</code></td><td>Set everything up the first time; after that, show what needs you and this folder's keys.</td></tr>
           <tr><td class="nw"><code>report [--share]</code></td><td>List the keys any program could read right now. Changes nothing. People only.</td></tr>
+          <tr><td class="nw"><code>send NAME github:OWNER/REPO</code></td><td>Put a key into GitHub's secrets and keep the copy in step. <code>--by-hand PLACE</code> notes one you made yourself. People only.</td></tr>
+          <tr><td class="nw"><code>move --save</code>, <code>move FILE</code></td><td>Set up your keys on a new computer. People only.</td></tr>
           <tr><td class="nw"><code>hacked [--since 2d]</code></td><td>What to replace first, and where. People only.</td></tr>
           <tr><td class="nw"><code>doctor</code></td><td>Find what is broken, with the fix to type.</td></tr>
           <tr><td class="nw"><code>convert [FILE…]</code> / <code>dotenv</code></td><td>Move keys out of <code>.env</code> files, or show what they hold.</td></tr>

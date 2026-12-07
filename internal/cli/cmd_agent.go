@@ -162,7 +162,7 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 		return nil
 	}
 	if isSetup {
-		a.printf("Done. Backups of modified files: %s\n", filepath.Join(config.Dir(), "backups"))
+		a.printf("Done. Each file as it was before ocluso first changed it: %s\n", filepath.Join(config.Dir(), "backups"))
 		a.printf("Open a new terminal (or `exec $SHELL`), and quit and reopen your AI apps to pick it up. Undo everything: ocluso teardown\n")
 		if claudeHooksOff() {
 			a.printf("Note: %s.\n", claudeHooksNote)

@@ -55,7 +55,7 @@ func Worst(a, b Level) Level {
 // Report is a token's computed health.
 type Report struct {
 	Level   Level    `json:"level"`
-	Status  string   `json:"status"` // ok|expiring|expired|rotation_due|rotation_overdue|invalid|check_error|unchecked
+	Status  string   `json:"status"` // ok|expiring|expired|rotation_due|rotation_overdue|old_copy|invalid|check_error|unchecked
 	Reasons []string `json:"reasons"`
 	// Dates for UIs.
 	ExpiresInDays  *int       `json:"expires_in_days,omitempty"`
@@ -112,6 +112,9 @@ func Evaluate(t *store.Token, now time.Time, warnDays int) Report {
 		case left <= warn:
 			set(Warning, "rotation_due", fmt.Sprintf("rotation due in %s (policy: every %d days)", plural(d, "day"), t.RotateEveryDays))
 		}
+	}
+	for _, c := range t.Old() {
+		set(Warning, "old_copy", "an old value is still in "+c.String()+" (see: ocluso send "+t.Name+")")
 	}
 	if lc := t.LastCheck; lc != nil {
 		switch lc.Status {

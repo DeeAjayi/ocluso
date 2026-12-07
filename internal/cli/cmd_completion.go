@@ -232,7 +232,7 @@ func (a *App) complete(in []string) []tabChoice {
 		kind = ""
 	case len(pos) > 0 && c.name == "mcp-keys":
 		kind = "servers"
-	case len(pos) > 0 && (c.name == "rotate" || c.name == "edit" || c.name == "rm" || c.name == "copy" || c.name == "login" || c.name == "map" || c.name == "unmap" || c.name == "completion" || c.name == "project"):
+	case len(pos) > 0 && (c.name == "rotate" || c.name == "edit" || c.name == "rm" || c.name == "copy" || c.name == "send" || c.name == "login" || c.name == "map" || c.name == "unmap" || c.name == "completion" || c.name == "project"):
 		kind = ""
 	}
 	out := a.values(kind, cur)

@@ -13,7 +13,6 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/awsprofile"
 	"github.com/DeeAjayi/ocluso/internal/checks"
 	"github.com/DeeAjayi/ocluso/internal/config"
-	"github.com/DeeAjayi/ocluso/internal/keyring"
 	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
@@ -28,7 +27,7 @@ func (a *App) addAWSProfile(p *args, name string) error {
 			return usagef("--%s does not apply to an AWS profile", o)
 		}
 	}
-	if err := keyring.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return usagef("%v", err)
 	}
 	profile := p.str("aws-profile")

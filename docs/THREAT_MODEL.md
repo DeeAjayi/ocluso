@@ -122,6 +122,10 @@ Other limits:
   you can stop ocluso, delete the queue, set it back or add false lines. Lines deleted after they got their number leave a gap, and a
   stopped sender is silent, so somebody has to look at the receiving end. A laptop that never sends can't be
   told from one that is switched off.
+- **A copy made with `ocluso send` is outside ocluso.** Whoever can push to the repository can use it in a workflow, and
+  code the workflow runs can read it. The key goes to the `gh` on your PATH (not ocluso's own shim), so a program that
+  takes its place gets the key. `tokens.json` says where copies go after a rotation; a program running as you could add
+  a place there.
 - **The search for keys in requests is a safety net.** It finds stored keys as text, in JSON and in
   base64, and well-known formats. A program that wants to send a key out can change its form or send it
   elsewhere.

@@ -109,6 +109,22 @@ struct KeyPage: View {
                     if let f = t.from, !f.isEmpty { Text(Outside.text(f, max: 200)).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).textSelection(.enabled).lineLimit(2) }
                 }
             }
+            if let c = t.copies, !c.isEmpty {
+                fact("Copies in") {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(c, id: \.self) { x in
+                            HStack(spacing: 6) {
+                                Text(x.label).textSelection(.enabled)
+                                if t.oldCopies.contains(x) { Text("old key").foregroundStyle(Theme.warn) }
+                            }
+                        }
+                        if !t.oldCopies.isEmpty {
+                            Text("Bring them up to date in a terminal:").foregroundStyle(Theme.soft)
+                            CommandSnippet(command: "ocluso send \(t.name)")
+                        }
+                    }
+                }
+            }
             if let s = t.last_check?.scopes, !s.isEmpty { fact("Allowed to") { ChipRow(items: s) } }
             if let n = t.note, !n.isEmpty { fact("Note") { Text(n).textSelection(.enabled) } }
         }

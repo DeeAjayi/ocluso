@@ -78,8 +78,62 @@ type Token struct {
 	LastCheck       *CheckResult        `json:"last_check,omitempty"`
 	Cleaned         bool                `json:"cleaned,omitempty"`  // its value was taken out of a plain-text file
 	Replaced        []Replaced          `json:"replaced,omitempty"` // fingerprints of values rotated out
+	Copies          []Copy              `json:"copies,omitempty"`   // places outside this machine that have the value too
 
 	rest, restExtra jsonkeep.Rest // fields of a newer ocluso (see disk.go)
+}
+
+// Copy is a place outside this machine that holds a token's value as well:
+// GitHub's secrets, which ocluso can update, or somewhere the user put it.
+type Copy struct {
+	Place  string    `json:"place"`            // "github:OWNER/REPO", or what the user calls it
+	Secret string    `json:"secret,omitempty"` // GitHub: the secret's name there. "" = put there by hand
+	App    string    `json:"app,omitempty"`    // GitHub: actions (""), dependabot or codespaces
+	Env    string    `json:"env,omitempty"`    // GitHub: a deployment environment
+	At     time.Time `json:"at"`               // when it was last known to be the current value
+	Seen   string    `json:"seen,omitempty"`   // GitHub's own date of that change
+}
+
+// ByHand reports whether only the user can update c.
+func (c Copy) ByHand() bool { return c.Secret == "" }
+
+// Same reports whether c and d are the same place.
+func (c Copy) Same(d Copy) bool {
+	return strings.EqualFold(c.Place, d.Place) && c.ByHand() == d.ByHand() && strings.EqualFold(c.Secret, d.Secret) && c.App == d.App && strings.EqualFold(c.Env, d.Env)
+}
+
+func (c Copy) String() string {
+	if c.ByHand() {
+		return c.Place
+	}
+	s := c.Place + " (" + c.Secret
+	if c.Env != "" {
+		s += ", environment " + c.Env
+	} else if c.App != "" {
+		s += ", " + c.App
+	}
+	return s + ")"
+}
+
+// Old returns the copies that were made before the value last changed.
+func (t *Token) Old() (out []Copy) {
+	for _, c := range t.Copies {
+		if c.At.Before(t.LastRotated()) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// SetCopy adds c or replaces the record of the same place.
+func (t *Token) SetCopy(c Copy) {
+	for i := range t.Copies {
+		if t.Copies[i].Same(c) {
+			t.Copies[i] = c
+			return
+		}
+	}
+	t.Copies = append(t.Copies, c)
 }
 
 // KubeLogin describes a login that kubectl gets from `ocluso kube-login`.
@@ -333,6 +387,9 @@ func (f *File) Remove(name string) bool {
 func (f *File) Put(t *Token) {
 	for i, x := range f.Tokens {
 		if x.Name == t.Name {
+			if t.Copies == nil { // still out there, whatever happens here
+				t.Copies = x.Copies
+			}
 			f.Tokens[i] = t
 			return
 		}

@@ -133,6 +133,7 @@ func (a *App) rotateAuto(f *store.File, t *store.Token, p *args) error {
 	}
 	a.printf("GitLab rotated %s at %s. The old value is revoked; update anything outside ocluso that used it.\n", t.Name, now.Local().Format("2006-01-02 15:04"))
 	a.noteUsedIn(f, t.Name)
+	a.afterRotation(t.Name, out.Token, now, !p.has("no-send"))
 	_, err = a.runChecks([]string{t.Name}, false, true)
 	return err
 }

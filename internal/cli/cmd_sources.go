@@ -160,7 +160,7 @@ func (a *App) addFrom(p *args, name string) error {
 			return usagef("--%s and --from don't go together: the value stays where --from points", o)
 		}
 	}
-	if err := keyring.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return usagef("%v", err)
 	}
 	t := &store.Token{Name: name, Env: []string{store.DefaultEnvName(name)}, CreatedAt: a.Now().UTC()}
@@ -401,5 +401,9 @@ func (a *App) rotateFrom(t *store.Token, p *args) error {
 		a.printf("No rotation was recorded: ocluso can't tell whether %s changed, because its value is short or simple. If you did replace it: ocluso rotate %s --check --force\n", t.Name, t.Name)
 	}
 	_, err = a.runChecks([]string{t.Name}, false, false)
+	if f, lerr := a.load(); lerr == nil {
+		x := f.Get(t.Name)
+		a.afterRotation(t.Name, v, now, !p.has("no-send") && (x == nil || x.LastCheck == nil || x.LastCheck.Status != "invalid"))
+	}
 	return err
 }

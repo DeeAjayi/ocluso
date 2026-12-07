@@ -130,8 +130,8 @@ var commands = []*command{
 		long: "Asks for the new value without showing it. ocluso remembers a fingerprint of the old one, so that it is recognised if it turns up again.",
 		opts: []option{{"check", "", "", "ask the provider first: a rejected value is not stored", ""}, {"expires", "", "DATE|30d", "when the new one runs out", ""},
 			{"auto", "", "", "GitLab only: GitLab replaces it, and the old one stops working at once", ""}, {"stdin", "", "", "read the value from a pipe", ""},
-			{"from-env", "", "[=VAR]", "take the value from this terminal's variable", ""}, {"force", "f", "", "accept a value that was replaced before", ""}, {"yes", "y", "", "with --auto: don't ask", ""}},
-		ex: [][2]string{{"Paste the new key and test it", "ocluso rotate GITHUB_TOKEN --check"}, {"With a new end date", "ocluso rotate NPM_TOKEN --expires 90d"}}, see: "check, where"},
+			{"from-env", "", "[=VAR]", "take the value from this terminal's variable", ""}, {"no-send", "", "", "leave the copies that `ocluso send` made as they are", ""}, {"force", "f", "", "accept a value that was replaced before", ""}, {"yes", "y", "", "with --auto: don't ask", ""}},
+		ex: [][2]string{{"Paste the new key and test it", "ocluso rotate GITHUB_TOKEN --check"}, {"With a new end date", "ocluso rotate NPM_TOKEN --expires 90d"}}, see: "check, where, send"},
 	{name: "check", group: gKeys, main: true, short: "ask the providers whether your keys work",
 		usage: []string{"check [NAME...] [--quiet] [--json]"}, takes: "names", also: "test verify validate ping",
 		long: "Exit code: 0 fine, 1 warning, 2 problem, 3 unknown (provider not reached).",
@@ -145,6 +145,16 @@ var commands = []*command{
 		usage: []string{"copy NAME [--clear-after 30s]"}, human: true, takes: "names", also: "clip clipboard cp paste",
 		opts: []option{{"clear-after", "", "30s", "how long it stays there (1s to 10m)", ""}},
 		ex:   [][2]string{{"Paste it somewhere", "ocluso copy GITHUB_TOKEN"}, {"Keep it for two minutes", "ocluso copy GITHUB_TOKEN --clear-after 2m"}}},
+	{name: "send", group: gKeys, short: "put a key into GitHub's secrets; track copies elsewhere",
+		usage: []string{"send NAME github:OWNER/REPO [--as SECRET] [--app APP | --env ENVIRONMENT]", "send NAME --by-hand PLACE", "send NAME", "send"}, human: true, takes: "names", also: "push upload deploy cloud secrets actions copies",
+		long: "The key goes to GitHub through GitHub's own tool, gh, which encrypts it first. It is never shown. When you replace the key with `ocluso rotate`, the copy is replaced too, unless somebody changed it on GitHub meanwhile.\n\n" +
+			"For places ocluso can't change (Cursor, Devin, a server), note the copy with --by-hand. Ocluso then reminds you after you replace the key.\n\n" +
+			"With only a NAME, it brings old copies up to date. Alone, it lists all copies. A company's GitHub server: github:HOST/OWNER/REPO. The repository of this folder: github",
+		opts: []option{{"as", "", "SECRET", "the secret's name on GitHub (default: the key's variable)", ""}, {"app", "", "APP", "who gets it: actions (default), dependabot or codespaces", "actions|dependabot|codespaces"},
+			{"env", "", "ENVIRONMENT", "only for this deployment environment", ""}, {"by-hand", "", "PLACE", "note a copy you put somewhere yourself, or that it is up to date again", ""},
+			{"forget", "", "PLACE", "stop tracking a copy; it stays where it is", ""}, oYes, {"force", "f", "", "with --yes: also replace a secret that ocluso didn't put there", ""}},
+		ex:  [][2]string{{"For GitHub Actions", "ocluso send OPENAI_API_KEY github:acme/shop"}, {"You pasted it into Cursor", "ocluso send OPENAI_API_KEY --by-hand Cursor"}, {"All copies", "ocluso send"}},
+		see: "rotate, where, hacked"},
 	{name: "providers", group: gKeys, short: "services ocluso can check keys with", usage: []string{"providers [--json]"}, opts: []option{oJSON},
 		ex: [][2]string{{"List them", "ocluso providers"}, {"Find one", "ocluso providers | grep -i slack"}}, see: "check"},
 
@@ -184,7 +194,7 @@ var commands = []*command{
 		ex: [][2]string{{"List them", "ocluso aws-profiles"}, {"Use one as a key", "ocluso add aws-work --aws-profile work"}}, see: "login"},
 
 	{name: "convert", group: gFiles, main: true, short: "move the keys in this folder's .env into ocluso",
-		usage: []string{"convert [FILE...] [options]", "convert --example [FILE]"}, human: true, takes: "files", also: "move env-file migrate-env tfvars npmrc compose",
+		usage: []string{"convert [FILE...] [options]", "convert --example [FILE]"}, human: true, takes: "files", also: "env-file migrate-env tfvars npmrc compose",
 		long: "The file keeps VAR=ocluso://NAME. Shows the plan and asks once. Also takes terraform.tfvars, .npmrc, .yarnrc.yml and compose.yaml (the program then gets the key as a variable), and any other config file (start the program with run --file).",
 		opts: []option{{"only", "", "VAR,...", "only these variables", ""}, oDry, oYes, {"no-shim", "", "", "don't link the command that starts the project", ""},
 			{"example", "", "", "write .env.example for teammates: names, no values", ""}, {"vault", "", "NAME", "find the keys in this 1Password vault and write their addresses", ""}, {"need", "", "NAME,...", "add keys this project needs: asks for each, hidden", ""}, oJSON},
@@ -264,6 +274,11 @@ var commands = []*command{
 	{name: "backend", aliases: []string{"store"}, group: gStore, short: "where new keys are kept: your keychain or 1Password", usage: []string{"backend", "backend set keychain|1password [--vault NAME]"}, takes: "set|keychain|1password", also: "storage keychain",
 		opts: []option{{"vault", "", "NAME", "which 1Password vault", ""}, oJSON},
 		ex:   [][2]string{{"Where is each key?", "ocluso backend"}, {"New keys go to 1Password", "ocluso backend set 1password --vault Private"}}, see: "migrate, sources"},
+	{name: "move", group: gStore, short: "set up your keys on a new computer",
+		usage: []string{"move --save [FILE]", "move FILE [--dry-run]"}, human: true, takes: "files", also: "new-laptop new-mac backup restore switch",
+		long: "On the old computer, --save writes the names and settings of your keys to a file (ocluso-keys.json). No key is in it. On the new one, `ocluso move FILE` shows what it would do and asks first. " +
+			"Keys kept in 1Password or another secret manager work again by themselves. For the others, ocluso asks you to paste a new key. Run it again to continue where you stopped.",
+		opts: []option{{"save", "", "", "write the list", ""}, oDry}, ex: [][2]string{{"On the old computer", "ocluso move --save"}, {"On the new one", "ocluso move ocluso-keys.json"}}, see: "migrate, setup"},
 	{name: "migrate", group: gStore, short: "move keys between your keychain and 1Password", usage: []string{"migrate --to keychain|1password [NAME...] [--keep-old]", "migrate --from-tokenward [--remove-old]"}, human: true, takes: "names", also: "move-keys transfer",
 		opts: []option{{"to", "", "PLACE", "where to", "keychain|1password"}, {"keep-old", "", "", "leave a copy in the old place", ""}, {"from-tokenward", "", "", "copy everything from tokenward, ocluso's old name", ""}, {"remove-old", "", "", "then delete the old values", ""}},
 		ex:   [][2]string{{"One key", "ocluso migrate --to 1password GITHUB_TOKEN"}, {"All of them, back", "ocluso migrate --to keychain"}}, see: "backend"},

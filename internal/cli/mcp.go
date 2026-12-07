@@ -621,7 +621,7 @@ func (s *mcpServer) requestToken(ctx context.Context, a *App, raw json.RawMessag
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return requestStatus("error", "", "invalid arguments")
 	}
-	if err := keyring.ValidateName(args.Name); err != nil {
+	if err := validName(args.Name); err != nil {
 		return requestStatus("error", args.Name, err.Error())
 	}
 	f, err := a.load()
@@ -781,6 +781,9 @@ func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMes
 	}
 	result := map[string]any{"status": "rotated", "name": t.Name, "message": "Rotated; re-run the command that failed."}
 	s.recheck(a, t.Name, t.Provider != "" || t.Check != nil, progress, result)
+	if len(t.Copies) > 0 {
+		result["copies"] = "Copies of this key in other places still have the old value. Ask the user to run in a terminal: ocluso send " + t.Name
+	}
 	b, _ := json.MarshalIndent(result, "", "  ")
 	return result, string(b), false
 }

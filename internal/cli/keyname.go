@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 
 	"github.com/DeeAjayi/ocluso/internal/checks"
+	"github.com/DeeAjayi/ocluso/internal/keyring"
 )
 
 var alnumRun = regexp.MustCompile(`[A-Za-z0-9]{16,}`)
@@ -25,6 +27,15 @@ func looksLikeKey(name string) bool {
 }
 
 // refuseKeyName stops a key from being used as a name. It never repeats it.
+// validName checks the name of a user's key. Ocluso keeps things of its own in
+// the same keychain, under names that start with _ocluso.
+func validName(name string) error {
+	if strings.HasPrefix(strings.ToLower(name), "_ocluso") {
+		return errors.New("names that start with _ocluso are ocluso's own")
+	}
+	return keyring.ValidateName(name)
+}
+
 func refuseKeyName(names ...string) error {
 	for _, n := range names {
 		if looksLikeKey(n) {

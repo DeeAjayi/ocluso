@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -275,7 +276,7 @@ func (a *App) cmdAdd(in []string) error {
 			}
 		}
 	}
-	if err := keyring.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return usagef("%v", err)
 	}
 	if a.Agent && p.has("force") {
@@ -368,6 +369,24 @@ func (a *App) cmdAdd(in []string) error {
 		backendDesc = "this Mac's keychain, behind Touch ID"
 	}
 	a.printf("Stored %s in %s.\n", name, backendDesc)
+	if prev := f.Get(name); prev != nil { // --force: other places may have the one before
+		if old == value {
+			late := prev.Old()
+			if err := a.update(func(f *store.File) error {
+				if x := f.Get(name); x != nil {
+					for i, c := range x.Copies {
+						if !slices.ContainsFunc(late, c.Same) {
+							x.Copies[i].At = x.CreatedAt
+						}
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		a.afterRotation(name, value, a.Now(), false)
+	}
 	if p.has("keep-in") {
 		kr, err := a.keyring()
 		if err == nil {
@@ -523,7 +542,7 @@ func (a *App) cmdRotate(in []string) error {
 	if err := a.refuseAgent("rotating a token"); err != nil {
 		return err
 	}
-	p, err := parse(in, append([]spec{{"expires", "", kString}, {"auto", "", kBool}, {"yes", "y", kBool}, {"force", "f", kBool}}, valueSpecs...), false)
+	p, err := parse(in, append([]spec{{"expires", "", kString}, {"auto", "", kBool}, {"no-send", "", kBool}, {"yes", "y", kBool}, {"force", "f", kBool}}, valueSpecs...), false)
 	if err != nil {
 		return err
 	}
@@ -602,6 +621,8 @@ func (a *App) cmdRotate(in []string) error {
 	}
 	a.printf("Rotated %s at %s.\n", name, now.Local().Format("2006-01-02 15:04"))
 	a.noteUsedIn(f, name)
+	// A value its provider rejects must not break what runs elsewhere as well.
+	a.afterRotation(name, value, now, !p.has("no-send") && (checked == nil || checked.Status != "invalid"))
 	if expires == nil && t.ExpirySource == "manual" && t.ExpiresAt != nil {
 		a.printf("  expiry is still the date you set, %s; update it with: ocluso edit %s --expires DATE\n", fmtDate(t.ExpiresAt), name)
 	}
@@ -741,6 +762,9 @@ func (a *App) cmdRemove(in []string) error {
 	}
 	if in := a.usedIn(f, name); in != "" {
 		a.printf("%s is used in %s.\n", name, in)
+	}
+	if in := copiesOf(f.Get(name)); in != "" {
+		a.printf("Copies of %s stay in %s. Delete them there, or cancel the key at its provider.\n", name, in)
 	}
 	if !p.has("yes") {
 		if !a.stdinTTY() {

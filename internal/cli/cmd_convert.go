@@ -278,11 +278,14 @@ func (a *App) applyConvert(pl *convertPlan) error {
 
 // convertLock makes conversions wait for each other: two at once could pick
 // the same free name for different keys.
-func convertLock() (func(), error) {
+func convertLock() (func(), error) { return lockFile("convert.lock") }
+
+// lockFile waits until no other ocluso holds the lock of that name.
+func lockFile(name string) (func(), error) {
 	if err := config.EnsureDir(); err != nil {
 		return nil, err
 	}
-	lf, err := os.OpenFile(filepath.Join(config.Dir(), "convert.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lf, err := os.OpenFile(filepath.Join(config.Dir(), name), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +525,7 @@ func freeName(f *store.File, dir, variable string, own bool, taken map[string]bo
 			name = fmt.Sprintf("%s_%d", long, i)
 		}
 		t := &store.Token{Name: name, Env: []string{store.DefaultEnvName(name)}}
-		if !taken[name] && keyring.ValidateName(name) == nil && f.Get(name) == nil && f.ByEnv(name) == nil && f.Conflict(t) == nil {
+		if !taken[name] && validName(name) == nil && f.Get(name) == nil && f.ByEnv(name) == nil && f.Conflict(t) == nil {
 			return name
 		}
 	}

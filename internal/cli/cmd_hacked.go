@@ -34,6 +34,7 @@ type hackedItem struct {
 	Rank     int        `json:"rank"` // 1 is the most urgent
 	Page     string     `json:"page,omitempty"`
 	UsedIn   string     `json:"used_in,omitempty"`
+	Copies   string     `json:"copies,omitempty"` // places outside this machine
 	From     string     `json:"from,omitempty"`
 	Done     *time.Time `json:"replaced_at,omitempty"`
 }
@@ -102,6 +103,9 @@ func (a *App) cmdHacked(in []string) error {
 		if it.UsedIn != "" {
 			a.printf("    Used in %s\n", it.UsedIn)
 		}
+		if it.Copies != "" {
+			a.printf("    Copies in %s\n", it.Copies)
+		}
 		if it.Provider != "aws-profile" {
 			a.printf("    Once this computer is clean: ocluso rotate %s --check\n", it.Name)
 		}
@@ -121,7 +125,7 @@ func (a *App) cmdHacked(in []string) error {
 }
 
 func (a *App) hackedItem(f *store.File, t *store.Token, since time.Time) hackedItem {
-	it := hackedItem{Name: t.Name, Provider: t.Provider, Rank: 3, Risk: "whatever this key opens", UsedIn: a.usedIn(f, t.Name), From: t.From}
+	it := hackedItem{Name: t.Name, Provider: t.Provider, Rank: 3, Risk: "whatever this key opens", UsedIn: a.usedIn(f, t.Name), Copies: copiesOf(t), From: t.From}
 	if h, ok := harm[t.Provider]; ok {
 		it.Rank, it.Risk = h.rank, h.what
 	}
