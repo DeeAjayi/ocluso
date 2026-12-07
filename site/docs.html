@@ -10,8 +10,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Developer docs · ocluso</title>
   <meta name="description" content="How to install ocluso, store tokens, run commands with them, declare what a repository needs, set up AI coding agents, and script health checks.">
-  <meta name="theme-color" content="#08090d">
-  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#5eead4">
+  <meta name="color-scheme" content="light dark">
   <link rel="canonical" href="https://ocluso.example.com/docs.html">
   <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
   <meta property="og:type" content="article">
@@ -30,7 +30,7 @@
 <a class="skip" href="#main">Skip to content</a>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-  <symbol id="i-logo" viewBox="0 0 32 32"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3z" fill="#f2f6f6"/><path d="M3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16z" fill="#5eead4"/><path d="M6.16 24.5A13 13 0 0 0 16 29H16A13 13 0 0 0 25.84 24.5z" fill="#f2f6f6"/></symbol>
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19.5 7"/></symbol>
   <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
@@ -38,16 +38,13 @@
 
 <header class="nav">
   <div class="wrap nav-inner">
-    <a class="brand" href="index.html" aria-label="ocluso home"><svg aria-hidden="true"><use href="#i-logo"/></svg>ocluso</a>
-    <nav aria-label="Primary">
-      <ul class="nav-links">
-        <li><a href="index.html#how">How it works</a></li>
-        <li><a href="index.html#features">Features</a></li>
-        <li><a href="index.html#limits">Threat model</a></li>
-        <li><a href="docs.html" aria-current="page">Docs</a></li>
-      </ul>
-    </nav>
-    <a class="btn btn-sm" href="https://github.com/DeeAjayi/ocluso"><svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg>GitHub</a>
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li class="wide"><a href="index.html#limits">Limits</a></li>
+      <li><a href="docs.html" aria-current="page">Docs</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
   </div>
 </header>
 
@@ -224,7 +221,7 @@ GITHUB_TOKEN  GITHUB_TOKEN  github    tofu, terraform, gh  -        just now  ne
 <span class="p">$ </span>ocluso login aws-dev                          <span class="cm"># sign in again when the session ends</span></code></pre>
     </figure>
     <p>A shim leaves AWS alone when <code>AWS_PROFILE</code> or <code>AWS_ACCESS_KEY_ID</code> is already set.</p>
-    <h3 id="use">A different token in one repo</h3>
+    <h3 id="one-repo">A different token in one repo</h3>
     <figure class="code">
 <pre><code><span class="p">$ </span>ocluso add github-client
 <span class="p">$ </span>cd ~/client-repo &amp;&amp; ocluso use GITHUB_TOKEN=github-client</code></pre>
@@ -741,17 +738,14 @@ ocluso run -- make deploy</code></pre>
 
 <footer>
   <div class="wrap foot">
-    <a class="brand" href="index.html" aria-label="ocluso home"><svg aria-hidden="true"><use href="#i-logo"/></svg>ocluso</a>
-    <nav aria-label="Footer">
-      <ul>
-        <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
-        <li><a href="docs.html">Docs</a></li>
-        <li><a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/THREAT_MODEL.md">Threat model</a></li>
-        <li><a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/DESIGN.md">Design decisions</a></li>
-        <li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li>
-      </ul>
-    </nav>
-    <p>Keychain in, redacted out.</p>
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>ocluso</a>
+    <ul>
+      <li><a href="docs.html">Docs</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso/issues">Report a problem</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Security reports</a></li>
+    </ul>
+    <p>This site has no trackers and loads nothing from anyone else.</p>
   </div>
 </footer>
 

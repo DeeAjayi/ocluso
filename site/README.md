@@ -1,7 +1,7 @@
 # ocluso landing page
 
 A static, dependency-free marketing page: `index.html`, `styles.css`, a small `script.js`
-(copy buttons and the terminal typing demo), `favicon.svg`, `og.png` / `og.svg` (social card),
+(copy buttons and the blind), `favicon.svg`, `og.png` / `og.svg` (social card),
 `404.html` and `robots.txt`. No build step, no npm, no CDN; it works offline.
 
 ```
@@ -10,7 +10,7 @@ site/
 ├── docs.html       # developer docs (mirrors the repo's README.md and docs/; update both together)
 ├── styles.css
 ├── docs.css        # layout for docs.html only
-├── script.js       # optional: copy-to-clipboard + terminal demo (page works without it)
+├── script.js       # optional: copy buttons and the blind (page works without it)
 ├── docs.js         # optional: docs sidebar highlighting (page works without it)
 ├── favicon.svg
 ├── og.png          # 1200×630 social image (og.svg is its source)
