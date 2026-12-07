@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.again.outputs.page_url || steps.last.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - id: pages
@@ -33,5 +33,20 @@ jobs:
           BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: site/pages.sh _site
       - uses: actions/upload-pages-artifact@v3
+      # GitHub often can't find the upload right away ("No artifacts named
+      # github-pages"), so wait first, and try up to three times.
+      - run: sleep 10
       - id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 30
+      - id: again
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - if: steps.again.outcome == 'failure'
+        run: sleep 60
+      - id: last
+        if: steps.again.outcome == 'failure'
         uses: actions/deploy-pages@v4
