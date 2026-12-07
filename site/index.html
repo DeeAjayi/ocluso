@@ -98,8 +98,8 @@
       <p class="lede">ocluso keeps API tokens in the OS keychain and hands them to the one process that needs them. <code>tofu plan</code> and <code>gh pr list</code> just work, in your terminal and in Claude Code, Codex or Cursor. Output is masked, expiry is tracked, and nothing is ever exported to your shell.</p>
 
       <div class="cmd" role="group" aria-label="Install command">
-        <code><span class="p" aria-hidden="true">$ </span>git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh</code>
-        <button class="copy" type="button" data-copy="git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh" aria-label="Copy install command">
+        <code><span class="p" aria-hidden="true">$ </span>brew install deeajayi/tap/ocluso &amp;&amp; ocluso start</code>
+        <button class="copy" type="button" data-copy="brew install deeajayi/tap/ocluso &amp;&amp; ocluso start" aria-label="Copy install command">
           <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy
         </button>
       </div>
@@ -547,25 +547,25 @@ Apply?  [y] yes   [d] show every changed line   [N] no:</code></pre>
   <div class="wrap">
     <div class="section-head center">
       <span class="kicker">Install</span>
-      <h2 id="install-title">Two minutes from clone to masked.</h2>
-      <p>Builds a single Go binary to <code>~/.local/bin</code> and, on macOS, the menu-bar app to <code>~/Applications</code>.</p>
+      <h2 id="install-title">One command to set up.</h2>
+      <p>A single program, with nothing to host and no account to create.</p>
     </div>
     <ol class="install-steps">
       <li>
         <div>
-          <h3>Clone and install</h3>
-          <p>Use <code>./install.sh --no-gui</code> for the CLI only.</p>
+          <h3>Install and start</h3>
+          <p><code>ocluso start</code> moves the keys in your shell files into the keychain and sets everything up. It shows the plan first.</p>
           <figure class="code">
             <figcaption class="code-head"><span>shell</span>
-              <button class="copy" type="button" data-copy="git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh" aria-label="Copy clone and install commands"><svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy</button>
+              <button class="copy" type="button" data-copy="brew install deeajayi/tap/ocluso &amp;&amp; ocluso start" aria-label="Copy install command"><svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy</button>
             </figcaption>
-<pre><code><span class="p">$ </span>git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh</code></pre>
+<pre><code><span class="p">$ </span>brew install deeajayi/tap/ocluso &amp;&amp; ocluso start</code></pre>
           </figure>
         </div>
       </li>
       <li>
         <div>
-          <h3>Store a token</h3>
+          <h3>Add more keys later</h3>
           <p>Paste at the hidden prompt. Bind it to the commands that need it.</p>
           <figure class="code">
             <figcaption class="code-head"><span>shell</span>
@@ -580,8 +580,8 @@ Apply?  [y] yes   [d] show every changed line   [N] no:</code></pre>
       </li>
       <li>
         <div>
-          <h3>Wire up your shell and agents</h3>
-          <p>Review the diff, confirm, open a new terminal. Undo any time with <code>ocluso teardown</code>.</p>
+          <h3>New agent or shell? Run setup again</h3>
+          <p>It lists what it would change and asks first. Undo any time with <code>ocluso teardown</code>.</p>
           <figure class="code">
             <figcaption class="code-head"><span>shell</span>
               <button class="copy" type="button" data-copy="ocluso setup" aria-label="Copy ocluso setup command"><svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy</button>
@@ -595,7 +595,7 @@ Apply?  [y] yes   [d] show every changed line   [N] no:</code></pre>
         </div>
       </li>
     </ol>
-    <p class="req">Requires Go 1.26.3 or later (Go 1.21 and later download the right toolchain automatically). The macOS app also needs the Xcode Command Line Tools. Linux installs the CLI only and needs <code>secret-tool</code> (<code>apt install libsecret-tools</code>).</p>
+    <p class="req">macOS and Linux. Linux also needs <code>secret-tool</code> (<code>apt install libsecret-tools</code>). The macOS app is built from source for now; see the <a href="docs.html#from-source">docs</a>.</p>
   </div>
 </section>
 

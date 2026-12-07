@@ -117,13 +117,18 @@
   <!-- ================= INSTALL ================= -->
   <section id="install" aria-labelledby="h-install">
     <h2 id="h-install">Install</h2>
-    <p>You need Go 1.26.3 or later (Go 1.21 and later download the right toolchain automatically). The macOS app also needs the Xcode Command Line Tools. Linux installs the CLI only and needs <code>secret-tool</code> (<code>apt install libsecret-tools</code>).</p>
+    <p>With <a href="https://brew.sh">Homebrew</a>, on macOS or Linux. On Linux, also install <code>secret-tool</code> (<code>apt install libsecret-tools</code>).</p>
     <div class="cmd" role="group" aria-label="Install command">
-      <code><span class="p" aria-hidden="true">$ </span>git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh</code>
-      <button class="copy" type="button" data-copy="git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh" aria-label="Copy install command">
+      <code><span class="p" aria-hidden="true">$ </span>brew install deeajayi/tap/ocluso &amp;&amp; ocluso start</code>
+      <button class="copy" type="button" data-copy="brew install deeajayi/tap/ocluso &amp;&amp; ocluso start" aria-label="Copy install command">
         <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy
       </button>
     </div>
+    <h3 id="from-source">The macOS app, or from source</h3>
+    <p>The app is not signed yet, so it is built on your Mac. You need Go 1.21 or later and the Xcode Command Line Tools.</p>
+    <figure class="code">
+<pre><code><span class="p">$ </span>git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh</code></pre>
+    </figure>
     <p>This puts the CLI at <code>~/.local/bin/ocluso</code> and, on macOS, the app at <code>~/Applications/Ocluso.app</code>.</p>
     <ul>
       <li><code>./install.sh --no-gui</code> installs the CLI only.</li>

@@ -19,20 +19,23 @@ nobody **reads** them.
 
 ## Install
 
-Requires Go 1.26.3 or later (Go 1.21+ downloads the right toolchain automatically). The macOS
-app also needs the Xcode Command Line Tools (`swiftc`).
+```bash
+brew install deeajayi/tap/ocluso     # macOS and Linux
+ocluso start
+```
+
+On Linux, also install `secret-tool` (`apt install libsecret-tools`). Binaries are attached to
+each [GitHub release](https://github.com/DeeAjayi/ocluso/releases).
+
+The macOS app isn't signed yet, so build it from source. This needs Go 1.21 or later and the
+Xcode Command Line Tools:
 
 ```bash
-git clone https://github.com/DeeAjayi/ocluso ~/Projects/ocluso && cd ~/Projects/ocluso
+git clone https://github.com/DeeAjayi/ocluso && cd ocluso
 ./install.sh            # CLI → ~/.local/bin/ocluso, app → ~/Applications/Ocluso.app
 ```
 
-Prebuilt CLI binaries for macOS and Linux (amd64/arm64) are attached to each
-[GitHub release](https://github.com/DeeAjayi/ocluso/releases). The app isn't signed or
-notarized yet, so build it from source with `./install.sh`.
-
-Use `./install.sh --no-gui` for the CLI only. Linux always installs the CLI only and needs
-`secret-tool` (`apt install libsecret-tools`). Uninstall: `ocluso teardown`, then delete
+Use `./install.sh --no-gui` for the CLI only. Uninstall: `ocluso teardown`, then `brew uninstall ocluso`, or delete
 `~/.local/bin/ocluso`, `~/Applications/Ocluso.app` and `~/.config/ocluso`.
 
 ### Coming from tokenward

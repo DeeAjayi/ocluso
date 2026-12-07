@@ -41,7 +41,21 @@ func selfPath() (string, error) {
 			}
 		}
 	}
-	return p, nil
+	return stablePath(p), nil
+}
+
+// stablePath turns Homebrew's versioned path, which an upgrade deletes, into
+// the one that stays: …/Cellar/ocluso/0.1.0/bin/ocluso -> …/bin/ocluso.
+func stablePath(p string) string {
+	prefix, rest, ok := strings.Cut(p, "/Cellar/")
+	if !ok {
+		return p
+	}
+	link := filepath.Join(prefix, "bin", filepath.Base(rest))
+	if r, err := filepath.EvalSymlinks(link); err == nil && r == p {
+		return link
+	}
+	return p
 }
 
 func (a *App) cmdRun(in []string) (int, error) {
