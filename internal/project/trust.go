@@ -41,12 +41,23 @@ type Grant struct {
 	// one, so the old approval does not carry over. Editing the file does not
 	// change it.
 	DirID string `json:"dir_id,omitempty"`
+	// Refs are the variable -> token pairs approved for an env file. A token
+	// can also be given by its address in a secret manager.
+	Refs map[string]string `json:"refs,omitempty"`
+	From map[string]string `json:"from,omitempty"` // [from] as approved
+	// Uses says which of the user's tokens stands for a requested one (by
+	// variable in an env file, by name in .ocluso.toml). An address is only
+	// ever used through this.
+	Uses map[string]string `json:"uses,omitempty"`
 }
 
 // Trust is the set of approved declaration files on this machine.
 type Trust struct {
 	path     string
 	Projects map[string]Grant `json:"projects"` // key: resolved absolute path of the file
+	// EnvFiles are approved .env files (see envfile.go), with the same kind of
+	// key. An older ocluso drops them when it saves; they are then asked for again.
+	EnvFiles map[string]Grant `json:"env_files,omitempty"`
 }
 
 // Digest identifies what the declaration asks for: tokens, commands and env
@@ -67,6 +78,10 @@ func (p *Project) Digest() string {
 		Tokens, Commands []string
 		Env              [][2]string
 	}{dedupe(tokens), dedupe(commands), env})
+	if len(p.From) > 0 { // files without it keep the digest they always had
+		from, _ := json.Marshal(struct{ From map[string]string }{p.From}) // keys are sorted
+		b = append(b, from...)
+	}
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
@@ -140,7 +155,7 @@ func LoadTrust(path string) (*Trust, error) {
 		return t, err
 	}
 	if err := json.Unmarshal(b, t); err != nil {
-		t.Projects = map[string]Grant{}
+		t.Projects, t.EnvFiles = map[string]Grant{}, nil
 		return t, errors.New(path + ": " + err.Error())
 	}
 	if t.Projects == nil {
@@ -164,9 +179,23 @@ func (t *Trust) State(p *Project) string {
 }
 
 // Allow records an approval of p as it stands now.
-func (t *Trust) Allow(p *Project, now time.Time) {
+func (t *Trust) Allow(p *Project, now time.Time) { t.AllowUses(p, nil, now) }
+
+// AllowUses is Allow with the user's own tokens for what p asks for.
+func (t *Trust) AllowUses(p *Project, uses map[string]string, now time.Time) {
 	t.Projects[p.Key()] = Grant{Digest: p.Digest(), TrustedAt: now.UTC(), DirID: dirID(p.Path),
-		Tokens: p.TokenNames(), Commands: append([]string{}, p.Commands...)}
+		Tokens: p.TokenNames(), Commands: append([]string{}, p.Commands...), From: clone(p.From), Uses: clone(uses)}
+}
+
+func clone(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
 }
 
 // Revoke removes the approval for the declaration file at path (which may no

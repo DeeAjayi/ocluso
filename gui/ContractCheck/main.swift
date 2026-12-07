@@ -8,6 +8,17 @@ do {
         let resp = try Fmt.decoder().decode(LogResponse.self, from: data)
         for e in resp.entries.suffix(5) { print(e.event, e.actor, e.via ?? "-", (e.tokens ?? []).joined(separator: ","), e.result ?? "") }
         print("decoded \(resp.entries.count) audit entries")
+    } else if args.count > 1 {
+        let d = Fmt.decoder()
+        switch args[1] {
+        case "where": print("decoded where:", try d.decode(WhereResponse.self, from: data).tokens.count, "keys")
+        case "integrations": print("decoded integrations:", try d.decode(IntegrationsResponse.self, from: data).tools.count, "tools")
+        case "sources": print("decoded sources:", try d.decode(SourcesResponse.self, from: data).sources.count)
+        case "doctor": print("decoded doctor:", try d.decode(DoctorResponse.self, from: data).checks.count, "checks")
+        case "start": print("decoded start:", try d.decode(StartPlan.self, from: data).keys.count, "keys")
+        case "detect": _ = try d.decode(DetectResponse.self, from: data); print("decoded detect")
+        default: print("unknown report \(args[1])"); exit(2)
+        }
     } else {
         let resp = try Fmt.decoder().decode(ListResponse.self, from: data)
         for t in resp.tokens { print(t.name, t.provider ?? "-", Fmt.date(t.expires_at), t.health.status) }

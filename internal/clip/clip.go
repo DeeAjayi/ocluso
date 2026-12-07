@@ -37,8 +37,34 @@ func pasteCmd() (*exec.Cmd, error) {
 	return nil, errors.New("no clipboard tool found")
 }
 
+// pbcopy would also send the key to the user's other Apple devices and into
+// clipboard history. This keeps it on this Mac and marks it as a secret.
+const macScript = `function run(argv) {
+  ObjC.import('AppKit');
+  var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+  var text = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
+  var pb = argv.length ? $.NSPasteboard.pasteboardWithName(argv[0]) : $.NSPasteboard.generalPasteboard;
+  var item = $.NSPasteboardItem.alloc.init;
+  item.setStringForType(text, 'public.utf8-plain-text');
+  item.setStringForType('', 'org.nspasteboard.ConcealedType');
+  item.setStringForType('', 'org.nspasteboard.TransientType');
+  pb.prepareForNewContentsWithOptions(1);
+  if (!pb.writeObjects($([item]))) throw new Error('not written');
+}
+`
+
+// setMac writes to the named pasteboard, or the real clipboard if none is given.
+func setMac(value string, board ...string) error {
+	c := exec.Command("/usr/bin/osascript", append([]string{"-l", "JavaScript", "-e", macScript}, board...)...)
+	c.Stdin = bytes.NewReader([]byte(value))
+	return c.Run()
+}
+
 // Set puts value on the clipboard.
 func Set(value string) error {
+	if runtime.GOOS == "darwin" && value != "" && setMac(value) == nil {
+		return nil
+	}
 	c, err := copyCmd()
 	if err != nil {
 		return err

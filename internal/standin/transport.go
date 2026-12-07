@@ -1,0 +1,85 @@
+package standin
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+)
+
+// testUpstream is set only in test builds (see testupstream.go): where to
+// connect instead, and which certificates to trust there.
+var testUpstream func() (addr string, roots *x509.CertPool)
+
+// testProxyOff ignores HTTPS_PROXY in tests that set it for the child.
+var testProxyOff bool
+
+// transport connects to host and nothing else.
+func transport(host string) (*http.Transport, error) {
+	roots, err := systemRoots()
+	if err != nil {
+		return nil, err
+	}
+	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	dial := d.DialContext
+	if testUpstream != nil {
+		if addr, r := testUpstream(); addr != "" {
+			roots = r
+			dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return d.DialContext(ctx, network, addr)
+			}
+		}
+	}
+	return &http.Transport{
+		Proxy:               upstreamProxy,
+		DialContext:         dial,
+		TLSClientConfig:     &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: 30 * time.Second,
+		IdleConnTimeout:     90 * time.Second,
+		MaxIdleConnsPerHost: 16,
+		DisableCompression:  true,
+		// No HTTP/2: GODEBUG=http2debug=2 would print every header, key included.
+		TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{},
+	}, nil
+}
+
+// systemRoots returns the certificates this machine trusts. Go would also
+// take them from SSL_CERT_FILE and SSL_CERT_DIR, and whoever sets those,
+// together with a proxy, could read the key. macOS asks the system instead
+// (nil), which no variable changes.
+func systemRoots() (*x509.CertPool, error) {
+	if runtime.GOOS == "darwin" {
+		return nil, nil
+	}
+	return rootsFrom([]string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/pki/tls/cacert.pem",
+		"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem", "/usr/local/share/certs/ca-root-nss.crt", "/etc/openssl/certs/ca-certificates.crt"},
+		[]string{"/etc/ssl/certs", "/etc/pki/tls/certs", "/etc/openssl/certs"})
+}
+
+func rootsFrom(files, dirs []string) (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil && pool.AppendCertsFromPEM(b) {
+			return pool, nil
+		}
+	}
+	ok := false
+	for _, d := range dirs {
+		es, _ := filepath.Glob(filepath.Join(d, "*"))
+		for _, f := range es {
+			if b, err := os.ReadFile(f); err == nil && pool.AppendCertsFromPEM(b) {
+				ok = true
+			}
+		}
+	}
+	if !ok {
+		return nil, errors.New("this system's certificates were not found; install the ca-certificates package")
+	}
+	return pool, nil
+}

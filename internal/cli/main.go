@@ -6,9 +6,13 @@ import (
 	"os"
 )
 
-const usage = `ocluso - keep API tokens in the OS keychain; let you and your AI agents USE them, never READ them.
+const usage = `ocluso - keeps your API keys out of files, chats and logs; commands and AI agents can still use them.
 
-New here? Run: ocluso start   (moves the keys in your shell files into the keychain and sets everything up)
+New here? Type: ocluso   (shows a plan, asks once, then moves the keys in your shell files, this folder's .env and
+                          MCP settings into your keychain and connects your shell and AI tools; same as: ocluso start)
+Been hacked?  ocluso hacked   (every key, the most dangerous first, and where to cancel it)
+Just curious? ocluso report   (which of your keys could any program read right now? changes nothing)
+              report --share: one line to post   report --summary [--json]: numbers only, for a company to collect
 
 Tokens
   add NAME [opts]          store a token (hidden prompt, piped stdin, or --from-env[=VAR])
@@ -25,8 +29,16 @@ Tokens
   edit NAME [opts]         change metadata (same options, plus --agents, --clear-check)
   add NAME --aws-profile P   use an AWS profile (SSO, role…): temporary credentials, nothing stored
   login NAME               sign in to that profile (aws sso login);  aws-profiles  lists them
+  add NAME --from REF      a key kept in another secret manager, read there each time (edit has --from too)
+  sources [--json]         those managers (1Password, Vault, AWS…) and what a REF looks like
   import [FILE...] [--only NAME,...] [--dry-run] [--yes]
                            copy credentials from .env, .npmrc or ~/.aws/credentials (files unchanged)
+  convert [FILE...] [--only VAR,...] [--dry-run] [--yes] [--no-shim]
+                           move the keys in .env into ocluso: the file keeps VAR=ocluso://NAME
+  convert --example        write .env.example for teammates: names and references, no values
+  convert --vault NAME     find the keys in a 1Password vault and write their addresses instead
+                           (with --example: into .env.example, for the team)
+  dotenv [FILE...] [--json]   which keys the .env files here refer to, and which are still plain
   rotate NAME              replace the value; records the rotation date
   rotate NAME --auto       let GitLab replace the token itself (revokes the old one at once)
   rm NAME [--yes]          delete from keychain and metadata
@@ -44,7 +56,14 @@ Storage (values live ONLY here)
 Use
   run [-t NAME]... [-e VAR=NAME]... -- CMD
                            run CMD with tokens in its environment; output masked
+                           also fills NAME=ocluso://TOKEN lines of .env and .env.local once you
+                           trust them (--env-file FILE: those files instead; --no-project: none)
                            (-e injects secret NAME as $VAR for this run only)
+      --stand-in[=NAME]      CMD never gets the real key, only a stand-in that works through ocluso
+                             while CMD runs (OpenAI, Anthropic, Gemini, Groq)
+                             add/edit NAME --stand-in: always, shims included; --no-stand-in: undo
+      --clean-env            CMD gets PATH, HOME and other basics plus those keys, and nothing else
+                             from this shell
 
 Env var mapping (which secret becomes which variable)
   map                      show every SECRET -> $ENV_VAR mapping
@@ -55,8 +74,9 @@ Env var mapping (which secret becomes which variable)
   project init NAME...     write .ocluso.toml (names only) | project check | project show
   use GITHUB_TOKEN=other   in this folder, use token "other" as GITHUB_TOKEN (private to this machine)
                            use: show | use --all | use --remove GITHUB_TOKEN
-  trust [DIR] [--yes]      approve a repo's .ocluso.toml on this machine; until then nothing
-                           it declares is injected, and a changed file must be approved again
+  trust [DIR|FILE] [--yes]   approve a repo's .ocluso.toml and .env references on this machine;
+                           until then nothing they ask for is injected, and a file that asks
+                           for something else must be approved again
   trust --list [--json]    approved files  |  untrust [DIR]   withdraw an approval
   shims [list|sync|add CMD|rm CMD]   commands that get tokens automatically
 
@@ -66,6 +86,7 @@ Agents & shell
                            (--diff, or d at the prompt, shows every changed line)
   teardown [--dry-run] [--diff] [--yes]   undo everything setup did
   setup --status           what is integrated
+  integrations [--json]    tools and MCP servers: what is added, what is still missing, how to fix it
   scan-rc                  report tokens exported in shell rc files (never edits them)
   mcp-keys [move [SERVER...]] [--file FILE] [--dry-run] [--yes]
                            find keys written in MCP server configs (Cursor, Claude…); move stores
@@ -74,9 +95,16 @@ Agents & shell
                            remove shell-file lines and history entries whose value ocluso
                            already stores; list programs that still hold them (humans only)
 
+Safety
+  doctor [--json]          is everything working, and if not, what to type (offline; exit 0/1/2 = ok/warn/fail)
+  commit-check [--json]    look for keys in what is staged in git (exit 1 = found)
+  commit-check --install | --remove   check every commit in this repository
+  completion zsh|bash|fish   complete commands, options and token names with Tab
+
 Audit
   log [NAME] [--since 24h] [--agents] [--event access|denied|check|…] [-n 50] [--json] [-f]
                            who used which token, when, for which command (never values)
+  where [NAME...] [--json] which folders, commands and MCP servers use each token
   seen [NAME...] [--json]  search saved AI agent conversations on this machine for your stored keys
   guard -- 'CMD'           test whether the agent guard would block CMD
   mcp                      MCP server (stdio) for agents
@@ -92,9 +120,12 @@ func Main(argv []string) int {
 
 // Run dispatches a command.
 func (a *App) Run(argv []string) int {
-	if len(argv) == 0 {
+	if len(argv) == 0 && !a.atTerminal() {
 		fmt.Fprint(a.Stdout, usage)
 		return exitOK
+	}
+	if len(argv) == 0 {
+		argv = []string{"_home"}
 	}
 	cmd, rest := argv[0], argv[1:]
 	var err error
@@ -134,6 +165,8 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdMigrate(rest)
 	case "log", "logs", "audit":
 		err = a.cmdLog(rest)
+	case "_detect":
+		err = a.cmdDetect(rest)
 	case "_audit-copy":
 		err = a.cmdAuditCopy(rest)
 	case "_clipclear":
@@ -142,14 +175,38 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdLogin(rest)
 	case "aws-profiles":
 		err = a.cmdAWSProfiles(rest)
+	case "sources":
+		err = a.cmdSources(rest)
 	case "providers":
 		err = a.cmdProviders(rest)
 	case "import":
 		err = a.cmdImport(rest)
+	case "convert":
+		err = a.cmdConvert(rest)
+	case "dotenv":
+		err = a.cmdDotenv(rest)
 	case "project":
 		err = a.cmdProject(rest)
 	case "seen":
 		err = a.cmdSeen(rest)
+	case "where":
+		err = a.cmdWhere(rest)
+	case "integrations":
+		err = a.cmdIntegrations(rest)
+	case "doctor":
+		err = a.cmdDoctor(rest)
+	case "commit-check":
+		err = a.cmdCommitCheck(rest)
+	case "completion":
+		err = a.cmdCompletion(rest)
+	case "_complete":
+		a.cmdComplete(rest)
+	case "_home":
+		err = a.cmdHome()
+	case "hacked":
+		err = a.cmdHacked(rest)
+	case "report":
+		err = a.cmdReport(rest)
 	case "start":
 		err = a.cmdStart(rest)
 	case "use":
@@ -181,6 +238,10 @@ func (a *App) Run(argv []string) int {
 	case "get", "show", "reveal", "print", "export", "cat", "value", "env", "read":
 		err = a.refuseReveal(cmd)
 	default:
+		if run := testCommands[cmd]; run != nil {
+			err = run(a)
+			break
+		}
 		fmt.Fprintf(a.Stderr, "ocluso: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage
 	}
@@ -208,6 +269,9 @@ func (a *App) Run(argv []string) int {
 	}
 	return exitOK
 }
+
+// testCommands is empty except in the end-to-end tests' build.
+var testCommands map[string]func(*App) error
 
 // Exit is a helper for main.
 func Exit() { os.Exit(Main(os.Args[1:])) }

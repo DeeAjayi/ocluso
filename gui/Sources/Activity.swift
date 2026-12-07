@@ -1,218 +1,276 @@
 import SwiftUI
 
-enum ActivityStyle {
-    static func symbol(_ e: AuditEntry) -> String {
-        switch e.event {
-        case "access": return "key.horizontal.fill"
-        case "end": return "flag.checkered"
-        case "denied": return "hand.raised.fill"
-        case "check": return "checkmark.shield.fill"
-        case "copy": return "doc.on.clipboard.fill"
-        case "add": return "plus.circle.fill"
-        case "rotate": return "arrow.triangle.2.circlepath"
-        case "edit": return "slider.horizontal.3"
-        case "remove": return "trash.fill"
-        case "setup", "teardown": return "sparkles"
-        case "request": return "questionmark.bubble.fill"
-        case "cleanup": return "eraser.fill"
-        case "trust", "untrust": return "folder.badge.gearshape"
-        default: return "circle.fill"
-        }
-    }
-    static func color(_ e: AuditEntry) -> Color {
-        switch e.event {
-        case "denied": return .red
-        case "access": return e.isAgent ? .purple : .blue
-        case "check": return (e.result ?? "").hasPrefix("valid") ? .green : .orange
-        case "copy": return .orange
-        case "end": return (e.result ?? "") == "exit 0" ? .secondary : .orange
-        default: return .secondary
-        }
-    }
-    static func title(_ e: AuditEntry) -> String {
-        let who = e.isAgent ? Agents.label(e.actor) : "You"
-        let toks = (e.tokens ?? []).joined(separator: ", ")
-        switch e.event {
-        case "access": return "\(who) used \(toks)" + (e.via.map { " via \($0)" } ?? "")
-        case "end": return "Finished: \(toks)"
-        case "denied": return "Blocked \(who)" + (toks.isEmpty ? "" : " from \(toks)")
-        case "check": return "Checked \(toks)"
-        case "copy": return "\(who) copied \(toks)"
-        case "add": return "\(who) added \(toks)"
-        case "rotate": return "\(who) rotated \(toks)"
-        case "edit": return "\(who) edited \(toks)"
-        case "remove": return "\(who) deleted \(toks)"
-        case "setup": return "Shell & agent integration set up"
-        case "teardown": return "Shell & agent integration removed"
-        case "request": return "\(who) asked for \(toks)"
-        case "trust": return "\(who) trusted a project file"
-        case "cleanup": return "\(who) removed plain-text copies of \(toks)"
-        case "untrust": return "\(who) stopped trusting a project file"
-        default: return e.event
-        }
-    }
-}
+/// Left side of the Activity page: who, what and when, with counts.
+struct ActivityFilters: View {
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var nav = Nav.shared
 
-struct ActorBadge: View {
-    let actor: String
     var body: some View {
-        let agent = actor != "human"
-        Label(agent ? Agents.label(actor) : "you", systemImage: agent ? "sparkles" : "person.fill")
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background((agent ? Color.purple : Color.blue).opacity(0.15), in: Capsule())
-            .foregroundStyle(agent ? .purple : .blue)
-    }
-}
-
-struct ActivityRow: View {
-    let e: AuditEntry
-    var compact = false
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: ActivityStyle.symbol(e)).foregroundStyle(ActivityStyle.color(e))
-                .frame(width: 26, height: 26).background(ActivityStyle.color(e).opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
-            VStack(alignment: .leading, spacing: 3) {
+        Scroll {
+            VStack(alignment: .leading, spacing: 1) {
+                title("Who")
+                row("Everyone", on: nav.who == "all", n: nav.count(who: "all")) { nav.who = "all" } mark: { SymbolMark(symbol: "person.2.fill", size: 24) }
+                ForEach(Array(Set(nav.actors + [nav.who]).subtracting(["all"])).sorted { ($0 != "human" ? 1 : 0, $0) < ($1 != "human" ? 1 : 0, $1) }, id: \.self) { a in
+                    row(a == "human" ? "You" : Agents.label(a), on: nav.who == a, n: nav.count(who: a)) { nav.who = a } mark: { ActorMark(actor: a, size: 24) }
+                }
+                title("What")
+                ForEach([("all", "Everything", "square.stack.3d.up.fill"), ("access", "Key use", "key.fill"), ("denied", "Blocked", "hand.raised.fill"), ("other", "Changes and checks", "checkmark.seal.fill")], id: \.0) { k in
+                    row(k.1, on: nav.kind == k.0, n: nav.count(kind: k.0)) { nav.kind = k.0 } mark: { SymbolMark(symbol: k.2, tint: k.0 == "denied" ? Theme.blocked : Theme.accent, size: 24) }
+                }
+                title("When")
                 HStack(spacing: 6) {
-                    Text(ActivityStyle.title(e)).font(.callout.weight(.medium))
-                    if !compact { ActorBadge(actor: e.actor) }
-                    Spacer()
-                    if let exit = e.exit { outcome(exit) }
-                    Text(compact ? Fmt.ago(e.time) : e.time.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                        .help(e.time.formatted(date: .abbreviated, time: .standard))
-                }
-                if let c = e.command, !c.isEmpty {
-                    Text(c).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(compact ? 1 : 2)
-                        .textSelection(.enabled)
-                }
-                if !compact {
-                    HStack(spacing: 10) {
-                        if let r = e.result, !r.isEmpty { Text(r) }
-                        if let d = e.duration_ms, d > 0 { Text(d < 1000 ? "\(d) ms" : String(format: "%.1f s", Double(d) / 1000)) }
-                        if let cwd = e.cwd { Text(cwd.replacingOccurrences(of: NSHomeDirectory(), with: "~")).lineLimit(1) }
-                        if let c = e.client { Text("app: \(c)").lineLimit(1) }
-                        if let p = e.parent { Text("from \(p)") }
+                    ForEach([("24h", "24 hours"), ("7d", "7 days"), ("30d", "30 days")], id: \.0) { r in
+                        Button(r.1) { nav.pick(range: r.0); nav.focusSearch += 1 }.buttonStyle(PillButton(strong: nav.range == r.0)).accessibilityAddTraits(nav.range == r.0 ? .isSelected : [])
                     }
-                    .font(.caption).foregroundStyle(.tertiary)
-                } else if let r = e.result, !r.isEmpty {
-                    Text(r).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                 }
+                .padding(.horizontal, 10)
             }
+            .padding(.horizontal, 10).padding(.bottom, 14)
         }
-        .padding(.vertical, 5)
-        .accessibilityElement(children: .combine)
     }
 
-    /// "✓ 1.2 s", or "exit 1 · 1.2 s" when the command failed.
-    private func outcome(_ exit: String) -> some View {
-        let ok = exit == "exit 0"
-        let time = e.took.map { $0 < 1000 ? "\($0) ms" : String(format: "%.1f s", Double($0) / 1000) }
-        return HStack(spacing: 3) {
-            Image(systemName: ok ? "checkmark" : "exclamationmark.triangle.fill").foregroundStyle(ok ? .green : .orange)
-                .accessibilityLabel(ok ? "Succeeded" : "Failed")
-            Text([ok ? nil : exit, time].compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
+    private func title(_ s: String) -> some View {
+        Text(s).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.soft).padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 5).accessibilityAddTraits(.isHeader)
+    }
+
+    private func row(_ title: String, on: Bool, n: Int, pick: @escaping () -> Void, @ViewBuilder mark: () -> some View) -> some View {
+        Button { pick(); nav.focusSearch += 1 } label: {
+            HStack(spacing: 10) {
+                mark()
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
+                Spacer(minLength: 6)
+                Text("\(n)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft)
+            }
+            .padding(.horizontal, 10).frame(height: 34)
+            .background(on ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .font(.caption)
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
+/// Who used which key, by task. Each opens to show its commands.
 struct ActivityView: View {
     @EnvironmentObject var store: TokenStore
-    @State private var who = "all"
-    @State private var kind = "all"
-    @State private var range = "24h"
-    @State private var search = ""
-    @State private var older: [AuditEntry]? // for ranges beyond the 24 hours the store keeps
-    @State private var failed = false
-
-    private var loaded: [AuditEntry]? { range == "24h" ? store.activity : older }
-    private var filtering: Bool { who != "all" || kind != "all" || !search.isEmpty }
-
-    private func matches(_ e: AuditEntry) -> Bool {
-        guard who == "all" || (who == "agents") == e.isAgent else { return false }
-        switch kind {
-        case "access", "denied": guard e.event == kind else { return false }
-        case "other": guard e.event != "access", e.event != "denied" else { return false }
-        default: break
-        }
-        return search.isEmpty || ((e.tokens ?? []) + [e.command, e.cwd, e.actor, e.client].compactMap { $0 }).contains { $0.localizedCaseInsensitiveContains(search) }
-    }
+    @ObservedObject private var nav = Nav.shared
 
     var body: some View {
-        // Grouped by day; entries are already newest first.
-        let entries = (loaded ?? []).filter(matches)
-        let days = Dictionary(grouping: entries) { Calendar.current.startOfDay(for: $0.time) }
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Activity").font(.largeTitle.weight(.bold))
-                Text("Who used which token, when, and for what. Values are never logged.").foregroundStyle(.secondary)
-            }
-            HStack(spacing: 12) {
-                let all = store.activity.filter { $0.time > Date().addingTimeInterval(-86400) }
-                StatTile(value: "\(all.filter { $0.event == "access" && $0.isAgent }.count)", label: "Agent uses (24h)", symbol: "sparkles", tint: .purple)
-                StatTile(value: "\(all.filter { $0.event == "access" && !$0.isAgent }.count)", label: "Your uses (24h)", symbol: "person.fill", tint: .blue)
-                StatTile(value: "\(all.filter { $0.event == "denied" }.count)", label: "Blocked (24h)", symbol: "hand.raised.fill", tint: .red)
-            }
-            HStack {
-                TextField("Filter by token, command or folder", text: $search).textFieldStyle(.roundedBorder)
-                Picker("Period", selection: $range) {
-                    Text("Last 24 hours").tag("24h"); Text("Last 7 days").tag("7d"); Text("Last 30 days").tag("30d")
-                }.fixedSize()
-                Picker("Who", selection: $who) {
-                    Text("Everyone").tag("all"); Text("Agents").tag("agents"); Text("You").tag("human")
-                }.fixedSize()
-                Picker("Show", selection: $kind) {
-                    Text("All events").tag("all"); Text("Token use").tag("access"); Text("Blocked").tag("denied"); Text("Changes & checks").tag("other")
-                }.fixedSize()
-            }
-            .labelsHidden()
-            if failed {
-                ContentUnavailableView("Could not read the activity log", systemImage: "exclamationmark.triangle")
-            } else if loaded == nil || (entries.isEmpty && store.loadState == .loading) {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if entries.isEmpty, filtering {
-                ContentUnavailableView {
-                    Label("No matching events", systemImage: "line.3.horizontal.decrease.circle")
-                } description: {
-                    Text("Nothing in this period matches your filters.")
-                } actions: {
-                    Button("Clear Filters") { who = "all"; kind = "all"; search = "" }
+        let tasks = nav.shownTasks
+        let selected = nav.selected
+        let days = Dictionary(grouping: tasks) { Calendar.current.startOfDay(for: $0.last) }
+        Group {
+            if nav.olderFailed {
+                Blank(title: "The log could not be read", text: "Try it in a terminal: ocluso log --since \(nav.range)", mood: .night) {
+                    Button("Try again") { let r = nav.range; nav.pick(range: "24h"); nav.pick(range: r) }.buttonStyle(MainButton())
                 }
-            } else if entries.isEmpty {
-                ContentUnavailableView("No activity in this period", systemImage: "list.bullet.rectangle",
-                                       description: Text("Token use, blocked attempts, checks and changes appear here."))
+            } else if nav.loadedTasks == nil {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Loading activity")
+            } else if tasks.isEmpty, nav.filtering {
+                Blank(title: "Nothing matches") { Button("Show everything") { nav.clearFilters() }.buttonStyle(MainButton(strong: false)) }
+            } else if tasks.isEmpty {
+                Blank(title: "All quiet", text: "Every time you or an AI agent uses a key through Ocluso, it shows up here. So do blocked attempts. Keys themselves are never logged.")
             } else {
-                List {
-                    ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                        Section(dayTitle(day)) { ForEach(days[day] ?? []) { ActivityRow(e: $0) } }
+                ScrollViewReader { proxy in
+                    Scroll {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            if tasks.contains(where: \.isUse) { ActivityChart(tasks: tasks, range: nav.range).padding(.bottom, 10) }
+                            ForEach(days.keys.sorted(by: >), id: \.self) { day in
+                                Heading(text: dayTitle(day)).padding(.top, 12).padding(.bottom, 4).padding(.horizontal, 10)
+                                ForEach(days[day] ?? []) { t in TaskRow(task: t, selected: selected == .task(t.id)) }
+                            }
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 18).frame(maxWidth: 860, alignment: .leading)
                     }
+                    .onChange(of: nav.selected) { _, s in if case .task(let id) = s { proxy.scrollTo(id) } }
                 }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14))
             }
-            HStack(spacing: 6) {
-                Image(systemName: "terminal").font(.caption).accessibilityHidden(true)
-                Text("Also in the terminal: ocluso log --since \(range)").font(.caption.monospaced())
-            }.foregroundStyle(.secondary)
         }
-        .padding(28)
-        .frame(maxWidth: 980, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: range) { older = nil; failed = false }
-        .task(id: "\(range) \(store.activityRevision)") {
+        .task(id: "\(nav.range) \(store.activityRevision)") {
             store.markBlockedSeen()
-            guard range != "24h" else { return }
-            let log = await store.log(["--since", range, "-n", "0"])
-            guard !Task.isCancelled else { return }
-            failed = log == nil
-            older = log ?? []
+            await nav.loadOlder()
         }
     }
 
     private func dayTitle(_ d: Date) -> String {
         if Calendar.current.isDateInToday(d) { return "Today" }
         if Calendar.current.isDateInYesterday(d) { return "Yesterday" }
-        return d.formatted(date: .complete, time: .omitted)
+        return d.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+}
+
+/// Key use over the period: agents, you, and what was blocked.
+struct ActivityChart: View {
+    let tasks: [ActivityTask]
+    let range: String
+
+    private struct Slot: Identifiable {
+        let id: Int
+        let start: Date
+        var agent = 0, you = 0, blocked = 0
+        var total: Int { agent + you + blocked }
+    }
+
+    private var slots: [Slot] {
+        let cal = Calendar.current
+        let (unit, n): (Calendar.Component, Int) = range == "24h" ? (.hour, 24) : (.day, range == "7d" ? 7 : 30)
+        let now = cal.dateInterval(of: unit, for: Date())?.start ?? Date()
+        var out = (0..<n).map { i in Slot(id: i, start: cal.date(byAdding: unit, value: i - n + 1, to: now) ?? now) }
+        for e in tasks.filter(\.isUse).flatMap(\.entries) {
+            guard let i = out.lastIndex(where: { $0.start <= e.time }) else { continue }
+            if e.event == "denied" { out[i].blocked += 1 } else if e.isAgent { out[i].agent += 1 } else { out[i].you += 1 }
+        }
+        return out
+    }
+
+    var body: some View {
+        let s = slots
+        let top = max(s.map(\.total).max() ?? 0, 4)
+        let sum = { (k: KeyPath<Slot, Int>) in s.reduce(0) { $0 + $1[keyPath: k] } }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
+                legend(Fmt.count(sum(\.agent), "command") + " by AI agents", Theme.agent)
+                legend("\(sum(\.you)) by you", Theme.you)
+                legend("\(sum(\.blocked)) blocked", Theme.blocked)
+                Spacer(minLength: 0)
+            }
+            VStack(spacing: 4) {
+                HStack(alignment: .bottom, spacing: range == "7d" ? 8 : 3) {
+                    ForEach(s) { x in
+                        VStack(spacing: 2) {
+                            Spacer(minLength: 0)
+                            ForEach(Array([(x.blocked, Theme.blocked), (x.you, Theme.you), (x.agent, Theme.agent)].enumerated()), id: \.offset) { _, part in
+                                if part.0 > 0 { RoundedRectangle(cornerRadius: 2).fill(part.1).frame(height: max(3, 44 * CGFloat(part.0) / CGFloat(top))) }
+                            }
+                            if x.total == 0 { RoundedRectangle(cornerRadius: 1).fill(Theme.line).frame(height: 2) }
+                        }
+                        .frame(maxWidth: 34).frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                        .help(tip(x))
+                        .accessibilityElement().accessibilityLabel(tip(x)).accessibilityHidden(x.total == 0)
+                    }
+                }
+                .frame(height: 52)
+                HStack {
+                    Text(label(s.first!.start))
+                    Spacer()
+                    Text(label(s[s.count / 2].start))
+                    Spacer()
+                    Text(range == "24h" ? "now" : "today")
+                }
+                .font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.soft).accessibilityHidden(true)
+            }
+        }
+        .padding(14)
+        .background(Theme.pane, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func legend(_ text: String, _ c: Color) -> some View {
+        HStack(spacing: 6) { RoundedRectangle(cornerRadius: 2.5).fill(c).frame(width: 9, height: 9); Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink) }.fixedSize()
+    }
+    private func label(_ d: Date) -> String { range == "24h" ? d.formatted(date: .omitted, time: .shortened) : Fmt.short(d) }
+    private func tip(_ x: Slot) -> String { "\(label(x.start)): \(x.agent) by AI agents, \(x.you) by you, \(x.blocked) blocked" }
+}
+
+/// "Claude Code in ~/api   3 commands, 1 blocked", opening to its commands.
+struct TaskRow: View {
+    let task: ActivityTask
+    let selected: Bool
+    @ObservedObject private var nav = Nav.shared
+    @State private var over = false
+
+    var body: some View {
+        let open = nav.expanded.contains(task.id)
+        VStack(alignment: .leading, spacing: 0) {
+            Button { nav.select(.task(task.id)); nav.toggle(task.id); nav.focusSearch += 1 } label: {
+                HStack(spacing: 11) {
+                    ActorMark(actor: task.mark)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(task.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                        HStack(spacing: 0) {
+                            Text(task.summary).foregroundStyle(task.blocked.isEmpty ? Theme.soft : Theme.warn)
+                            if task.isUse, !task.tokens.isEmpty { Text("  with " + task.tokens.prefix(2).joined(separator: ", ") + (task.tokens.count > 2 ? " and \(task.tokens.count - 2) more" : "")).foregroundStyle(Theme.soft) }
+                        }
+                        .font(.system(size: 12)).lineLimit(1).frame(height: task.summary.isEmpty ? 0 : nil)
+                    }
+                    Spacer(minLength: 8)
+                    Text(task.last.formatted(date: .omitted, time: .shortened)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).fixedSize()
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.soft).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
+                }
+                .padding(.horizontal, 10).frame(minHeight: 46).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(task.title), \(task.summary), \(Fmt.ago(task.last))").accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityValue(open ? "open" : "closed")
+            .accessibilityAction { nav.toggle(task.id) }
+            if open {
+                TaskEntries(task: task).padding(.leading, 49).padding(.trailing, 14).padding(.bottom, 10)
+            }
+        }
+        .background(selected ? Theme.selection.opacity(open ? 0.45 : 0.8) : (over ? Theme.hover.opacity(0.6) : .clear), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { over = $0 }
+    }
+}
+
+struct TaskEntries: View {
+    let task: ActivityTask
+    @State private var all = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(all ? task.entries : Array(task.entries.prefix(12))) { EntryRow(e: $0) }
+            if task.entries.count > 12, !all { Button("\(task.entries.count - 12) more") { all = true }.buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent) }
+        }
+    }
+}
+
+struct EntryRow: View {
+    let e: AuditEntry
+    var body: some View {
+        let blocked = e.event == "denied"
+        let failed = e.exit != nil && e.exit != "exit 0"
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: blocked ? "hand.raised.fill" : (failed ? "xmark" : "checkmark")).font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(blocked || failed ? Theme.warn : Theme.good).frame(width: 14)
+                .accessibilityLabel(blocked ? "Blocked" : (failed ? "Failed" : "Done")).opacity(blocked || e.exit != nil || e.event != "access" ? 1 : 0)
+            VStack(alignment: .leading, spacing: 2) {
+                if let c = e.command, !c.isEmpty {
+                    Text(c).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(3).textSelection(.enabled)
+                } else if let t = e.tokens, !t.isEmpty {
+                    Text(t.joined(separator: ", ")).font(.system(size: 12.5)).foregroundStyle(Theme.ink).lineLimit(2)
+                }
+                let d = detail(blocked)
+                if !d.isEmpty { Text(d).font(.system(size: 12)).foregroundStyle(blocked ? Theme.warn : Theme.soft).lineLimit(3) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Text([failed ? e.exit : nil, (e.took ?? e.duration_ms).flatMap { $0 > 0 ? Fmt.took($0) : nil }, e.time.formatted(date: .omitted, time: .shortened)].compactMap { $0 }.joined(separator: "  "))
+                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).fixedSize().help(e.time.formatted(date: .abbreviated, time: .standard) + (e.parent.map { ", started by \($0)" } ?? ""))
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func detail(_ blocked: Bool) -> String {
+        if blocked { return "Blocked: \(e.reason)" }
+        var parts: [String] = []
+        if e.event != "access", let r = e.result, !r.isEmpty { parts.append(r.replacingOccurrences(of: "valid: ", with: "Works: ").replacingOccurrences(of: "inWorks: ", with: "Doesn't work: ")) }
+        if let h = e.hidden, h > 0 { parts.append("The key showed up in the output \(h == 1 ? "once" : "\(h) times") and was hidden") }
+        if let cwd = e.cwd, let f = Optional(Folder.short(cwd)), e.event == "access" || e.event == "denied", f.split(separator: "/").count > 3 { parts.append(f) }
+        return parts.joined(separator: ". ")
+    }
+}
+
+/// A task found by searching on the Keys page.
+struct TaskPage: View {
+    let task: ActivityTask
+    var body: some View {
+        Scroll {
+            VStack(alignment: .leading, spacing: 18) {
+                PageHeader(title: task.title, text: [task.summary, Fmt.ago(task.last)].filter { !$0.isEmpty }.joined(separator: ", ")) { ActorMark(actor: task.mark, size: 46) } action: {
+                    Button("Show in Activity") { Nav.shared.open(.task(task.id)) }.buttonStyle(MainButton(strong: false))
+                }
+                TaskEntries(task: task)
+            }
+            .padding(.horizontal, 24).padding(.vertical, 20).frame(maxWidth: 760, alignment: .leading)
+        }
     }
 }

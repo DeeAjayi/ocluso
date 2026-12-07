@@ -2,15 +2,35 @@ import SwiftUI
 
 // MARK: - Add / edit
 
+/// Mirrors `ocluso _detect`: what a pasted key is for. It never repeats the key.
+struct DetectResponse: Codable, Equatable {
+    var provider: String?
+    var label: String?
+    var name: String?
+    var commands: [String]?
+    var taken: String?
+    var old: String?
+}
+
 struct TokenForm: View {
     enum Mode { case add, edit(Token) }
     let mode: Mode
+    var suggestedName = ""
+    var embedded = false // on the first-run page, not in a sheet
+    var convert: URL? // go back to converting this file afterwards
     @EnvironmentObject var store: TokenStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
     @State private var storeChoice = "default"
     @State private var value = ""      // add only; never pre-filled
+    @State private var more = false // everything but paste and name
+    @State private var found: DetectResponse?
+    @State private var filled = DetectResponse() // what detection put in the fields, so typing is never overwritten
+    @FocusState private var pasting: Bool
+    @State private var pasted = PasteWatch()
+    @State private var elsewhere = false // the value stays in another secret manager
+    @State private var reference = ""
     @State private var env = ""
     @State private var provider = "auto"
     @State private var commands = ""
@@ -40,31 +60,42 @@ struct TokenForm: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                ProviderBadge(provider: provider == "auto" ? existing?.provider : provider, size: 36)
+                ProviderMark(provider: provider == "auto" ? existing?.provider ?? found?.provider : provider, name: name, size: 38)
                 VStack(alignment: .leading) {
-                    Text(isAdd ? "Add Token" : "Edit \(name)").font(.title2.weight(.bold))
-                    Text(isAdd ? "The value goes straight into \(targetStore)." : "Settings only. Use Rotate to change the value.")
+                    Text(isAdd ? "Add a key" : "Edit \(name)").font(.title2.weight(.bold)).lineLimit(1).truncationMode(.middle)
+                    Text(isAdd ? (elsewhere ? "The key stays where it is. Ocluso keeps only the reference." : "It goes straight into \(targetStore).") : "Settings only. To change the key itself, use Replace.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
             .padding([.horizontal, .top], 20).padding(.bottom, 8)
 
+            if isAdd, !more { quick } else {
             Form {
-                Section("Token") {
-                    TextField("Name", text: $name, prompt: Text("GITHUB_TOKEN"))
+                Section("Key") {
+                    TextField("Name", text: safeName, prompt: Text("GITHUB_TOKEN"))
                         .disabled(!isAdd)
-                    if isAdd {
-                        SecureField("Value", text: $value, prompt: Text("Paste the token"))
+                    if isAdd, !store.sources.isEmpty {
+                        Picker("The key itself", selection: $elsewhere) {
+                            Text("I'll paste it").tag(false)
+                            Text("Stays in another secret manager").tag(true)
+                        }
+                    }
+                    if isAdd && elsewhere || existing?.isElsewhere == true {
+                        TextField("Reference", text: $reference, prompt: Text(store.sources.first { $0.installed == true }?.example ?? store.sources.first?.example ?? "vault://secret/app#token")).font(.body.monospaced())
+                        if !store.sources.isEmpty { SourceHint(sources: store.sources, reference: $reference) }
+                    } else if isAdd {
+                        SecureField("Value", text: secret, prompt: Text("Paste the key"))
                         Picker("Store in", selection: $storeChoice) {
                             Text("Default (\(Token.storeLabel(store.defaultStore)))").tag("default")
                             Text("macOS Keychain").tag("keychain")
                             Text("1Password").tag("1password")
                         }
-                    } else if let t = existing {
-                        LabeledContent("Stored in", value: t.storeLabel)
                     }
-                    if isAdd, !store.awsProfiles.isEmpty {
+                    if let t = existing {
+                        LabeledContent("Kept in", value: t.storeLabel)
+                    }
+                    if isAdd, !store.awsProfiles.isEmpty, convert == nil {
                         Button("Use an AWS profile (SSO) instead…") { store.sheet = .awsProfile }.buttonStyle(.link)
                     }
                     Picker("Provider", selection: $provider) {
@@ -75,9 +106,9 @@ struct TokenForm: View {
                     .disabled(isProfile)
                 }
                 Section {
-                    TextField("Environment variables", text: $env, prompt: Text(name.isEmpty ? "same as name" : name.uppercased().replacingOccurrences(of: "-", with: "_")))
-                    TextField("Per-command names", text: $commandEnv, prompt: Text("gh=GH_TOKEN, glab=GITLAB_TOKEN"))
-                    TextField("Inject into commands", text: $commands, prompt: Text("tofu, terraform, gh"))
+                    TextField("Arrives as variable", text: $env, prompt: Text(name.isEmpty ? "same as name" : name.uppercased().replacingOccurrences(of: "-", with: "_")))
+                    TextField("Different name per command", text: $commandEnv, prompt: Text("gh=GH_TOKEN, glab=GITLAB_TOKEN"))
+                    TextField("Goes to commands", text: $commands, prompt: Text("tofu, terraform, gh"))
                     Picker("AI agents", selection: $agentAccess) {
                         Text("All may use it").tag("all")
                         Text("Only some").tag("some")
@@ -87,27 +118,27 @@ struct TokenForm: View {
                         ForEach(agentChoices, id: \.self) { a in
                             Toggle(Agents.label(a), isOn: Binding(get: { chosenAgents.contains(a) }, set: { if $0 { chosenAgents.insert(a) } else { chosenAgents.remove(a) } }))
                         }
-                        Text("Agents are recognised by the name they give themselves. Choose None for tokens no agent should ever use.")
+                        Text("Agents are recognised by the name they give themselves. Choose None for keys no agent should ever use.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                } header: { Text("Usage") } footer: {
-                    Text("The secret is injected under every variable name listed; per-command names apply only when that command runs. Commands under \u{201C}Inject into\u{201D} receive it automatically. Agents can run them but never see the value.")
+                } header: { Text("Use") } footer: {
+                    Text("These commands get the key by themselves, in every connected terminal. AI agents can run them too, without being shown the key.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Lifecycle") {
-                    Toggle("Set an expiry date", isOn: $manualExpiry)
+                Section("Reminders") {
+                    Toggle("Set the date it runs out", isOn: $manualExpiry)
                     if manualExpiry {
-                        DatePicker("Expires", selection: $expiryDate, displayedComponents: .date)
+                        DatePicker("Runs out", selection: $expiryDate, displayedComponents: .date)
                     } else if let e = existing?.expires_at {
-                        LabeledContent("Expires", value: "\(Fmt.long(e)) (\(existing?.expiry_source ?? "recorded"))")
+                        LabeledContent("Runs out", value: Fmt.long(e))
                     }
-                    Picker("Rotate every", selection: $rotateEvery) {
-                        Text("No policy").tag(0)
+                    Picker("Replace every", selection: $rotateEvery) {
+                        Text("No reminder").tag(0)
                         ForEach(rotationChoices, id: \.self) { d in Text("\(d) days").tag(d) }
                     }
                 }
                 Section {
-                    DisclosureGroup("Custom validity check & API URL", isExpanded: $showAdvanced) {
+                    DisclosureGroup("Your own check, self-hosted services", isExpanded: $showAdvanced) {
                         TextField("Check command", text: $checkCmd, prompt: Text("aws sts get-caller-identity"))
                         TextField("Check URL", text: $checkURL, prompt: Text("https://api.vendor.com/v1/me"))
                         TextField("API base URL", text: $apiURL, prompt: Text("GitHub Enterprise / self-hosted GitLab"))
@@ -116,27 +147,85 @@ struct TokenForm: View {
                 }
             }
             .formStyle(.grouped)
+            }
 
             HStack {
-                if let e = error {
-                    Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout).lineLimit(3)
-                }
+                if isAdd, !more { Button("More options") { if embedded { store.sheet = .add } else { more = true } }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).disabled(saving) }
+                if let e = error, !(isAdd && !more) { InlineError(text: e) }
                 Spacer()
                 if saving { ProgressView().controlSize(.small) }
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
-                Button(isAdd ? "Store in \(targetStore)" : "Save") { Task { await save() } }
+                if !embedded { Button("Cancel") { if let convert { store.sheet = .convert(convert) } else { dismiss() } }.keyboardShortcut(.cancelAction).buttonStyle(MainButton(strong: false)).disabled(saving) }
+                Button(isAdd ? (elsewhere ? "Add" : "Store in \(targetStore)") : "Save") { Task { await save() } }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(saving || name.isEmpty || (isAdd && trimmed.isEmpty) || (agentAccess == "some" && chosenAgents.isEmpty))
+                    .buttonStyle(MainButton())
+                    .disabled(!canSave)
             }
             .padding(16)
         }
-        .frame(width: 560, height: 640)
+        .frame(width: isAdd && !more ? 480 : 560, height: isAdd && !more ? nil : 620).fixedSize(horizontal: false, vertical: isAdd && !more)
+        .background(Theme.paper)
         .interactiveDismissDisabled(saving)
+        .task(id: trimmed) { await detect() }
         .onAppear(perform: load)
     }
 
+    /// Adding a key is a paste: Ocluso works out the rest.
+    private var quick: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SecureField("Key", text: secret, prompt: Text("Paste the key")).textFieldStyle(.roundedBorder).focused($pasting).accessibilityLabel("Key")
+            TextField("Name", text: safeName, prompt: Text("Its name, like GITHUB_TOKEN")).textFieldStyle(.roundedBorder).accessibilityLabel("Name")
+            Text(hint).font(.system(size: 12.5)).foregroundStyle(found?.old != nil ? Theme.warn : Theme.soft).frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
+            if let e = error { InlineError(text: e) }
+        }
+        .onSubmit { if canSave { Task { await save() } } }
+        .controlSize(.large).padding(.horizontal, 20).padding(.top, 12)
+        .task { pasting = true; try? await Task.sleep(for: .milliseconds(350)); pasting = pasting || name == suggestedName } // again, for a sheet that replaces another
+    }
+
+    private var secret: Binding<String> { Binding(get: { value }, set: { pasted.changed(from: value, to: $0); value = $0 }) }
+    /// A key pasted as the name belongs in the other field. Names end up in settings and logs.
+    private var safeName: Binding<String> {
+        Binding(get: { name }, set: { new in
+            guard KeyShape.matches(new) else { name = new; return }
+            if isAdd, !elsewhere, value.isEmpty { secret.wrappedValue = new }
+            name = ""
+        })
+    }
+    /// Some name the user gave is really a key. Names the key already has are fine.
+    private var keyAsName: Bool {
+        let had = Set((existing?.env ?? []) + (existing?.command_env ?? [:]).values.flatMap { $0 })
+        let names = (isAdd ? [name] : []) + [env, commandEnv].flatMap { $0.split { ", =:".contains($0) }.map(String.init) }
+        return names.contains { !had.contains($0) && KeyShape.matches($0) }
+    }
+
+    private var hint: String {
+        let list = commands.split { $0 == "," || $0.isWhitespace }.map(String.init)
+        let goes = list.isEmpty ? "" : " \(list.formatted(.list(type: .and))) will get it by \(list.count == 1 ? "itself" : "themselves")."
+        guard !trimmed.isEmpty else { return convert.map { "The line in \($0.lastPathComponent) will point at it." } ?? "Ocluso sees what kind of key it is and fills in the rest." }
+        if let old = found?.old { return "This is an old \(old) that you already replaced." }
+        guard let f = found else { return goes }
+        if let t = f.taken { return "\(f.label ?? "Known") key. You already have \(t), so this one gets its own name." + goes }
+        if let l = f.label { return "\(l) key." + (goes.isEmpty ? " Use it with: ocluso run -t \(name) -- COMMAND" : goes) }
+        return "Give it the name your programs read it by." + goes
+    }
+
+    /// Asks the CLI what was pasted. The key goes over stdin, like when storing it.
+    private func detect() async {
+        guard isAdd else { return }
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else { return }
+        var d: DetectResponse?
+        if !trimmed.isEmpty { d = await CLI.run(["_detect"], stdin: trimmed, timeout: 10).json() }
+        guard !Task.isCancelled else { return }
+        found = d
+        let list = (d?.commands ?? []).joined(separator: ", ")
+        if suggestedName.isEmpty, name.isEmpty || name == filled.name { name = d?.name ?? ""; filled.name = d?.name }
+        if commands.isEmpty || commands == filled.commands?.first { commands = list; filled.commands = [list] }
+    }
+
     private var targetStore: String { Token.storeLabel(storeChoice == "default" ? store.defaultStore : storeChoice) }
+    private var canSave: Bool { !(saving || name.isEmpty || isAdd && KeyShape.matches(name) || (isAdd && !elsewhere && trimmed.isEmpty) || (elsewhere && refText.isEmpty) || (agentAccess == "some" && chosenAgents.isEmpty)) }
+    private var refText: String { reference.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmed: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Known agents, those already allowed, and any seen in the last day.
@@ -153,8 +242,13 @@ struct TokenForm: View {
     }
 
     private func load() {
-        guard let t = existing else { return }
+        guard let t = existing else {
+            if name.isEmpty { name = suggestedName }
+            if !store.caught.isEmpty { secret.wrappedValue = store.caught; store.caught = "" } // pasted into the search field
+            return
+        }
         name = t.name
+        reference = t.from ?? ""
         env = (t.env ?? []).joined(separator: ", ")
         provider = t.provider ?? "none"
         commands = (t.commands ?? []).joined(separator: ", ")
@@ -173,6 +267,9 @@ struct TokenForm: View {
     }
 
     private func save() async {
+        guard !saving else { return }
+        // Before any process starts: arguments are visible to other programs.
+        if keyAsName { error = "That looks like a key, not a name. Put the key itself in the Value field."; return }
         saving = true
         defer { saving = false }
         // Accept commas, spaces or both between items.
@@ -193,119 +290,34 @@ struct TokenForm: View {
         if !checkURL.isEmpty || !isAdd { args += ["--check-url", checkURL] }
         if !apiURL.isEmpty || !isAdd { args += ["--api-url", apiURL] }
         if !note.isEmpty || !isAdd { args += ["--note", note] }
-        if isAdd && storeChoice != "default" { args += ["--store", storeChoice] }
-        if isAdd { args.append("--stdin") }
-        let r = await store.perform(args, stdin: isAdd ? trimmed : nil)
+        if isAdd && !elsewhere && storeChoice != "default" { args += ["--store", storeChoice] }
+        if elsewhere || (existing?.isElsewhere == true && !refText.isEmpty && refText != existing?.from) { args += ["--from", refText] }
+        if isAdd && !elsewhere { args.append("--stdin") }
+        let r = await store.perform(args, stdin: isAdd && !elsewhere ? trimmed : nil)
         guard r.ok else { error = r.message; return } // keep the pasted value for another try
         value = ""
-        store.succeeded(isAdd ? "Added \(args[1])." : "Saved \(args[1]).")
+        pasted.clear()
+        if let convert { store.addedFor[convert.path, default: []].insert(args[1]) }
+        store.succeeded(isAdd ? "Added \(args[1])" : "Saved \(args[1])")
+        if let convert { store.sheet = .convert(convert); return }
         dismiss()
+        guard isAdd else { return }
+        Nav.shared.open(.key(args[1]))
+        // Ends with proof: ask the provider right away.
+        if let t = store.tokens.first(where: { $0.name == args[1] }), KeyWords.hasCheck(t) { await store.check(t.name, prefix: "Added. ") }
     }
 }
 
-// MARK: - Rotate
-
-struct RotateForm: View {
-    let token: Token
-    @EnvironmentObject var store: TokenStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var value = ""
-    @State private var checkFirst = true
-    @State private var confirmAuto = false
-    @State private var expiryDate = Date()
-    @State private var error: String?
-    @State private var saving = false
-
-    /// The date was typed in by hand, so only the user knows the new one.
-    private var manualExpiry: Bool { token.expiry_source == "manual" && token.expires_at != nil }
-    private var canCheck: Bool { token.check != nil || !["", "custom"].contains(token.provider ?? "") }
-
+/// Which managers can be used, as buttons that fill in an example.
+private struct SourceHint: View {
+    let sources: [SourcesResponse.Source]
+    @Binding var reference: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                ProviderBadge(provider: token.provider, size: 36)
-                VStack(alignment: .leading) {
-                    Text("Rotate \(token.name)").font(.title2.weight(.bold))
-                    Text(token.rotated_at == nil ? "Never rotated" : "Last rotated \(Fmt.ago(token.rotated_at))").font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                step(1, "Create a new token \(providerName.map { "at \($0)" } ?? "at its provider") with the same scopes.")
-                if let scopes = token.last_check?.scopes, !scopes.isEmpty { ChipRow(items: scopes, mono: true).padding(.leading, 30) }
-                if let url = ProviderStyle.tokenPage(token) { Link("Open \(url.host() ?? "")", destination: url).font(.callout).padding(.leading, 30) }
-                step(2, "Paste it below. It replaces the old value in \(token.storeLabel).")
-                step(3, "Revoke the old token at the provider once everything works.")
-            }
-            SecureField("New value", text: $value, prompt: Text("Paste the new token"))
-                .textFieldStyle(.roundedBorder).controlSize(.large)
-            if manualExpiry { DatePicker("New expiry date (as shown by the provider)", selection: $expiryDate, displayedComponents: .date) }
-            if canCheck {
-                // One half of a key pair can fail until the other is rotated, so the CLI saves it anyway.
-                Toggle(token.check?.with?.isEmpty == false ? "Check the new value" : "Check the new value first, and keep the old one if it is rejected", isOn: $checkFirst)
-            }
-            if let e = error { InlineError(text: e) }
-            HStack {
-                if token.provider == "gitlab" {
-                    Button("Let GitLab Replace It…") { confirmAuto = true }.disabled(saving)
-                        .help("GitLab creates the new token and Ocluso stores it")
-                }
-                if saving { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
-                Button("Rotate") { Task { await rotate() } }
-                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(saving || trimmed.isEmpty)
-            }
-        }
-        .padding(22).frame(width: 520)
-        .interactiveDismissDisabled(saving)
-        .confirmationDialog("Let GitLab replace \(token.name)?", isPresented: $confirmAuto) {
-            Button("Replace Token", role: .destructive) { Task { await rotateAuto() } }
-        } message: { Text("GitLab creates a new token and revokes the old one at once. Anything outside Ocluso that uses the old value stops working.") }
-        .onAppear {
-            let days = token.rotate_every_days ?? 0
-            expiryDate = Calendar.current.date(byAdding: .day, value: days > 0 ? days : 90, to: Date())!
-        }
-    }
-
-    private var trimmed: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private func rotateAuto() async {
-        saving = true
-        defer { saving = false }
-        error = nil
-        let r = await store.perform(["rotate", token.name, "--auto", "--yes"] + (manualExpiry ? ["--expires", Fmt.day.string(from: expiryDate)] : []))
-        guard r.ok else { error = r.message; return }
-        store.succeeded("GitLab replaced \(token.name). The old value is revoked.")
-        dismiss()
-    }
-
-    private var providerName: String? { ["", "custom", "jwt"].contains(token.provider ?? "") ? nil : ProviderStyle.info(token.provider).label }
-
-    /// `rotate` exits 0 only if the new value was stored.
-    private func rotate() async {
-        saving = true
-        defer { saving = false }
-        error = nil
-        var args = ["rotate", token.name, "--stdin"]
-        if manualExpiry { args += ["--expires", Fmt.day.string(from: expiryDate)] }
-        let check = canCheck && checkFirst
-        if check { args.append("--check") }
-        let r = await store.perform(args, stdin: trimmed)
-        guard r.ok else { error = r.message; return } // keep the pasted value for another try
-        value = ""
-        if check, let t = store.tokens.first(where: { $0.name == token.name }) {
-            let result = CheckResponse(recorded: t)
-            if result.passed { store.succeeded("Rotated. " + result.summary) } else { store.failed("Rotated, but " + result.summary) }
-        } else {
-            store.succeeded("Rotated \(token.name).")
-        }
-        dismiss()
-    }
-
-    private func step(_ n: Int, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("\(n)").font(.caption.weight(.bold)).frame(width: 20, height: 20)
-                .background(Color.accentColor.opacity(0.2), in: Circle())
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+        let ready = sources.filter { $0.installed == true }
+        VStack(alignment: .leading, spacing: 6) {
+            if !ready.isEmpty { FlowLayout { ForEach(ready) { s in Button(s.name) { reference = s.example ?? s.scheme }.controlSize(.small) } } }
+            let rest = sources.filter { $0.installed != true }.map(\.name)
+            if !rest.isEmpty { Text("\(ready.isEmpty ? "Works" : "Also works") with \(rest.formatted(.list(type: .and))), once \(rest.count == 1 ? "its" : "their") command-line tool is installed.").font(.caption).foregroundStyle(.secondary) }
         }
     }
 }
@@ -326,7 +338,7 @@ struct AWSProfileForm: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Add AWS Profile").font(.title2.weight(.bold))
+                Text("Add an AWS profile").font(.title2.weight(.bold))
                 Text("Commands get temporary credentials from your AWS sign-in. Nothing is stored.").font(.callout).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding([.horizontal, .top], 20)
@@ -335,20 +347,20 @@ struct AWSProfileForm: View {
                     ForEach(store.awsProfiles) { Text($0.sso ? "\($0.name) (SSO)" : $0.name).tag($0.name) }
                 }
                 TextField("Name", text: $name)
-                TextField("Inject into commands", text: $commands, prompt: Text("aws, tofu (optional)"))
+                TextField("Goes to commands", text: $commands, prompt: Text("aws, tofu (optional)"))
                 Toggle("AI agents may use it", isOn: $agents)
             }
             .formStyle(.grouped)
             HStack {
                 if let e = error { InlineError(text: e) }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
-                Button("Add") { Task { await add() } }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(MainButton(strong: false)).disabled(saving)
+                Button("Add") { Task { await add() } }.keyboardShortcut(.defaultAction).buttonStyle(MainButton())
                     .disabled(saving || name.isEmpty || profile.isEmpty)
             }
             .padding(16)
         }
-        .frame(width: 520, height: 360)
+        .frame(width: 520, height: 360).background(Theme.paper)
         .onAppear { profile = store.awsProfiles.first?.name ?? "" }
         .onChange(of: profile, initial: true) { old, new in if name.isEmpty || name == Self.tokenName(old) { name = Self.tokenName(new) } }
     }
@@ -364,8 +376,8 @@ struct AWSProfileForm: View {
         let list = commands.split { $0 == "," || $0.isWhitespace }.joined(separator: ",")
         let r = await store.perform(["add", name, "--aws-profile", profile, "--for", list, agents ? "--agents" : "--no-agents"])
         guard r.ok else { error = r.message; return }
-        store.route = .token(name)
-        store.succeeded("Added \(name).")
+        Nav.shared.open(.key(name))
+        store.succeeded("Added \(name)")
         dismiss()
     }
 }
@@ -385,7 +397,7 @@ struct ImportFileView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Import from \(url.lastPathComponent)").font(.title2.weight(.bold))
-            Text("The file is not changed, so it still holds these values in plain text afterwards.").font(.callout).foregroundStyle(.secondary)
+            Text("The file is not changed, so it still holds these keys in plain text afterwards.").font(.callout).foregroundStyle(.secondary)
             if let items, !items.isEmpty {
                 List(items) { i in
                     Toggle(isOn: Binding(get: { chosen.contains(i.name) && i.action == "import" }, set: { if $0 { chosen.insert(i.name) } else { chosen.remove(i.name) } })) {
@@ -398,21 +410,21 @@ struct ImportFileView: View {
                 }
                 .listStyle(.bordered)
             } else {
-                Group { if items == nil, error == nil { ProgressView() } else { ContentUnavailableView("No credentials found", systemImage: "doc.text.magnifyingglass") } }
+                Group { if items == nil, error == nil { ProgressView() } else { ContentUnavailableView("No keys found", systemImage: "doc.text.magnifyingglass") } }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if let e = error { InlineError(text: e) }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Import \(chosen.count)") { Task { await run() } }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(MainButton(strong: false))
+                Button("Import \(chosen.count)") { Task { await run() } }.keyboardShortcut(.defaultAction).buttonStyle(MainButton())
                     .disabled(store.busy || chosen.isEmpty)
             }
         }
-        .padding(22).frame(width: 600, height: 480)
+        .padding(22).frame(width: 600, height: 480).background(Theme.paper)
         .task {
             let r = await CLI.run(["import", url.path, "--dry-run", "--json"])
-            guard let d = try? JSONDecoder().decode(ImportResponse.self, from: Data(r.stdout.utf8)) else { error = r.message; return }
+            guard let d = r.json(ImportResponse.self) else { error = r.message; return }
             items = d.items
             chosen = Set(d.items.filter { $0.action == "import" }.map(\.name))
         }
@@ -421,7 +433,7 @@ struct ImportFileView: View {
     private func run() async {
         let r = await store.perform(["import", url.path, "--only", chosen.sorted().joined(separator: ","), "--yes", "--json"])
         guard r.ok else { error = r.message; return }
-        store.succeeded("Imported \(chosen.count) token\(chosen.count == 1 ? "" : "s").")
+        store.succeeded("Imported \(Fmt.count(chosen.count, "key"))")
         dismiss()
     }
 }
@@ -440,12 +452,12 @@ struct ImportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Tokens in your shell files").font(.title2.weight(.bold))
+            Text("Keys in your shell files").font(.title2.weight(.bold))
             Text("Every program you start can read these, including AI agents. Import each one, then remove its line.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if store.rcFindings.isEmpty {
                 Group {
-                    if loading { ProgressView() } else { ContentUnavailableView("No tokens found", systemImage: "checkmark.circle", description: Text("Your shell files don't export any tokens.")) }
+                    if loading { ProgressView() } else { ContentUnavailableView("No keys found", systemImage: "checkmark.circle", description: Text("Your shell files don't hold any keys.")) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -455,10 +467,10 @@ struct ImportView: View {
             HStack {
                 if store.busy { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(MainButton())
             }
         }
-        .padding(22).frame(width: 640, height: 460)
+        .padding(22).frame(width: 640, height: 460).background(Theme.paper)
         .task { await store.refreshSetup(); loading = false }
         .confirmationDialog("Remove \(removing?.finding.name ?? "") from line \(removing?.finding.line ?? 0)?",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { r in
@@ -474,14 +486,14 @@ struct ImportView: View {
         var s = "The value stays stored in Ocluso as \(name)."
         if p.unbound == true { s += " No command gets it automatically yet, so programs that rely on this variable will stop getting it." }
         if p.in_git == true { s += " This file is in a Git repository, so its history may still contain the value." }
-        return s + " It was in plain text, so consider rotating it."
+        return s + " It was in plain text, so replace it when you can."
     }
 
     /// Asks the CLI what it would do with this line. Compares values, so 1Password may prompt.
     private func prepareRemoval(_ f: RCFinding) async {
         error = nil
         let r = await store.perform(["cleanup", f.location, "--dry-run", "--json"])
-        guard let plan = (try? JSONDecoder().decode(CleanupResponse.self, from: Data(r.stdout.utf8)))?.rc.first else { error = r.message; return }
+        guard let plan = (r.json(CleanupResponse.self))?.rc.first else { error = r.message; return }
         if plan.action == "remove" { removing = (f, plan) } else { error = "Line \(f.line) was left alone: \(plan.reason ?? "it can't be removed safely")." }
     }
 
@@ -512,7 +524,7 @@ struct ImportView: View {
 
     private func advice(_ f: RCFinding) -> String {
         if let s = f.stored_as { return "Ocluso has \(s) for this. Check that it works, then remove line \(f.line)." }
-        if f.kind != "literal" { return "Set by a command, so there is no value to import. Add the token by hand, then delete line \(f.line)." }
+        if f.kind != "literal" { return "Set by a command, so there is no value to import. Add the key by hand, then delete line \(f.line)." }
         return "Not in Ocluso yet."
     }
 
@@ -526,142 +538,5 @@ struct ImportView: View {
     private func open(_ f: RCFinding) {
         // Dotfiles have no default app.
         NSWorkspace.shared.open([URL(fileURLWithPath: f.file)], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration())
-    }
-}
-
-// MARK: - Agent setup
-
-struct AgentSetupView: View {
-    @EnvironmentObject var store: TokenStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var status: [String: String] = [:]
-    @State private var diff = ""
-    @State private var loading = true
-    @State private var removing = false
-    @State private var result: String?
-    @State private var resultOK = true
-
-    private let components: [(String, String, String)] = [
-        ("shell", "Shell", "terminal.fill"), ("claude", "Claude Code", "sparkles"),
-        ("codex", "Codex", "chevron.left.forwardslash.chevron.right"), ("cursor", "Cursor", "cursorarrow.rays"),
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: "sparkles").font(.title).foregroundStyle(.purple)
-                    .frame(width: 44, height: 44).background(.purple.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Shell & AI agents").font(.title2.weight(.bold))
-                    Text("Shims on your PATH, guard hooks, instructions and an MCP server, so agents can use tokens without reading them.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            HStack(spacing: 10) {
-                ForEach(components, id: \.0) { c in
-                    let s = status[c.0] ?? "…"
-                    let on = s == "set up"
-                    HStack(spacing: 6) {
-                        Image(systemName: c.2)
-                        Text(c.1).fontWeight(.medium)
-                        Image(systemName: on ? "checkmark.circle.fill" : (s.hasPrefix("partial") ? "circle.lefthalf.filled" : "circle"))
-                            .foregroundStyle(on ? .green : .secondary)
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(.background.secondary, in: Capsule())
-                    .help(s)
-                }
-            }
-            Picker("", selection: $removing) {
-                Text("Set up").tag(false)
-                Text("Remove").tag(true)
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 220)
-
-            Text(removing ? "These changes will undo everything setup added. Files you haven't touched since are restored exactly."
-                          : "Review the exact changes. Your existing settings are kept, and Remove undoes all of it.")
-                .font(.callout).foregroundStyle(.secondary)
-
-            ZStack {
-                if loading {
-                    ProgressView()
-                } else {
-                    DiffView(text: diff)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.background, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
-
-            if let r = result {
-                Label(r, systemImage: resultOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(resultOK ? .green : .red).font(.callout).lineLimit(3)
-            }
-            HStack {
-                Text("Equivalent CLI: ocluso \(removing ? "teardown" : "setup")").font(.caption.monospaced()).foregroundStyle(.secondary)
-                Spacer()
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(removing ? "Remove Integration" : "Apply Changes") {
-                    Task {
-                        let r = await CLI.run([removing ? "teardown" : "setup", "--yes"])
-                        resultOK = r.ok
-                        result = r.ok ? (removing ? "Removed. Your tokens are still stored." : "Applied. Open a new terminal and restart your agents.") : r.message
-                        await reload()
-                        await store.refreshSetup()
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .tint(removing ? .red : .accentColor)
-                .disabled(loading || diff.hasPrefix("Nothing"))
-            }
-        }
-        .padding(22).frame(width: 860, height: 640)
-        .task(id: removing) { await reload() }
-    }
-
-    private func reload() async {
-        loading = true
-        let s = await CLI.run(["setup", "--status", "--json"])
-        if let d = try? JSONDecoder().decode([String: String].self, from: Data(s.stdout.utf8)) { status = d }
-        let d = await CLI.run([removing ? "teardown" : "setup", "--dry-run", "--diff"])
-        diff = d.ok ? d.stdout : d.message
-        loading = false
-    }
-}
-
-/// Colourised unified diff.
-struct DiffView: View {
-    let text: String
-    var body: some View {
-        ScrollView([.vertical, .horizontal]) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
-                    let l = String(line)
-                    Text(l.isEmpty ? " " : l)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(color(l))
-                        .fontWeight(l.hasPrefix("# [") ? .bold : .regular)
-                        .padding(.top, l.hasPrefix("# [") ? 10 : 0)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(bg(l))
-                }
-            }
-            .padding(12)
-            .textSelection(.enabled)
-        }
-    }
-    private func color(_ l: String) -> Color {
-        if l.hasPrefix("+++") || l.hasPrefix("---") { return .secondary }
-        if l.hasPrefix("+") { return .green }
-        if l.hasPrefix("-") { return .red }
-        if l.hasPrefix("@@") { return .cyan }
-        if l.hasPrefix("#") { return .primary }
-        return .secondary
-    }
-    private func bg(_ l: String) -> Color {
-        if l.hasPrefix("+") && !l.hasPrefix("+++") { return .green.opacity(0.08) }
-        if l.hasPrefix("-") && !l.hasPrefix("---") { return .red.opacity(0.08) }
-        return .clear
     }
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/DeeAjayi/ocluso/internal/audit"
 	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/sources"
 	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
@@ -28,6 +29,9 @@ func normalizeStore(s string) string {
 }
 
 func storeLabel(name string) string {
+	if s := sources.ByID(name); s != nil {
+		return s.Name
+	}
 	switch name {
 	case keyring.OnePasswordName:
 		return "1Password"
@@ -88,6 +92,9 @@ func (a *App) cmdBackend(in []string) error {
 		a.printf("New tokens will be stored in %s.\n", storeLabel(name))
 		var others []string
 		for _, t := range f.Tokens {
+			if t.From != "" {
+				continue
+			}
 			if s := t.Store; (s == "" && keyring.PlatformDefault() != name) || (s != "" && s != name) {
 				others = append(others, t.Name)
 			}
@@ -129,6 +136,10 @@ func (a *App) cmdBackend(in []string) error {
 			if s == "" {
 				s = keyring.PlatformDefault()
 			}
+			if t.From != "" {
+				a.printf("  %-24s %s, at %s\n", t.Name, storeLabel(s), printable(t.From))
+				continue
+			}
 			a.printf("  %-24s %s\n", t.Name, storeLabel(s))
 		}
 	}
@@ -166,6 +177,10 @@ func (a *App) cmdMigrate(in []string) error {
 	names := p.pos
 	if len(names) == 0 {
 		for _, t := range f.Tokens {
+			if t.From != "" { // kept elsewhere on purpose
+				a.printf("  %-24s stays in %s (to copy it here: ocluso migrate --to %s %s)\n", t.Name, storeLabel(t.Store), p.str("to"), t.Name)
+				continue
+			}
 			names = append(names, t.Name)
 		}
 	}
@@ -209,15 +224,18 @@ func (a *App) cmdMigrate(in []string) error {
 		}
 		if err := a.update(func(f *store.File) error {
 			if t := f.Get(n); t != nil {
-				t.Store = to
+				t.Store, t.From, t.LastPrint, t.Repo = to, "", "", ""
 			}
 			return nil
 		}); err != nil {
 			return err
 		}
 		kr.Assign(n, to)
-		note := ""
-		if !p.has("keep-old") {
+		note, done := "", "moved"
+		if t.From != "" {
+			done = "copied"
+			note = fmt.Sprintf("; ocluso no longer reads it from %s, where it still is", storeLabel(from))
+		} else if !p.has("keep-old") {
 			if err := src.Delete(n); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 				note = fmt.Sprintf(" (old copy NOT removed from %s: %v)", storeLabel(from), err)
 			} else {
@@ -225,7 +243,7 @@ func (a *App) cmdMigrate(in []string) error {
 			}
 		}
 		a.audit(audit.Entry{Event: "edit", Via: "cli", Tokens: []string{n}, Result: "moved " + storeLabel(from) + " -> " + storeLabel(to)})
-		a.printf("  %-24s moved to %s%s\n", n, storeLabel(to), note)
+		a.printf("  %-24s %s to %s%s\n", n, done, storeLabel(to), note)
 		moved++
 	}
 	a.printf("Migrated %d token(s).\n", moved)

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -10,6 +11,7 @@ import (
 type GuardContext struct {
 	ManagedEnv   []string // env var names ocluso injects
 	RCExported   []string // env var names exported in shell rc files
+	Injected     bool     // the command itself will run with tokens (MCP run_command)
 	RCFiles      []string // rc files that contain exported secrets
 	ClipboardHot bool     // a token was copied to the clipboard recently
 }
@@ -56,10 +58,13 @@ var markerNames = func() string {
 // trustListCmd is the read-only form of `ocluso trust`, which agents may run.
 var trustListCmd = regexp.MustCompile(`\bocluso\s+trust\s+(?:--list|-l)\b`)
 
+// oclusoDir matches ocluso's settings folder in a command.
+const oclusoDir = `(?:\.config/ocluso|\$\{?XDG_CONFIG_HOME\}?/ocluso|\$\{?OCLUSO_HOME\}?)`
+
 var staticRules = []rule{
 	{"keychain-cli", regexp.MustCompile(cmdPos + `security\s+[^|;&\n]*\b(find-generic-password|find-internet-password)\b[^|;&\n]*(\s-[a-zA-Z]*[wg][a-zA-Z]*\b|ocluso)`),
 		"Reading passwords from the macOS keychain is blocked for agents."},
-	{"keychain-dump", regexp.MustCompile(cmdPos + `security\s+(dump-keychain|export|find-key|unlock-keychain)\b`),
+	{"keychain-dump", regexp.MustCompile(cmdPos + `security\s+(-i|dump-keychain|export|find-key|unlock-keychain)\b`),
 		"Dumping/exporting keychain contents is blocked for agents."},
 	{"1password-cli", regexp.MustCompile(cmdPos + `op\s+(read|inject)\b|` + cmdPos + `op\s+item\s+(get|show)\b[^|;&\n]*(--reveal|--fields|--format|--otp)|` + cmdPos + `op\s+run\b[^|;&\n]*--no-masking|` + cmdPos + `op\s+document\s+get\b`),
 		"Reading secrets with the 1Password CLI is blocked for agents."},
@@ -77,6 +82,10 @@ var staticRules = []rule{
 		"Modifying or deleting ocluso's audit log is blocked for agents."},
 	{"project-trust", regexp.MustCompile(runPos + `(?:\S*/)?ocluso["']?\s+(?:trust|untrust)\b|(\b(rm|mv|cp|ln|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*trusted-projects\.json`),
 		"Approving a repository's .ocluso.toml is the user's decision. Ask them to run `ocluso trust` in the repository."},
+	{"ocluso-files", regexp.MustCompile(`(?:^|[;&|(\n]\s*|\b(?:sudo|exec|xargs|then|do)\s+|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']\s*)(?:/\S*/)?(?:(?:rm|rmdir|mv|truncate|shred|unlink|tee|chmod|sed\s+(?:-\S+\s+)*-i|perl\s+-[a-zA-Z]*i)\s[^|;&\n]*|(?:cp|ln|install)\s[^|;&\n]*\s)["']?[^\s|;&]*` + oclusoDir + `[^\s|;&]*["']?\s*(?:$|[|;&)\n"'])|>{1,2}\s*["']?[^\s|;&<>]*` + oclusoDir + `/`),
+		"ocluso's settings, shims and log are the user's to change. Ask them, or have them use the ocluso command."},
+	{"git-url-token", regexp.MustCompile(`\bgit\s(?:-\S+\s+\S+\s+)*(?:remote\s+(?:add|set-url)|clone|submodule\s+add|config)\s[^|;&\n]*https?://[^\s@/]*\$\{?[A-Za-z_]\w*\}?@`),
+		"This would save the token as plain text in .git/config. For GitHub use `gh repo clone`, or add -c credential.helper='!gh auth git-credential' to git; keep the remote's address without a token."},
 	{"hide-agent", regexp.MustCompile(`\s-u\s*` + markerNames + `\b|\s--unset[= ]` + markerNames + `\b|\bunset\s[^|;&\n]*\b` + markerNames + `\b|\b` + markerNames + `=(?:0|""|'')?(?:\s|$)|\benv\s+(?:-i|--ignore-environment|-)\s[^|;&\n]*\bocluso\b`),
 		"Removing the variables that tell ocluso an agent is running is blocked."},
 	{"proc-environ", regexp.MustCompile(`/proc/[^/\s]+/environ`),
@@ -87,6 +96,15 @@ var staticRules = []rule{
 
 // envDump matches commands that print the whole environment.
 var envDump = regexp.MustCompile(`(?:^|[;&|(]\s*|\bsudo\s+)(printenv|env|export\s+-p|declare\s+-[a-zA-Z]*[px]|typeset\s+-[a-zA-Z]*x|set)\s*($|[|;&>)])`)
+
+// injectedDump matches the whole environment going anywhere but the screen.
+// ocluso masks what a command prints, not what it writes to a file or hands
+// to another program. A plain `env` stays allowed.
+var injectedDump = regexp.MustCompile(`(?:^|[;&|({'"]\s*|\b(?:sudo|exec|then|do|command)\s+)(?:/usr/bin/|/bin/)?(?:printenv|env|export(?:\s+-p)?|declare\s+-[a-zA-Z]*[px]|typeset\s+-[a-zA-Z]*x|set)\s*(?:\d?>|\|)`)
+
+// plainFilter is a look at some variables that ends on the screen, where
+// masking works. Not `grep -o` or `head -c`: they can take a value apart.
+var plainFilter = regexp.MustCompile(`\b(?:printenv|env|set)\s*\|\s*(?:sort|grep(?:\s+-[ivEFcq]+)?\s+["']?[\w=^-]+["']?)\s*($|[;&)'"])`)
 
 var encoders = `(base64|xxd|od|hexdump|rev|tr|cut|fold|sed|awk|openssl|gzip|bzip2|xz|python3?|perl|ruby|node|jq|tee|nc|curl)`
 
@@ -118,6 +136,9 @@ func Evaluate(command string, gc GuardContext) Decision {
 		return deny("env-dump", "Dumping the environment is blocked: your shell rc files export token values ("+strings.Join(gc.RCExported, ", ")+").")
 	}
 	usesRun := regexp.MustCompile(`\bocluso\s+(run|shim-exec)\b`).MatchString(command)
+	if (usesRun || gc.Injected) && injectedDump.MatchString(plainFilter.ReplaceAllString(command, "true$1")) {
+		return deny("env-dump", "This would save or pass on the whole environment, with the token in it. Name the variables you need, or run plain `env`: its output is masked.")
+	}
 	check := func(names []string, inShell bool) *Decision {
 		for _, n := range names {
 			if n == "" {
@@ -175,13 +196,32 @@ func EvaluatePath(path string, gc GuardContext) Decision {
 
 // EvaluateWritePath inspects a file an agent wants to create or change
 // (Write/Edit tools): ocluso's approvals and its audit log are the user's.
-func EvaluateWritePath(path string) Decision {
+func EvaluateWritePath(path string, configDirs ...string) Decision {
 	p := strings.TrimSpace(path)
+	for _, d := range configDirs {
+		if rel, err := filepath.Rel(d, p); d != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return deny("ocluso-files", "ocluso's settings, shims and log are the user's to change. Ask them, or have them use the ocluso command.")
+		}
+	}
 	switch {
 	case strings.HasSuffix(p, "/trusted-projects.json") || p == "trusted-projects.json":
 		return deny("project-trust", "Approving a repository's .ocluso.toml is the user's decision. Ask them to run `ocluso trust` in the repository.")
 	case strings.HasSuffix(p, "ocluso/audit.log") || strings.HasSuffix(p, "ocluso/audit.log.1"):
 		return deny("audit-tamper", "Modifying or deleting ocluso's audit log is blocked for agents.")
+	}
+	return Decision{}
+}
+
+var (
+	ourHook  = regexp.MustCompile(`ocluso[^"\n]* hook (?:claude|codex|cursor)-(?:pre-tool-use|before-shell)`)
+	hooksOff = regexp.MustCompile(`"disableAllHooks"\s*:\s*true`)
+)
+
+// EvaluateSettings compares an agent's settings file before and after an
+// edit. Agents may change their settings, but not switch off ocluso's guard.
+func EvaluateSettings(before, after string) Decision {
+	if ourHook.MatchString(before) && !ourHook.MatchString(after) || hooksOff.MatchString(after) && !hooksOff.MatchString(before) {
+		return deny("guard-off", "This edit would switch off ocluso's guard, which is the user's decision (`ocluso teardown`). Other changes to this file are fine: keep the ocluso hook as it is.")
 	}
 	return Decision{}
 }

@@ -8,7 +8,7 @@ enum Brand {
     static let mint = NSColor(srgbRed: 0x5E / 255, green: 0xEA / 255, blue: 0xD4 / 255, alpha: 1)
 
     /// Slats from top to bottom, as fractions of the height.
-    private static let slats: [(CGFloat, CGFloat)] = [(0, 20.0 / 52), (26.0 / 52, 37.0 / 52), (43.0 / 52, 1)]
+    static let slats: [(CGFloat, CGFloat)] = [(0, 20.0 / 52), (26.0 / 52, 37.0 / 52), (43.0 / 52, 1)]
 
     /// Draws into a y-up context. `accent` fills the middle slat.
     static func drawMark(in r: NSRect, color: NSColor, accent: NSColor) {

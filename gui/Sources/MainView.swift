@@ -1,625 +1,640 @@
 import SwiftUI
 
+/// The window's content, plus the sheets and questions that belong to it.
 struct MainView: View {
     @EnvironmentObject var store: TokenStore
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var search = ""
-
-    private var filtered: [Token] {
-        guard !search.isEmpty else { return store.tokens }
-        return store.tokens.filter {
-            $0.name.localizedCaseInsensitiveContains(search) ||
-            ($0.provider ?? "").localizedCaseInsensitiveContains(search) ||
-            ($0.commands ?? []).joined(separator: " ").localizedCaseInsensitiveContains(search)
-        }
-    }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: Binding(get: { store.sidebarHidden ? .detailOnly : .all }, set: { store.sidebarHidden = $0 == .detailOnly })) {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
-        } detail: {
-            Group {
-                if store.route == .activity {
-                    ActivityView()
-                } else if let t = store.selectedToken {
-                    TokenDetail(token: t).id(t.name)
-                } else {
-                    Overview()
-                }
+        WindowContent()
+            .ignoresSafeArea()
+            .background(WindowSetup())
+            .sheet(item: $store.sheet, onDismiss: { Nav.shared.focusSearch += 1 }) { kind in
+                SheetContent(kind: kind).environmentObject(store).tint(Theme.accent)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottom) { banners }
-        }
-        .searchable(text: $search, placement: .sidebar, prompt: "Filter tokens")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                if store.busy { ProgressView().controlSize(.small) }
-                Button { Task { await store.check() } } label: {
-                    Label("Check All", systemImage: "checkmark.shield").labelStyle(.titleAndIcon)
-                }
-                .disabled(store.busy || store.tokens.isEmpty || store.loadState == .cliMissing)
-                .help("Test every token against its provider (network)")
-                Button { store.sheet = .agents } label: { Label("Agents", systemImage: "sparkles").labelStyle(.titleAndIcon) }
-                    .disabled(store.loadState == .cliMissing)
-                    .help("Set up or remove the shell & AI agent integration")
-                Button { store.sheet = .add } label: { Label("Add Token", systemImage: "plus").labelStyle(.titleAndIcon) }
-                    .disabled(store.loadState == .cliMissing)
-                    .help("Store a new token in \(Token.storeLabel(store.defaultStore)) (⌘N)")
-            }
-        }
-        .sheet(item: $store.sheet) { kind in
-            switch kind {
-            case .add: TokenForm(mode: .add).environmentObject(store)
-            case .edit(let t): TokenForm(mode: .edit(t)).environmentObject(store)
-            case .rotate(let t): RotateForm(token: t).environmentObject(store)
-            case .agents: AgentSetupView().environmentObject(store)
-            case .importRC: ImportView().environmentObject(store)
-            case .awsProfile: AWSProfileForm().environmentObject(store)
-            case .importFile(let url): ImportFileView(url: url).environmentObject(store)
-            }
-        }
-        .confirmationDialog("Delete \(store.deleting?.name ?? "")?", isPresented: Binding(get: { store.deleting != nil }, set: { if !$0 { store.deleting = nil } }),
-                            presenting: store.deleting) { t in
-            Button("Delete from \(t.storeLabel)", role: .destructive) { Task { await delete(t) } }
-        } message: { t in Text(t.hasValue ? "The value is removed from \(t.storeLabel). \(t.inOnePassword ? "" : "This cannot be undone.")" : "Your AWS profile itself is not changed.") }
-        .onAppear { store.openMainWindow = { openWindow(id: "main") } }
-        .task { await store.refresh() }
+            .confirmationDialog("Delete \(store.deleting?.name ?? "")?", isPresented: Binding(get: { store.deleting != nil }, set: { if !$0 { store.deleting = nil } }),
+                                presenting: store.deleting) { t in
+                Button(t.isElsewhere || !t.hasValue ? "Remove from Ocluso" : "Delete from \(t.storeLabel)", role: .destructive) { Task { await delete(t) } }
+            } message: { t in Text(deleteWarning(t)) }
+            .onAppear { store.openMainWindow = { openWindow(id: "main") } }
+            .task { await store.refresh() }
+    }
+
+    private func deleteWarning(_ t: Token) -> String {
+        if !t.hasValue { return "Your AWS profile itself is not changed." }
+        if t.isElsewhere { return "The key itself stays in \(t.storeLabel)." }
+        let places = store.folders(of: t.name).prefix(3).map { Folder.short($0.folder) }
+        let used = places.isEmpty ? "" : "It was used in \(places.formatted(.list(type: .and))). "
+        return used + (t.inOnePassword ? "The key is moved to 1Password's archive." : "This cannot be undone.")
     }
 
     private func delete(_ t: Token) async {
         let r = await store.perform(["rm", t.name, "--yes"])
         guard r.ok else { return store.failed("Could not delete \(t.name): \(r.message)") }
-        if store.route == .token(t.name) { store.route = .overview }
-        store.succeeded("Deleted \(t.name).")
-    }
-
-    // MARK: Sidebar
-
-    private var sidebar: some View {
-        let attention = filtered.filter(\.needsAttention).sorted { ($0.rank, $0.name) < ($1.rank, $1.name) }
-        let unverified = filtered.filter(\.isUnverified)
-        let healthy = filtered.filter(\.isHealthy)
-        return List(selection: $store.route) {
-            Section {
-                Label("Overview", systemImage: "square.grid.2x2").tag(Route.overview)
-                Label {
-                    HStack {
-                        Text("Activity")
-                        Spacer()
-                        let blocked = store.newBlockedCount
-                        if blocked > 0 {
-                            Text("\(blocked)").font(.caption.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(.red.opacity(0.2), in: Capsule()).foregroundStyle(.red)
-                                .help("\(blocked) new blocked attempt\(blocked == 1 ? "" : "s")")
-                                .accessibilityLabel("\(blocked) new blocked")
-                        }
-                    }
-                } icon: { Image(systemName: "list.bullet.rectangle.portrait") }
-                .tag(Route.activity)
-            }
-            if store.tokens.isEmpty, store.loadState == .loaded {
-                Text("No tokens yet").foregroundStyle(.secondary)
-            }
-            if !attention.isEmpty {
-                Section("Needs attention") { ForEach(attention) { row($0) } }
-            }
-            if !unverified.isEmpty {
-                Section("Not verified") { ForEach(unverified) { row($0) } }
-            }
-            if !healthy.isEmpty {
-                Section("Healthy") { ForEach(healthy) { row($0) } }
-            }
-        }
-        .listStyle(.sidebar)
-        .onDeleteCommand { store.deleting = store.selectedToken }
-        .overlay {
-            if filtered.isEmpty, !store.tokens.isEmpty { ContentUnavailableView.search(text: search) }
-        }
-        .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 6) {
-                Image(systemName: "lock.fill").font(.caption)
-                Text("Values live in \(store.storesInUse)").font(.caption)
-            }
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-        }
-    }
-
-    private func row(_ t: Token) -> some View {
-        HStack(spacing: 10) {
-            ProviderBadge(provider: t.provider, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(t.name).font(.body.weight(.medium)).lineLimit(1)
-                    if let agents = t.agents {
-                        Image(systemName: agents.isEmpty ? "hand.raised.fill" : "person.crop.circle.badge.checkmark").font(.caption2).foregroundStyle(.secondary)
-                            .help(agents.isEmpty ? "Off-limits to AI agents" : "Only \(agents.map(Agents.label).joined(separator: ", "))")
-                            .accessibilityLabel(agents.isEmpty ? "Off-limits to AI agents" : "Limited to some agents")
-                    }
-                }
-                Text(HealthStyle.subtitle(t)).font(.caption).foregroundStyle(t.needsAttention ? HealthStyle.color(t) : .secondary).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            HealthIcon(token: t)
-        }
-        .padding(.vertical, 3)
-        .tag(Route.token(t.name))
-        .contextMenu {
-            Button("Check Now") { Task { await store.check(t.name) } }.disabled(store.busy)
-            if t.hasValue {
-                Button("Copy Value (clears in \(Clipboard.seconds)s)") { Task { await store.copy(t) } }
-                Button("Rotate…") { store.sheet = .rotate(t) }
-            } else if store.canSignIn(t) {
-                Button("Sign In…") { Task { await store.signIn(t) } }.disabled(store.busy)
-            }
-            Button("Edit…") { store.sheet = .edit(t) }
-            Divider()
-            Button("Delete…", role: .destructive) { store.deleting = t }
-        }
-    }
-
-    // MARK: Banners
-
-    @ViewBuilder private var banners: some View {
-        VStack(spacing: 8) {
-            // With no tokens to show, Overview explains the problem itself.
-            if let p = store.loadState.problem, !store.tokens.isEmpty || store.route == .activity {
-                Banner(symbol: "exclamationmark.triangle.fill", tint: .orange) { Text(p) } action: {
-                    Button("Retry") { Task { await store.retry() } }.disabled(store.busy)
-                }
-            }
-            if let n = store.notice {
-                Banner(symbol: n.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", tint: n.isError ? .red : .green) {
-                    Text(n.text)
-                } action: {
-                    Button { store.dismissNotice() } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.borderless).accessibilityLabel("Dismiss")
-                }
-            }
-            if let hold = store.clipboard {
-                Banner(symbol: "doc.on.clipboard.fill", tint: .orange) { ClipboardCountdown(hold: hold) } action: {
-                    Button("Clear Now") { store.clearClipboard() }
-                }
-            }
-        }
-        .padding(16)
-        .animation(reduceMotion ? nil : .spring(duration: 0.3), value: store.loadState)
-        .animation(reduceMotion ? nil : .spring(duration: 0.3), value: store.notice)
-        .animation(reduceMotion ? nil : .spring(duration: 0.3), value: store.clipboard)
+        store.finishReplacing(t.name)
+        store.succeeded("Deleted \(t.name)")
+        await store.refreshReports()
     }
 }
 
-/// "GITHUB_TOKEN is on the clipboard. Clears in 0:23."
-struct ClipboardCountdown: View {
-    let hold: ClipboardHold
-    var body: some View {
-        Text("\(hold.name) is on the clipboard. Clears in ")
-            + Text(timerInterval: Date()...max(Date(), hold.until), countsDown: true).monospacedDigit()
-            + Text(".")
+/// Hosts the layout in a view of its own that knows nothing of the title bar:
+/// scroll views would otherwise grow under the search field and take its clicks.
+struct WindowContent: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSHostingView(rootView: MainLayout().environmentObject(TokenStore.shared))
+        v.safeAreaRegions = []
+        v.sizingOptions = []
+        return v
     }
+    func updateNSView(_ v: NSView, context: Context) {}
 }
 
-struct Banner<Message: View, Action: View>: View {
-    let symbol: String
-    let tint: Color
-    @ViewBuilder var message: Message
-    @ViewBuilder var action: Action
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: symbol).foregroundStyle(tint)
-            message.font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            action
-        }
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint.opacity(0.4)))
-        .shadow(radius: 8, y: 2)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-}
-
-// MARK: - Overview (no selection)
-
-struct Overview: View {
+/// Search on top, a list on the left, its detail on the right, and what can be
+/// done with it along the bottom.
+struct MainLayout: View {
     @EnvironmentObject var store: TokenStore
+    @ObservedObject private var nav = Nav.shared
+    @State private var welcomed = false // stay on the first screen until its work is done
+
+    private var firstRun: Bool { (store.tokens.isEmpty || store.settingUp && welcomed) && store.loadState == .loaded && nav.page == .keys && nav.q.isEmpty }
 
     var body: some View {
+        GeometryReader { g in
+            VStack(spacing: 0) {
+                TopBar()
+                Rectangle().fill(Theme.line).frame(height: 1)
+                content(side: min(max(g.size.width * 0.36, 284), 380))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) { Banners() }
+                ActionBar()
+            }
+        }
+        .background(Theme.paper)
+        .tint(Theme.accent)
+        .dropDestination(for: URL.self) { urls, _ in drop(urls) }
+    }
+
+    /// A dropped .env file is converted; other files with keys are imported.
+    private func drop(_ urls: [URL]) -> Bool {
+        guard let u = urls.first, u.isFileURL, !store.presenting, store.loadState != .cliMissing else { return false }
+        let name = u.lastPathComponent
+        let isEnv = name == ".env" || name.hasPrefix(".env.") || name.hasSuffix(".env")
+        guard isEnv || [".npmrc", "credentials"].contains(name) else { store.failed("Ocluso can take keys from .env files, .npmrc and ~/.aws/credentials, not from \(name)."); return false }
+        store.show(sheet: isEnv && store.canConvert ? .convert(u) : .importFile(u))
+        return true
+    }
+
+    @ViewBuilder private func content(side: CGFloat) -> some View {
         if store.tokens.isEmpty, store.loadState != .loaded {
             LoadStateView()
-        } else if store.tokens.isEmpty {
-            ScrollView {
-                VStack(spacing: 24) {
-                    VStack(spacing: 8) {
-                        Image(systemName: "key.horizontal").font(.system(size: 44)).foregroundStyle(.secondary).accessibilityHidden(true)
-                        Text("Welcome to Ocluso").font(.largeTitle.weight(.bold))
-                        Text("Store an API token once. Commands like tofu and gh will get it automatically, and AI agents can use it without seeing it.")
-                            .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
-                    }
-                    GettingStarted(dismissable: false).frame(maxWidth: 620)
-                }
-                .padding(28).padding(.top, 24).frame(maxWidth: .infinity)
-            }
+        } else if firstRun {
+            Welcome().onAppear { welcomed = true }.onDisappear { welcomed = false }
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Overview").font(.largeTitle.weight(.bold))
-                        Text(store.healthSummary + ".").foregroundStyle(.secondary)
-                    }
-                    if !store.guideDismissed, store.guideSteps.contains(where: { !$0.done }) { GettingStarted(dismissable: true) }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
-                        StatTile(value: "\(store.tokens.count)", label: "Tokens", symbol: "key.horizontal.fill", tint: .accentColor)
-                        StatTile(value: "\(store.attentionCount)", label: "Need attention", symbol: "exclamationmark.triangle.fill",
-                                 tint: store.attentionCount > 0 ? .orange : .green)
-                        StatTile(value: "\(expiringSoon)", label: "Expiring soon", symbol: "calendar.badge.clock", tint: .purple)
-                            .help("Tokens that expire within 30 days")
-                        StatTile(value: lastCheckText, label: "Last checked", symbol: "checkmark.shield.fill", tint: .teal)
-                    }
-                    let attention = store.tokens.filter(\.needsAttention).sorted { ($0.rank, $0.name) < ($1.rank, $1.name) }
-                    if !attention.isEmpty {
-                        Card(title: "Needs attention", symbol: "bell.badge.fill") {
-                            VStack(spacing: 0) {
-                                ForEach(attention) { t in
-                                    Button { store.route = .token(t.name) } label: {
-                                        HStack(spacing: 10) {
-                                            ProviderBadge(provider: t.provider, size: 26)
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(t.name).font(.body.weight(.medium))
-                                                Text(t.health.reasons?.first ?? "").font(.caption).foregroundStyle(.secondary)
-                                            }
-                                            Spacer()
-                                            HealthPill(token: t)
-                                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                                        }
-                                        .padding(.vertical, 8).contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    if t.id != attention.last?.id { Divider() }
-                                }
-                            }
-                        }
-                    }
-                    Card(title: "Upcoming", symbol: "calendar") {
-                        // Past dates are already under "Needs attention".
-                        let upcoming = store.tokens.flatMap { t in
-                            [(t.expires_at, "expires"), (t.health.rotation_due, "rotation due")].compactMap { d, what in d.map { (t, $0, what) } }
-                        }.filter { $0.1 > Date() }.sorted { $0.1 < $1.1 }
-                        if upcoming.isEmpty {
-                            Text("No upcoming expiry or rotation dates. Run Check All to read real expiry dates from GitHub and GitLab, or set a rotation policy when editing a token.")
-                                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            ForEach(Array(upcoming.prefix(8).enumerated()), id: \.offset) { _, item in
-                                let (t, d, what) = item
-                                HStack {
-                                    Text(t.name).font(.body.weight(.medium))
-                                    Text(what).foregroundStyle(.secondary)
-                                    Spacer()
-                                    Text(Fmt.long(d)).monospacedDigit()
-                                    Text("(\(Fmt.ago(d)))").foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
+            HStack(spacing: 0) {
+                Group {
+                    if nav.page == .activity { ActivityFilters() } else { SideList() }
                 }
-                .padding(28)
-                .frame(maxWidth: 980, alignment: .leading)
+                .frame(width: side).background(Theme.pane)
+                Rectangle().fill(Theme.line).frame(width: 1)
+                detail.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
 
-    private var expiringSoon: Int {
-        store.tokens.filter { (0...30).contains($0.health.expires_in_days ?? -1) && ($0.expires_at ?? .distantPast) > Date() }.count
-    }
-
-    private var lastCheckText: String {
-        let dates = store.tokens.compactMap { $0.last_check?.at }
-        guard let latest = dates.max() else { return "Never" }
-        return Fmt.ago(latest)
+    @ViewBuilder private var detail: some View {
+        switch nav.page {
+        case .activity: ActivityView()
+        case .integrations: IntegrationDetail()
+        case .keys:
+            switch nav.selected {
+            case .key(let n): if let t = store.tokens.first(where: { $0.name == n }) { KeyPage(token: t).id(n) }
+            case .tip(let id): if let t = nav.tips.first(where: { $0.id == id }) { TipPage(tip: t) }
+            case .folder(let f): FolderPage(folder: f).id(f)
+            case .task(let id): if let t = store.tasks.first(where: { $0.id == id }) { TaskPage(task: t) }
+            case .command(let c): Blank(title: c.replacingOccurrences(of: "…", with: ""), text: "Press Return to go ahead.")
+            default: Blank(title: "Nothing found", text: "No key, folder or recent activity matches “\(nav.q)”.") { Button("Clear search") { nav.query = "" }.buttonStyle(MainButton(strong: false)) }
+            }
+        }
     }
 }
 
-// MARK: - Getting started
+struct SheetContent: View {
+    let kind: SheetKind
+    var body: some View {
+        switch kind {
+        case .add: TokenForm(mode: .add)
+        case .edit(let t): TokenForm(mode: .edit(t))
+        case .rotate(let t): ReplaceFlow(token: t)
+        case .agents: AgentSetupView()
+        case .importRC: ImportView()
+        case .awsProfile: AWSProfileForm()
+        case .importFile(let url): ImportFileView(url: url)
+        case .start: StartSheet()
+        case .moveMCP(let s): MoveMCPView(server: s)
+        case .convert(let url): ConvertView(url: url)
+        case .addFor(let n, let url): TokenForm(mode: .add, suggestedName: n, convert: url)
+        }
+    }
+}
 
-struct GuideStep: Identifiable {
-    var id: String { title }
+// MARK: - Top bar
+
+struct TopBar: View {
+    static let height: CGFloat = 52
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var nav = Nav.shared
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SearchField(text: $nav.query, prompt: prompt, focus: nav.focusSearch)
+                .frame(minWidth: 120, maxWidth: 460).frame(height: 26)
+            Spacer(minLength: 0)
+            if store.busy { ProgressView().controlSize(.small).accessibilityLabel("Working") }
+            HStack(spacing: 2) { ForEach(Nav.Page.allCases, id: \.self) { tab($0) } }
+            Button { store.sheet = .add } label: { Image(systemName: "plus") }
+                .buttonStyle(IconButton()).disabled(store.loadState == .cliMissing)
+                .help("Add a key (⌘N)").accessibilityLabel("Add a key")
+        }
+        .padding(.leading, 98).padding(.trailing, 12)
+        .frame(height: Self.height)
+        .background(DragArea())
+        .background(Theme.pane)
+    }
+
+    private var prompt: String {
+        switch nav.page {
+        case .keys: return "Search keys, folders and activity"
+        case .activity: return "Search activity"
+        case .integrations: return "Search tools and MCP servers"
+        }
+    }
+
+    private func tab(_ p: Nav.Page) -> some View {
+        let on = nav.page == p
+        let n = badge(p)
+        return Button { nav.go(p) } label: {
+            HStack(spacing: 5) {
+                Text(p.rawValue).font(.system(size: 13, weight: on ? .semibold : .medium))
+                if n > 0 {
+                    Text("\(n)").font(.system(size: 10.5, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        .padding(.horizontal, 5).frame(minWidth: 16, minHeight: 16).background(Theme.blocked, in: Capsule())
+                }
+            }
+            .foregroundStyle(on ? Theme.ink : Theme.soft).fixedSize()
+            .padding(.horizontal, 10).frame(height: 28)
+            .background(on ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(p.rawValue + (n > 0 ? ", \(n) new" : "")).accessibilityAddTraits(on ? .isSelected : [])
+        .help(help(p, n))
+    }
+
+    private func badge(_ p: Nav.Page) -> Int { p == .activity ? store.newBlockedCount : 0 }
+    private func help(_ p: Nav.Page, _ n: Int) -> String {
+        switch p {
+        case .keys: return "Your keys (⌘1)"
+        case .activity: return n > 0 ? "\(n) blocked since you last looked (⌘2)" : "Who used which key (⌘2)"
+        case .integrations: return "What is connected to Ocluso (⌘3)"
+        }
+    }
+}
+
+/// Moves the window like a title bar does.
+private struct DragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Area() }
+    func updateNSView(_ v: NSView, context: Context) {}
+    private final class Area: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with e: NSEvent) {
+            guard e.clickCount == 2 else { window?.performDrag(with: e); return }
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") { // System Settings > Desktop & Dock
+            case "Minimize": window?.performMiniaturize(nil)
+            case "None": break
+            default: window?.performZoom(nil)
+            }
+        }
+    }
+}
+
+/// The search field keeps the keyboard, and hands arrows, Return and Escape to the list.
+struct SearchField: NSViewRepresentable {
+    @Binding var text: String
+    let prompt: String
+    let focus: Int
+
+    func makeNSView(context: Context) -> NSTextField {
+        let f = NSTextField()
+        f.isBordered = false
+        f.drawsBackground = false
+        f.focusRingType = .none
+        f.font = .systemFont(ofSize: 17)
+        f.cell?.usesSingleLineMode = true
+        f.cell?.isScrollable = true
+        f.delegate = context.coordinator
+        f.identifier = NSUserInterfaceItemIdentifier("search")
+        f.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        DispatchQueue.main.async { f.window?.makeFirstResponder(f) }
+        return f
+    }
+
+    func updateNSView(_ f: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if f.stringValue != text, (f.currentEditor() as? NSTextView)?.hasMarkedText() != true { f.stringValue = text }
+        if f.accessibilityLabel() != prompt { f.setAccessibilityLabel(prompt) }
+        f.textColor = NSColor(Theme.ink)
+        f.placeholderAttributedString = NSAttributedString(string: prompt, attributes: [
+            .font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor(Theme.soft),
+            .paragraphStyle: { let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail; return p }(),
+        ])
+        if context.coordinator.focus != focus {
+            context.coordinator.focus = focus
+            DispatchQueue.main.async { if f.currentEditor() == nil { f.window?.makeFirstResponder(f) } }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: SearchField
+        var focus = 0
+        init(_ p: SearchField) { parent = p; focus = p.focus }
+        func controlTextDidChange(_ n: Notification) {
+            guard let f = n.object as? NSTextField else { return }
+            guard KeyShape.matches(f.stringValue) else { parent.text = f.stringValue; return }
+            // A key must not be readable here. Before it is ever drawn, hand it to the Add form.
+            let key = f.stringValue
+            f.stringValue = ""
+            f.currentEditor()?.undoManager?.removeAllActions()
+            parent.text = ""
+            let store = TokenStore.shared
+            guard !store.presenting, store.loadState != .cliMissing else { return }
+            store.caught = key
+            store.sheet = .add
+        }
+        func control(_ c: NSControl, textView: NSTextView, doCommandBy s: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
+            switch s {
+            case #selector(NSResponder.moveUp(_:)): Nav.shared.move(-1)
+            case #selector(NSResponder.moveDown(_:)): Nav.shared.move(1)
+            case #selector(NSResponder.scrollPageUp(_:)), #selector(NSResponder.pageUp(_:)): Nav.shared.move(-8)
+            case #selector(NSResponder.scrollPageDown(_:)), #selector(NSResponder.pageDown(_:)): Nav.shared.move(8)
+            case #selector(NSResponder.moveToBeginningOfDocument(_:)): Nav.shared.move(-100_000)
+            case #selector(NSResponder.moveToEndOfDocument(_:)): Nav.shared.move(100_000)
+            case #selector(NSResponder.insertNewline(_:)): Nav.shared.runMain()
+            case #selector(NSResponder.cancelOperation(_:)): Nav.shared.escape()
+            default: return false
+            }
+            return true
+        }
+    }
+}
+
+/// Title bar details SwiftUI has no words for, and arrows when a button has the keyboard.
+struct WindowSetup: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ v: NSView, context: Context) {}
+
+    private final class Probe: NSView {
+        private var monitor: Any?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+            guard let w = window else { return }
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.styleMask.insert(.fullSizeContentView)
+            // An empty toolbar makes the title bar as tall as the search field, which centres the window buttons.
+            let bar = NSToolbar(identifier: "main")
+            bar.showsBaselineSeparator = false
+            w.toolbar = bar
+            w.toolbarStyle = .unified
+            w.titlebarSeparatorStyle = .none
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak w] e in
+                guard let w, e.window === w, w.isKeyWindow, w.attachedSheet == nil, !(w.firstResponder is NSText),
+                      e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return e }
+                switch e.keyCode {
+                case 126: Nav.shared.move(-1)
+                case 125: Nav.shared.move(1)
+                // With Tab on a button, Return is not ours.
+                case 36, 76: if w.firstResponder === w { Nav.shared.runMain() } else { return e }
+                case 53: Nav.shared.escape()
+                default: return e
+                }
+                return nil
+            }
+        }
+    }
+}
+
+// MARK: - List
+
+struct SideList: View {
+    /// One flat list, so a row that changes groups stays the same row and never shows an old selection.
+    private enum Line: Hashable { case title(String), item(Nav.Item) }
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var nav = Nav.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let selected = nav.selected
+        let groups = nav.groups
+        ScrollViewReader { proxy in
+            Scroll {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    ForEach(groups.flatMap { [.title($0.title)] + $0.items.map { .item($0) } } as [Line], id: \.self) { line in
+                        switch line {
+                        case .title(let t):
+                            Text(t).font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(t.hasPrefix("All ") ? Theme.good : Theme.soft)
+                                .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 5)
+                                .accessibilityAddTraits(.isHeader)
+                        case .item(let i): ListRow(item: i, selected: i == selected)
+                        }
+                    }
+                    if groups.isEmpty {
+                        Text(nav.q.isEmpty ? "Nothing here yet" : "Nothing found").font(.system(size: 13)).foregroundStyle(Theme.soft).padding(.horizontal, 10).padding(.top, 16)
+                    }
+                }
+                .padding(.horizontal, 10).padding(.bottom, 12)
+            }
+            .onChange(of: selected) { _, s in
+                guard let s else { return }
+                // The first row brings its heading along.
+                let to: Line = groups.first?.items.first == s ? .title(groups[0].title) : .item(s)
+                if reduceMotion { proxy.scrollTo(to) } else { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(to) } }
+            }
+        }
+        .accessibilityLabel(nav.page.rawValue)
+    }
+}
+
+struct ListRow: View {
+    let item: Nav.Item
+    let selected: Bool
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var nav = Nav.shared
+    @State private var over = false
+
+    var body: some View {
+        Button { nav.select(item); nav.focusSearch += 1 } label: {
+            content
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                .background(selected ? Theme.selection : (over ? Theme.hover : .clear), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { context }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { nav.select(item) }
+        .accessibilityAction(named: "Do the main action") { nav.select(item); nav.runMain() }
+        // On top of the row, because a button inside a button gets no clicks.
+        .overlay(alignment: .trailing) { pill.padding(.trailing, 10).accessibilityHidden(true) }
+        .onHover { over = $0 }
+    }
+
+    /// The fix, for rows that have one.
+    private var fix: MenuEntry? {
+        switch item {
+        case .key(let n): return store.tokens.first { $0.name == n && $0.needsAttention }.map { nav.mainAction($0) }
+        case .tip(let id): return nav.tips.first { $0.id == id }.map { MenuEntry(title: $0.button, run: $0.run) }
+        case .tool(let id): return store.tools.first { $0.id == id && $0.automatic != false && ["partial", "missing"].contains($0.status) }.flatMap { nav.toolAction($0) }
+        case .server(let id):
+            guard let s = store.integrations?.mcp_servers?.first(where: { $0.id == id }), s.move != nil, let a = nav.serverAction(s) else { return nil }
+            return MenuEntry(title: "Move", run: a.run)
+        default: return nil
+        }
+    }
+    @ViewBuilder private var pill: some View {
+        if let a = fix { Button(a.title) { nav.select(item); a.run() }.buttonStyle(PillButton(strong: selected)).disabled(!a.enabled) }
+    }
+    @ViewBuilder private var context: some View {
+        switch item {
+        case .key(let n): if let t = store.tokens.first(where: { $0.name == n }) { MenuItems(entries: nav.actions(t)) }
+        case .tip(let id): if let t = nav.tips.first(where: { $0.id == id }), t.hideable { Button("Don't Suggest This Again") { store.hiddenTips.insert(t.id) } }
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch item {
+        case .key(let n):
+            if let t = store.tokens.first(where: { $0.name == n }) {
+                if t.needsAttention {
+                    Row2(title: t.name, detail: KeyWords.short(t), tint: t.rank == 0 ? Theme.bad : Theme.warn) { ProviderMark(provider: t.provider, name: t.name) } action: { pill }.help(t.name)
+                } else {
+                    Row1(title: t.name, trailing: KeyWords.trailing(t), barred: t.agents != nil) { ProviderMark(provider: t.provider, name: t.name) }.help(t.name)
+                }
+            }
+        case .tip(let id):
+            if let t = nav.tips.first(where: { $0.id == id }) {
+                Row2(title: t.title, detail: t.short, tint: Theme.soft, truncation: .tail) { SymbolMark(symbol: t.symbol) } action: { pill }.help(t.title)
+            }
+        case .folder(let f):
+            Row1(title: f, trailing: store.knownFolders.first { $0.folder == f }.map { Fmt.count($0.keys.count, "key") } ?? "", truncation: .head) { SymbolMark(symbol: "folder.fill") }.help(f)
+        case .task(let id):
+            if let t = store.tasks.first(where: { $0.id == id }) {
+                Row2(title: t.title, detail: [t.summary, Fmt.ago(t.last)].filter { !$0.isEmpty }.joined(separator: ", "), tint: t.blocked.isEmpty ? Theme.soft : Theme.warn) { ActorMark(actor: t.mark) } action: { EmptyView() }
+            }
+        case .command(let c): Row1(title: c, trailing: shortcut(c)) { SymbolMark(symbol: "return") }
+        case .tool(let id):
+            if let t = store.tools.first(where: { $0.id == id }) {
+                if t.status == "partial" || t.status == "missing" {
+                    Row2(title: t.name, detail: t.status == "partial" ? "Partly connected" : "Not connected", tint: t.status == "partial" ? Theme.warn : Theme.soft) { ToolMark(id: t.id) } action: { pill }
+                } else {
+                    Row1(title: t.name, check: t.status == "connected") { ToolMark(id: t.id) }.opacity(t.status == "not_installed" ? 0.6 : 1)
+                }
+            }
+        case .server(let id):
+            if let s = store.integrations?.mcp_servers?.first(where: { $0.id == id }) {
+                if s.status == "exposed" || s.status == "check" {
+                    Row2(title: s.title, detail: s.isWholeFile ? "Couldn't be read" : (s.status == "exposed" ? "Plain key in \(s.appName ?? "a settings file")" : "Needs a look, \(s.appName ?? "a settings file")"), tint: s.status == "exposed" ? Theme.warn : Theme.soft) { SymbolMark(symbol: "server.rack") } action: { pill }
+                } else {
+                    Row1(title: s.title, trailing: s.appName ?? "", check: s.status == "protected") { SymbolMark(symbol: "server.rack") }
+                }
+            }
+        case .health:
+            let p = store.problems
+            Row2(title: "Your setup", detail: p.count == 1 ? p[0].title : "\(p.count) things to fix", tint: Theme.warn) { SymbolMark(symbol: "stethoscope", tint: Theme.warn) } action: { EmptyView() }
+        }
+    }
+
+    private func shortcut(_ c: String) -> String { c.hasPrefix("Add a Key") ? "⌘N" : (c.hasPrefix("Check All") ? "⇧⌘K" : "") }
+
+    private var spoken: String {
+        switch item {
+        case .key(let n): return store.tokens.first { $0.name == n }.map(KeyWords.spoken) ?? n
+        case .tip(let id): return nav.tips.first { $0.id == id }.map { "\($0.title), \($0.short)" } ?? ""
+        case .folder(let f): return "Folder \(f)"
+        case .task(let id): return store.tasks.first { $0.id == id }.map { "\($0.title), \($0.summary)" } ?? ""
+        case .command(let c): return c
+        case .tool(let id): return store.tools.first { $0.id == id }.map { "\($0.name), \(IntegrationWords.tool($0.status))" } ?? ""
+        case .server(let id): return store.integrations?.mcp_servers?.first { $0.id == id }.map { "\($0.title), MCP server, \(IntegrationWords.server($0.status))" } ?? ""
+        case .health: return "Your setup, \(Fmt.count(store.problems.count, "thing")) to fix"
+        }
+    }
+}
+
+/// One line: mark, name, quiet detail.
+private struct Row1<Mark: View>: View {
+    let title: String
+    var trailing = ""
+    var truncation = Text.TruncationMode.middle
+    var check = false
+    var barred = false // not for every agent
+    @ViewBuilder var mark: Mark
+    var body: some View {
+        HStack(spacing: 6) {
+            mark.padding(.trailing, 4)
+            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(truncation)
+            if barred { Image(systemName: "hand.raised.fill").font(.system(size: 9)).foregroundStyle(Theme.soft).help("Not for every AI agent") }
+            Spacer(minLength: 0)
+            Text(trailing).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).fixedSize()
+            if check { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.good) }
+        }
+    }
+}
+
+/// Two lines: what it is, what is wrong, and the fix.
+private struct Row2<Mark: View, Action: View>: View {
     let title: String
     let detail: String
-    let done: Bool
-    let button: String
-    let sheet: SheetKind
-}
-
-extension TokenStore {
-    var guideSteps: [GuideStep] {
-        let agents = ["claude", "codex", "cursor"]
-        var steps = [
-            GuideStep(title: "Add your first token", detail: "Paste it once. It is stored in \(Token.storeLabel(defaultStore)).",
-                      done: !tokens.isEmpty, button: "Add Token…", sheet: .add),
-            GuideStep(title: "Turn on the shell integration", detail: "Lets commands like gh and tofu get their tokens automatically. You review every change first.",
-                      done: setupStatus.isEmpty || setupStatus["shell"] == "set up", button: "Review…", sheet: .agents),
-            GuideStep(title: "Connect your AI agents", detail: "Claude Code, Codex and Cursor can then use tokens without reading them.",
-                      done: setupStatus.isEmpty || agents.contains { setupStatus[$0] == "set up" }, button: "Review…", sheet: .agents),
-        ]
-        if !rcFindings.isEmpty {
-            let n = rcFindings.count
-            steps.append(GuideStep(title: "Move \(n) token\(n == 1 ? "" : "s") out of your shell files", detail: "Every program you start can read these, including AI agents.",
-                                   done: false, button: "Import…", sheet: .importRC))
+    let tint: Color
+    var truncation = Text.TruncationMode.middle
+    @ViewBuilder var mark: Mark
+    @ViewBuilder var action: Action // only keeps the room for it
+    var body: some View {
+        HStack(spacing: 10) {
+            mark
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).truncationMode(truncation)
+                Text(detail).font(.system(size: 12)).foregroundStyle(tint).truncationMode(.tail)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            action.hidden()
         }
-        return steps
+        .padding(.vertical, 7)
     }
 }
 
-struct GettingStarted: View {
-    let dismissable: Bool
+// MARK: - Action bar
+
+struct ActionBar: View {
+    static let height: CGFloat = 42
     @EnvironmentObject var store: TokenStore
+    @ObservedObject private var nav = Nav.shared
 
     var body: some View {
-        Card(title: "Getting started", symbol: "flag.fill") {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(store.guideSteps) { s in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: s.done ? "checkmark.circle.fill" : "circle").foregroundStyle(s.done ? .green : .secondary)
-                            .accessibilityLabel(s.done ? "Done" : "To do")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(s.title).fontWeight(.medium)
-                            if !s.done { Text(s.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                        }
-                        Spacer()
-                        if !s.done { Button(s.button) { store.sheet = s.sheet } }
-                    }
-                }
-                if dismissable { Button("Hide this guide") { store.guideDismissed = true }.buttonStyle(.link).font(.callout) }
+        HStack(spacing: 4) {
+            BlindSun().fill(.white).frame(width: 17, height: 17).accessibilityHidden(true)
+            status.font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle).padding(.leading, 6)
+            Spacer(minLength: 12)
+            if let a = nav.mainAction { item(a.title, "↩", strong: true, enabled: a.enabled) { nav.runMain() } }
+            if let t = nav.selectedToken {
+                if nav.mainAction(t).title != "Check" { item("Check", "⌘K", enabled: !store.busy) { Task { await store.check(t.name) } } }
+                if t.canCopy { item("Copy", "⇧⌘C", hint: "Puts it on the clipboard for \(Clipboard.seconds) seconds") { Task { await store.copy(t) } } }
+            }
+            item("More", "⌘.") { nav.popUpActions() }
+        }
+        .foregroundStyle(.white)
+        .padding(.leading, 16).padding(.trailing, 8)
+        .frame(height: Self.height)
+        .background(Theme.sunrise)
+        .disabled(store.presenting)
+    }
+
+    @ViewBuilder private var status: some View {
+        if let hold = store.clipboard {
+            HStack(spacing: 8) {
+                ClipboardCountdown(hold: hold)
+                Button("Clear") { store.clearClipboard() }.buttonStyle(BarPill())
+            }
+        } else if let n = store.notice, !n.isError {
+            Text(n.text).help(n.text).accessibilityAddTraits(.updatesFrequently)
+        } else if !store.tokens.isEmpty {
+            Text(store.healthSummary)
+        } else {
+            Text("Ocluso")
+        }
+    }
+
+    private func item(_ title: String, _ key: String, strong: Bool = false, enabled: Bool = true, hint: String = "", run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 13, weight: strong ? .semibold : .regular)).lineLimit(1)
+                KeyCap(text: key)
+            }
+            .fixedSize()
+        }
+        .buttonStyle(BarButton()).disabled(!enabled).help(hint)
+    }
+
+    private struct BarButton: ButtonStyle {
+        func makeBody(configuration c: Configuration) -> some View { Face(c: c) }
+        struct Face: View {
+            let c: Configuration
+            @State private var over = false
+            @Environment(\.isEnabled) private var enabled
+            var body: some View {
+                c.label.padding(.horizontal, 8).frame(height: 30)
+                    .background(.white.opacity(c.isPressed ? 0.24 : (over ? 0.14 : 0)), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .opacity(enabled ? 1 : 0.55).contentShape(Rectangle()).onHover { over = $0 }
             }
         }
     }
+    private struct BarPill: ButtonStyle {
+        func makeBody(configuration c: Configuration) -> some View {
+            c.label.font(.system(size: 11.5, weight: .semibold)).padding(.horizontal, 9).frame(height: 20)
+                .background(.white.opacity(c.isPressed ? 0.4 : 0.24), in: Capsule())
+        }
+    }
 }
 
-/// Shown in place of the token list while it is loading or could not be read.
+/// Failures stay readable above the bar until dismissed.
+struct Banners: View {
+    @EnvironmentObject var store: TokenStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        VStack(spacing: 8) {
+            if let p = store.loadState.problem, !store.tokens.isEmpty {
+                banner(p) { Button("Try again") { Task { await store.retry() } }.buttonStyle(PillButton()).disabled(store.busy) }
+            }
+            if let n = store.notice, n.isError {
+                banner(n.text) { Button { store.dismissNotice() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(Theme.soft).accessibilityLabel("Dismiss") }
+            }
+        }
+        .padding(12)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.notice)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.loadState)
+    }
+    private func banner(_ text: String, @ViewBuilder action: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.bad).accessibilityHidden(true)
+            Text(text).font(.system(size: 13)).foregroundStyle(Theme.ink).lineLimit(5).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            action()
+        }
+        .padding(12).frame(maxWidth: 640)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.bad.opacity(0.45)))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
+        .transition(.opacity)
+    }
+}
+
+/// Shown in place of everything while the keys are loading or could not be read.
 struct LoadStateView: View {
     @EnvironmentObject var store: TokenStore
-
     var body: some View {
         switch store.loadState {
-        case .loading, .loaded:
-            ProgressView("Loading tokens…")
-        case .cliMissing:
-            ContentUnavailableView {
-                Label("Command-line tool not found", systemImage: "terminal")
-            } description: {
-                Text("Ocluso needs the ocluso command-line tool. Your stored tokens are not affected. Run ./install.sh from the ocluso repository, then try again.\n\nLooked in:\n\(CLI.installPaths.joined(separator: "\n"))")
-                    .textSelection(.enabled)
-            } actions: { retry }
-        case .failed(let message):
-            ContentUnavailableView {
-                Label("Could not load tokens", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message).textSelection(.enabled)
-            } actions: { retry }
+        case .loading, .loaded: ProgressView("Loading your keys…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .cliMissing: InstallCLI()
+        case .failed(let message): Blank(title: "Your keys could not be loaded", text: message, mood: .night) { retry }
         }
     }
-
-    private var retry: some View {
-        Button("Try Again") { Task { await store.retry() } }
-            .buttonStyle(.borderedProminent).controlSize(.large).disabled(store.busy)
-    }
-}
-
-// MARK: - Token detail
-
-struct TokenDetail: View {
-    let token: Token
-    @EnvironmentObject var store: TokenStore
-    @State private var recent: [AuditEntry] = []
-
-    var body: some View {
-        let t = token
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header(t)
-                actions(t)
-                if t.needsAttention, let reasons = t.health.reasons, !reasons.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(reasons, id: \.self) { r in
-                            Label { Text(r) } icon: { Image(systemName: HealthStyle.symbol(t)).foregroundStyle(HealthStyle.color(t)) }
-                        }
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(HealthStyle.color(t).opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                }
-                Grid(horizontalSpacing: 14, verticalSpacing: 14) {
-                    if t.hasValue {
-                        GridRow {
-                            expiryCard(t).frame(maxHeight: .infinity, alignment: .top)
-                            rotationCard(t).frame(maxHeight: .infinity, alignment: .top)
-                        }
-                    }
-                    GridRow {
-                        checkCard(t).frame(maxHeight: .infinity, alignment: .top)
-                        usageCard(t).frame(maxHeight: .infinity, alignment: .top)
-                    }
-                }
-                Card(title: "Use it", symbol: "terminal.fill") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let cmds = t.commands, !cmds.isEmpty {
-                            if let shell = store.setupStatus["shell"], shell != "set up" {
-                                HStack {
-                                    Label("This needs the shell integration, which is not set up.", systemImage: "exclamationmark.triangle.fill").font(.callout)
-                                    Button("Set Up…") { store.sheet = .agents }
-                                }
-                            }
-                            Text("Injected automatically when you or an agent run these commands:").font(.callout).foregroundStyle(.secondary)
-                            ForEach(cmds.prefix(3), id: \.self) { CommandSnippet(command: example(for: $0)) }
-                        }
-                        Text("Anything else:").font(.callout).foregroundStyle(.secondary)
-                        CommandSnippet(command: "ocluso run -t \(t.name) -- <command>")
-                    }
-                }
-                Card(title: "Recent activity", symbol: "list.bullet.rectangle.portrait") {
-                    if recent.isEmpty {
-                        Text("Nothing yet. Every use, check and blocked attempt for this token shows up here.").font(.callout).foregroundStyle(.secondary)
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(recent) { ActivityRow(e: $0, compact: true) }
-                        }
-                        Button("Show all activity") { store.route = .activity }.buttonStyle(.link)
-                    }
-                }
-                if let note = t.note, !note.isEmpty {
-                    Card(title: "Note", symbol: "note.text") { Text(note).textSelection(.enabled) }
-                }
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.shield.fill").foregroundStyle(.green)
-                    Text(!t.hasValue ? "Nothing is stored. Each use gets temporary credentials for the AWS profile \(t.aws_profile ?? "")." : "The value is stored in \(t.storeLabel)\(t.inOnePassword ? " (Touch ID-protected)" : "") and is never displayed. Copy puts it on the clipboard for \(Clipboard.seconds) seconds.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            .padding(28)
-            .frame(maxWidth: 980, alignment: .leading)
-        }
-        .task(id: store.activityRevision) {
-            if let log = await store.log([t.name, "-n", "40"]), !Task.isCancelled { recent = Array(log.prefix(6)) }
-        }
-    }
-
-    private func example(for cmd: String) -> String {
-        switch cmd {
-        case "tofu", "terraform": return "\(cmd) plan"
-        case "gh": return "gh pr list"
-        case "glab": return "glab mr list"
-        case "aws": return "aws sts get-caller-identity"
-        default: return cmd
-        }
-    }
-
-    private func header(_ t: Token) -> some View {
-        HStack(alignment: .center, spacing: 16) {
-            ProviderBadge(provider: t.provider, size: 56)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(t.name).font(.system(size: 28, weight: .bold)).textSelection(.enabled)
-                HStack(spacing: 6) {
-                    Text(ProviderStyle.info(t.provider).label)
-                    Text("·")
-                    Text(t.aws_profile ?? t.envLabels.joined(separator: ", ")).font(.system(.body, design: .monospaced))
-                    Text("·")
-                    Label(t.storeLabel, systemImage: t.inOnePassword ? "lock.rectangle.stack.fill" : "key.fill")
-                    if let agents = t.agents {
-                        Text("·")
-                        Label(agents.isEmpty ? "No agents" : "Some agents", systemImage: "hand.raised.fill")
-                    }
-                }
-                .foregroundStyle(.secondary)
-            }
-            Spacer()
-            HealthPill(token: t)
-        }
-    }
-
-    private func actions(_ t: Token) -> some View {
-        HStack(spacing: 8) {
-            Button { Task { await store.check(t.name) } } label: {
-                Label(store.busy ? "Working…" : "Check Now", systemImage: "checkmark.shield")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(store.busy)
-            if t.hasValue {
-                Button { Task { await store.copy(t) } } label: { Label("Copy Value", systemImage: "doc.on.clipboard") }
-                Button { store.sheet = .rotate(t) } label: { Label("Rotate…", systemImage: "arrow.triangle.2.circlepath") }
-            } else if store.canSignIn(t) {
-                Button { Task { await store.signIn(t) } } label: { Label("Sign In…", systemImage: "person.badge.key") }.disabled(store.busy)
-            }
-            Button { store.sheet = .edit(t) } label: { Label("Edit…", systemImage: "slider.horizontal.3") }
-            Spacer()
-            Button(role: .destructive) { store.deleting = t } label: { Label("Delete", systemImage: "trash") }
-        }
-        .controlSize(.large)
-    }
-
-    private func expiryCard(_ t: Token) -> some View {
-        Card(title: "Expiry", symbol: "hourglass") {
-            if let e = t.expires_at {
-                let days = t.health.expires_in_days ?? 0
-                Text(days < 0 ? "Expired \(-days) days ago" : (days == 0 ? "Expires today" : "In \(days) day\(days == 1 ? "" : "s")"))
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(days <= (t.warn_days ?? 14) ? HealthStyle.color(t) : .primary)
-                Text("\(Fmt.long(e)) · \(sourceText(t.expiry_source))").font(.callout).foregroundStyle(.secondary)
-            } else {
-                Text("No expiry recorded").font(.title3.weight(.semibold))
-                Text(t.provider == "github" || t.provider == "gitlab"
-                     ? "Check Now reads the real expiry from \(ProviderStyle.info(t.provider).label)."
-                     : "Set one with Edit… if the provider doesn't report it.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func sourceText(_ s: String?) -> String {
-        switch s {
-        case "provider": return "reported by provider"
-        case "jwt": return "read from the JWT"
-        case "manual": return "set manually"
-        default: return "recorded"
-        }
-    }
-
-    private func rotationCard(_ t: Token) -> some View {
-        Card(title: "Rotation", symbol: "arrow.triangle.2.circlepath") {
-            Text(t.rotated_at == nil ? "Never rotated (added \(Fmt.ago(t.created_at)))" : "Rotated \(Fmt.ago(t.rotated_at))").font(.title3.weight(.semibold))
-            if let every = t.rotate_every_days, every > 0, let last = t.lastRotated {
-                let elapsed = Date().timeIntervalSince(last) / 86400
-                TimeBar(fraction: elapsed / Double(every))
-                Text("Policy: every \(every) days · next due \(Fmt.long(t.health.rotation_due))").font(.callout).foregroundStyle(.secondary)
-            } else {
-                Text("No rotation policy. Set one with Edit… to get reminders.").font(.callout).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func checkCard(_ t: Token) -> some View {
-        Card(title: "Last check", symbol: "checkmark.shield") {
-            if let c = t.last_check {
-                let ok = c.status == "valid"
-                Label(ok ? "Valid" : c.status.capitalized, systemImage: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(ok ? .green : (c.status == "error" ? .gray : .red))
-                Text("\(Fmt.ago(c.at))\(c.message.map { " · " + $0 } ?? "")").font(.callout).foregroundStyle(.secondary)
-                if let id = c.identity, !id.isEmpty, !(c.message ?? "").contains(id) {
-                    Text("Identity: \(id)").font(.callout)
-                }
-                if let scopes = c.scopes, !scopes.isEmpty { ChipRow(items: scopes, mono: true) }
-            } else {
-                Text("Never checked").font(.title3.weight(.semibold))
-                Text(t.provider == nil ? "Add a provider or custom check with Edit…" : "Check Now tests it against \(ProviderStyle.info(t.provider).label).")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func usageCard(_ t: Token) -> some View {
-        Card(title: "Where it's used", symbol: "point.3.filled.connected.trianglepath.dotted") {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Env").frame(width: 70, alignment: .leading).foregroundStyle(.secondary)
-                    ChipRow(items: t.envLabels, mono: true)
-                }
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Auto for").frame(width: 70, alignment: .leading).foregroundStyle(.secondary)
-                    ChipRow(items: t.commands ?? [], mono: true, tint: .accentColor, empty: "Only via ocluso run")
-                }
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Agents").frame(width: 70, alignment: .leading).foregroundStyle(.secondary)
-                    if let agents = t.agents {
-                        Label(agents.isEmpty ? "Off-limits" : "Only \(agents.map(Agents.label).joined(separator: ", "))", systemImage: "hand.raised.fill")
-                            .labelStyle(TintedIcon(tint: .orange))
-                    } else {
-                        Label("Can use, never read", systemImage: "eye.slash.fill").foregroundStyle(.green)
-                    }
-                }
-            }
-            .font(.callout)
-        }
-    }
+    private var retry: some View { Button("Try again") { Task { await store.retry() } }.buttonStyle(MainButton()).disabled(store.busy) }
 }

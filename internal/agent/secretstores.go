@@ -11,17 +11,18 @@ import (
 // --password-stdin are allowed. Like the rest of the guard, this stops
 // accidents, not a determined agent.
 var secretStores = []struct{ name, pattern string }{
-	{"HashiCorp Vault", `vault\s+(?:kv\s+get|print\s+token|read\s[^|;&\n]*\b(?:secret|creds|kv)/)`},
+	{"HashiCorp Vault", `(?:vault|bao)\s+(?:kv\s+get|print\s+token|read\s[^|;&\n]*\b(?:secret|creds|kv)/)`},
 	{"AWS", `aws\s(?:[^|;&\n]*\s)?(?:secretsmanager\s+(?:batch-)?get-secret-value|ssm\s+get-parameters?(?:-by-path)?\s[^|;&\n]*--with-decryption|configure\s+export-credentials|configure\s+get\s+\S*(?:aws_secret_access_key|aws_session_token)|ecr(?:-public)?\s+get-login-password)\b`},
 	{"Google Cloud", `gcloud\s(?:[^|;&\n]*\s)?(?:secrets\s+versions\s+access|auth\s+(?:application-default\s+)?print-(?:access|identity)-token)\b`},
 	{"Azure", `az\s+(?:keyvault\s+secret\s+(?:show|download)|account\s+get-access-token)\b`},
 	{"Doppler", `doppler\s+secrets\s+(?:get|download)\b`},
-	{"Infisical", `infisical\s+(?:secrets\s+get|export)\b`},
+	{"Infisical", `infisical\s+(?:(?:secrets-manager|sm)\s+)?(?:secrets\s+get|export)\b`},
 	{"Bitwarden", `(?:bws\s+secret\s+(?:get|list)|bw\s+get\s+(?:password|item|notes|totp))\b`},
 	{"pass", `(?:pass\s+show|gopass\s+(?:show|cat))\b`},
 	{"SOPS", `sops\s(?:[^|;&\n]*\s)?(?:-d|--decrypt|decrypt)\b`},
 	{"GitHub CLI", `gh\s+auth\s+(?:token\b|status\b[^|;&\n]*\s(?:-t|--show-token)\b)`},
 	{"GitLab CLI", `glab\s+auth\s+status\b[^|;&\n]*\s(?:-t|--show-token)\b`},
+	{"git", `git\s(?:-c\s+\S+\s+)*(?:credential\s+fill|credential-\w+\s+get)\b`},
 	{"Heroku", `heroku\s+auth:token\b`},
 	{"Fly.io", `(?:fly|flyctl)\s+auth\s+token\b`},
 }

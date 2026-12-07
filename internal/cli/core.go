@@ -7,6 +7,7 @@ import (
 
 	"github.com/DeeAjayi/ocluso/internal/audit"
 	"github.com/DeeAjayi/ocluso/internal/checks"
+	"github.com/DeeAjayi/ocluso/internal/keyring"
 	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
@@ -18,6 +19,9 @@ func (a *App) storeNewToken(t *store.Token, value, storeName string, detect bool
 		if d := checks.Detect(value, t.Env...); d != "" {
 			t.Provider, detected = d, d
 		}
+	}
+	if err := checkStandIn(&store.File{}, t); err != nil {
+		return "", "", err
 	}
 	jwtExpiry(t, value)
 	kr, err := a.keyring()
@@ -48,6 +52,17 @@ func (a *App) storeNewToken(t *store.Token, value, storeName string, detect bool
 	}
 	a.audit(audit.Entry{Event: "add", Via: via, Tokens: []string{t.Name}, Result: "provider " + firstNonEmpty(t.Provider, "none")})
 	return b.Description(), detected, nil
+}
+
+// orphan reports whether the keychain holds another value under a name ocluso
+// has no record of, for example after its folder was deleted. Storing would
+// overwrite what may be the only copy.
+func orphan(kr *keyring.Router, name, value string) bool {
+	if !keyring.Quiet(kr.StoreName(name)) {
+		return false
+	}
+	v, err := kr.Get(name)
+	return err == nil && v != "" && v != value
 }
 
 // rotateValue replaces a token's value and records the rotation.

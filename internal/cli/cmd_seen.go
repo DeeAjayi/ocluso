@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DeeAjayi/ocluso/internal/checks"
+	"github.com/DeeAjayi/ocluso/internal/commitcheck"
 	"github.com/DeeAjayi/ocluso/internal/config"
 	"github.com/DeeAjayi/ocluso/internal/rcscan"
 	"github.com/DeeAjayi/ocluso/internal/redact"
@@ -33,7 +34,10 @@ func (a *App) cmdSeen(in []string) error {
 		}
 	}
 	plan := &cleanupPlan{Skipped: []string{}}
-	stored, err := a.storedValues(f, plan)
+	if !a.stdinTTY() {
+		defer a.background()()
+	}
+	stored, err := a.storedValues(f, plan, func(n string) bool { return contains(p.pos, n) && a.stdinTTY() })
 	if err != nil {
 		return err
 	}
@@ -50,7 +54,7 @@ func (a *App) cmdSeen(in []string) error {
 		secrets = append(secrets, redact.Secret{Name: n, Value: stored[n]})
 		names = append(names, n)
 	}
-	files := seen.Files(config.Home())
+	files, missed := seen.Files(config.Home())
 	var size int64
 	agents := map[string]bool{}
 	for _, x := range files {
@@ -61,13 +65,25 @@ func (a *App) cmdSeen(in []string) error {
 		a.eprintf("Searching %.1f GB saved by %s. This only reads, on this machine.\n", float64(size)/1e9, strings.Join(keys(agents), ", "))
 	}
 	hits, unread := seen.Search(files, secrets)
-	for _, u := range unread {
-		plan.Skipped = append(plan.Skipped, tilde(u)+" could not be read")
+	// Paths and folders come from other programs' files and can hold a key.
+	// Every stored key is hidden, not only those searched for.
+	all := []redact.Secret{}
+	for n, v := range stored {
+		if rcscan.Searchable(v) {
+			all = append(all, redact.Secret{Name: n, Value: v})
+		}
+	}
+	hide := commitcheck.NewFinder(all).Mask
+	for i := range hits {
+		hits[i].Path, hits[i].Folder = hide(hits[i].Path), hide(hits[i].Folder)
+	}
+	for _, u := range append(missed, unread...) {
+		plan.Skipped = append(plan.Skipped, printable(hide(tilde(u)))+" could not be read")
 	}
 	if p.has("json") {
 		return json.NewEncoder(a.Stdout).Encode(map[string]any{"searched": names, "agents": keys(agents), "hits": append([]seen.Hit{}, hits...), "skipped": plan.Skipped})
 	}
-	if len(files) == 0 {
+	if len(files) == 0 && len(missed) == 0 {
 		a.printf("No saved agent conversations found on this machine.\n")
 		return nil
 	}

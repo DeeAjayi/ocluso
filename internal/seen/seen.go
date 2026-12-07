@@ -5,16 +5,18 @@ package seen
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/DeeAjayi/ocluso/internal/redact"
@@ -29,15 +31,60 @@ type File struct {
 	lines bool // one JSON record per line
 }
 
-// Files lists the saved conversations under home.
-func Files(home string) []File {
-	var out []File
-	add := func(agent, root string, lines bool, ok func(string) bool) {
-		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || !d.Type().IsRegular() || !ok(p) {
+// Files lists the saved conversations under home, and the places that could
+// not be looked at.
+func Files(home string) (out []File, unread []string) {
+	visited := map[string]bool{}
+	failed := func(p string, err error) {
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			unread = append(unread, p)
+		}
+	}
+	// Folders are often links, to a synced folder for example.
+	var add func(agent, root string, lines bool, ok func(string) bool)
+	add = func(agent, root string, lines bool, ok func(string) bool) {
+		real, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			if _, lerr := os.Lstat(root); lerr == nil { // a link to a disk that is not there
+				unread = append(unread, root)
+			} else {
+				failed(root, lerr)
+			}
+			return
+		}
+		if h, err := filepath.EvalSymlinks(home); err == nil && strings.HasPrefix(h+"/", strings.TrimSuffix(real, "/")+"/") {
+			unread = append(unread, root) // a link to the whole home folder or disk
+			return
+		}
+		filepath.WalkDir(real, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				failed(p, err)
 				return nil
 			}
-			if fi, err := d.Info(); err == nil && fi.Size() > 0 {
+			switch {
+			case d.Type()&fs.ModeSymlink != 0:
+				fi, err := os.Stat(p)
+				if err != nil && agent != "Cursor" { // a link to a disk that is not there, or a shut folder
+					unread = append(unread, p)
+				}
+				if err == nil && (fi.IsDir() || ok(p)) {
+					add(agent, p, lines, func(q string) bool { return !fi.IsDir() || ok(q) })
+				}
+				return nil
+			case d.IsDir():
+				if visited[p] {
+					return fs.SkipDir
+				}
+				visited[p] = true
+				return nil
+			case !d.Type().IsRegular() || !ok(p) || visited[p]:
+				return nil
+			}
+			visited[p] = true
+			fi, err := d.Info()
+			if err != nil {
+				failed(p, err)
+			} else if fi.Size() > 0 {
 				out = append(out, File{agent, p, fi.Size(), fi.ModTime(), lines})
 			}
 			return nil
@@ -54,17 +101,27 @@ func Files(home string) []File {
 		}
 	}
 	h := func(p ...string) string { return filepath.Join(append([]string{home}, p...)...) }
-	add("Claude Code", h(".claude", "projects"), true, ext(".jsonl", ".txt"))
-	add("Claude Code", h(".claude", "history.jsonl"), true, ext(""))
-	add("Codex", h(".codex", "sessions"), true, ext(".jsonl"))
-	add("Codex", h(".codex", "archived_sessions"), true, ext(".jsonl"))
-	add("Codex", h(".codex", "history.jsonl"), true, ext(""))
+	// Both agents can keep their files elsewhere. The usual place may still
+	// hold older ones.
+	for _, dir := range []string{h(".claude"), os.Getenv("CLAUDE_CONFIG_DIR")} {
+		if dir != "" {
+			add("Claude Code", filepath.Join(dir, "projects"), true, ext(".jsonl", ".txt"))
+			add("Claude Code", filepath.Join(dir, "history.jsonl"), true, ext(""))
+		}
+	}
+	for _, dir := range []string{h(".codex"), os.Getenv("CODEX_HOME")} {
+		if dir != "" {
+			add("Codex", filepath.Join(dir, "sessions"), true, ext(".jsonl"))
+			add("Codex", filepath.Join(dir, "archived_sessions"), true, ext(".jsonl"))
+			add("Codex", filepath.Join(dir, "history.jsonl"), true, ext(""))
+		}
+	}
 	add("Gemini CLI", h(".gemini", "tmp"), false, ext(".json", ".jsonl"))
 	for _, base := range []string{h("Library", "Application Support", "Cursor", "User"), h(".config", "Cursor", "User")} {
 		add("Cursor", filepath.Join(base, "globalStorage"), false, ext("state.vscdb", "state.vscdb-wal"))
 		add("Cursor", filepath.Join(base, "workspaceStorage"), false, ext("state.vscdb", "state.vscdb-wal"))
 	}
-	return out
+	return out, unread
 }
 
 // Hit says that a value is in a saved conversation.
@@ -157,10 +214,40 @@ func scan(path string, ns []needle, longest int, buf []byte) (map[string]bool, e
 	}
 }
 
-var (
-	stampRe = regexp.MustCompile(`"timestamp"\s*:\s*(?:"([^"]{10,40})"|(\d{10,13}))`)
-	cwdRe   = regexp.MustCompile(`"(?:cwd|project)"\s*:\s*"((?:[^"\\]|\\.){1,400})"`)
-)
+// record is what a saved line says about itself. Only its own fields count:
+// the same words inside the conversation can be anything, even a key.
+type record struct {
+	folder string
+	at     time.Time
+}
+
+func parseRecord(line []byte) (r record) {
+	var top, inner map[string]json.RawMessage
+	if json.Unmarshal(line, &top) != nil {
+		return r
+	}
+	str := func(m map[string]json.RawMessage, k string) (s string) {
+		json.Unmarshal(m[k], &s)
+		return s
+	}
+	places := []string{str(top, "cwd"), str(top, "project")}
+	if t := str(top, "type"); t == "session_meta" || t == "turn_context" { // Codex
+		json.Unmarshal(top["payload"], &inner)
+		places = append(places, str(inner, "cwd"))
+	}
+	for _, p := range places {
+		if filepath.IsAbs(p) && len(p) < 1024 && r.folder == "" {
+			r.folder = p
+		}
+	}
+	for _, k := range []string{"timestamp", "ts"} {
+		if t, ok := parseStamp(str(top, k), string(top[k])); ok {
+			r.at = t
+			break
+		}
+	}
+	return r
+}
 
 // locate finds when and in which folder the tokens appear.
 func locate(f File, ns []needle, found map[string]bool) []Hit {
@@ -174,17 +261,20 @@ func locate(f File, ns []needle, found map[string]bool) []Hit {
 		folder := ""
 		for {
 			line, err := r.ReadBytes('\n')
-			if m := cwdRe.FindSubmatch(line); m != nil {
-				folder = string(m[1])
-			}
+			var found []*Hit
 			for _, x := range ns {
-				h := at[x.token]
-				if h == nil || !bytes.Contains(line, x.b) {
-					continue
+				if h := at[x.token]; h != nil && bytes.Contains(line, x.b) {
+					found = append(found, h)
 				}
-				h.Folder = folder
-				if m := stampRe.FindSubmatch(line); m != nil {
-					if ts, ok := parseStamp(string(m[1]), string(m[2])); ok && (h.Last == nil || ts.After(*h.Last)) {
+			}
+			if len(found) > 0 || folder == "" || bytes.Contains(line, []byte(`"turn_context"`)) {
+				r := parseRecord(line)
+				if r.folder != "" {
+					folder = r.folder
+				}
+				for _, h := range found {
+					h.Folder = folder
+					if ts := r.at; !ts.IsZero() && (h.Last == nil || ts.After(*h.Last)) {
 						h.Last = &ts
 					}
 				}
@@ -205,14 +295,15 @@ func locate(f File, ns []needle, found map[string]bool) []Hit {
 	return out
 }
 
+// parseStamp reads a time written as text, or as seconds or milliseconds.
 func parseStamp(text, num string) (time.Time, bool) {
 	if text != "" {
 		t, err := time.Parse(time.RFC3339, text)
 		return t, err == nil
 	}
-	var n int64
-	for _, c := range num {
-		n = n*10 + int64(c-'0')
+	n, err := strconv.ParseInt(num, 10, 64)
+	if err != nil || len(num) < 10 || len(num) > 13 {
+		return time.Time{}, false
 	}
 	if len(num) > 11 {
 		return time.UnixMilli(n), true

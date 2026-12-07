@@ -166,6 +166,47 @@ func (f Filter) match(e Entry) bool {
 	return true
 }
 
+// Each calls fn for every entry, oldest first (rotated file included). Lines
+// that are damaged or absurdly long are skipped.
+func Each(fn func(Entry)) error {
+	// The current file is opened first: if the log rotates in between, the
+	// older name then leads to the same file, which must not count twice.
+	cur, err := os.Open(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	old, err := os.Open(path + ".1")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		old = nil // the newer half is still worth having
+	}
+	if cur != nil && old != nil {
+		a, _ := cur.Stat()
+		if b, _ := old.Stat(); os.SameFile(a, b) {
+			old.Close()
+			old = nil
+		}
+	}
+	for _, fh := range []*os.File{old, cur} {
+		if fh == nil {
+			continue
+		}
+		defer fh.Close()
+		r := bufio.NewReaderSize(fh, 256<<10)
+		for long := false; ; {
+			line, err := r.ReadSlice('\n')
+			var e Entry
+			if err == nil && !long && json.Unmarshal(line, &e) == nil {
+				fn(e)
+			}
+			long = errors.Is(err, bufio.ErrBufferFull)
+			if err != nil && !long { // the end; a last line without a newline is still being written
+				break
+			}
+		}
+	}
+	return nil
+}
+
 // Read returns matching entries, oldest first (rotated file included).
 func Read(f Filter) ([]Entry, error) {
 	var out []Entry

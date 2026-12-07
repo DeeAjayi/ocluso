@@ -34,6 +34,11 @@ func (a *App) cmdMap(in []string, remove bool) error {
 		return err
 	}
 	name, envs, cmd := p.pos[0], p.pos[1:], p.str("for")
+	if !remove {
+		if err := refuseKeyName(envs...); err != nil {
+			return err
+		}
+	}
 	for _, e := range envs {
 		if !store.ValidEnvName(e) {
 			return usagef("invalid env var name %q", e)

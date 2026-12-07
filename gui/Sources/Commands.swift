@@ -1,0 +1,61 @@
+import SwiftUI
+
+struct AppCommands: Commands {
+    @ObservedObject var store: TokenStore
+
+    @ObservedObject private var nav = Nav.shared
+
+    var body: some Commands {
+        let noCLI = store.loadState == .cliMissing
+        let inSheet = store.presenting
+        CommandGroup(replacing: .newItem) {
+            Button("Add a Key…") { store.show(sheet: .add) }.keyboardShortcut("n").disabled(noCLI || inSheet)
+            Button("Add an AWS Profile…") { store.show(sheet: .awsProfile) }.disabled(noCLI || inSheet || store.awsProfiles.isEmpty)
+            Divider()
+            if store.canConvert {
+                Button("Convert a .env File…") { if let url = Self.chooseFile("Choose a .env file") { store.show(sheet: .convert(url)) } }.keyboardShortcut("o").disabled(noCLI || inSheet)
+            }
+            Button("Import from a File…") { if let url = Self.chooseFile() { store.show(sheet: .importFile(url)) } }.disabled(noCLI || inSheet)
+            Button("Import from Shell Files…") { store.show(sheet: .importRC) }.disabled(noCLI || inSheet)
+            Divider()
+            Button("Connect Terminal & AI Agents…") { store.show(sheet: .agents) }.disabled(noCLI || inSheet)
+            Button("Set Up This Mac…") { store.show(sheet: .start) }.disabled(noCLI || inSheet)
+        }
+        CommandGroup(after: .textEditing) {
+            Button("Find") { store.show(); nav.focusSearch += 1 }.keyboardShortcut("f").disabled(inSheet)
+        }
+        CommandGroup(before: .sidebar) {
+            Button("Keys") { store.show(); nav.go(.keys) }.keyboardShortcut("1").disabled(inSheet)
+            Button("Activity") { store.show(); nav.go(.activity) }.keyboardShortcut("2").disabled(inSheet)
+            Button("Integrations") { store.show(); nav.go(.integrations) }.keyboardShortcut("3").disabled(inSheet)
+            Button("Refresh") { Task { await store.retry() } }.keyboardShortcut("r")
+            Divider()
+        }
+        // SwiftUI may not have updated this menu when a shortcut is pressed, so
+        // the items look up the selected key themselves instead of being disabled.
+        CommandMenu("Key") {
+            Button("Replace…") { key { if $0.canReplace { store.show(.key($0.name), sheet: .rotate($0)) } } }.keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Check") { key { t in if !store.busy { Task { await store.check(t.name) } } } }.keyboardShortcut("k")
+            Button("Copy for \(Clipboard.seconds) Seconds") { key { t in if t.canCopy { Task { await store.copy(t) } } } }.keyboardShortcut("c", modifiers: [.command, .shift])
+            Button("Edit…") { key { store.show(.key($0.name), sheet: .edit($0)) } }.keyboardShortcut("e")
+            Button("Delete…") { key { store.show(.key($0.name)); store.deleting = $0 } }
+            Divider()
+            Button("More Actions") { nav.popUpActions() }.keyboardShortcut(".")
+            Button("Check All Keys") { if !store.busy, !store.tokens.isEmpty { Task { await store.check() } } }.keyboardShortcut("k", modifiers: [.command, .shift])
+        }
+    }
+
+    /// Runs `f` with the selected key, unless a sheet is open.
+    private func key(_ f: (Token) -> Void) {
+        guard !store.presenting, store.loadState != .cliMissing, let t = nav.selectedToken else { return NSSound.beep() }
+        f(t)
+    }
+
+    static func chooseFile(_ message: String = "Choose .npmrc, ~/.aws/credentials or a .env file") -> URL? {
+        let p = NSOpenPanel()
+        p.message = message
+        p.showsHiddenFiles = true
+        p.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        return p.runModal() == .OK ? p.url : nil
+    }
+}

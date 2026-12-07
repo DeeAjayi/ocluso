@@ -38,6 +38,8 @@ struct Token: Codable, Identifiable, Hashable {
     var commands: [String]?
     var command_env: [String: [String]]?
     var store: String?
+    var store_label: String? // what to call it, if the CLI says so
+    var from: String? // a reference such as "vault://…" if the value stays in another secret manager
     var aws_profile: String? // temporary credentials for this AWS profile; nothing stored
     var agent_denied: Bool?
     var agents_allowed: [String]? // if set, only these agents (with agent_denied)
@@ -62,7 +64,26 @@ struct Token: Codable, Identifiable, Hashable {
         }
         return out
     }
-    var storeLabel: String { Self.storeLabel(store) }
+    var storeLabel: String {
+        if let l = store_label, !l.isEmpty { return l }
+        return from.map(Self.managerLabel) ?? Self.storeLabel(store)
+    }
+    /// The value stays in another secret manager, so it is changed and copied there.
+    var isElsewhere: Bool { from?.isEmpty == false }
+    static func managerLabel(_ ref: String) -> String {
+        switch ref.prefix(while: { $0 != ":" }) {
+        case "op": return "1Password"
+        case "vault": return "HashiCorp Vault"
+        case "aws-sm": return "AWS Secrets Manager"
+        case "aws-ssm": return "AWS Parameter Store"
+        case "gcp-sm": return "Google Secret Manager"
+        case "azure-kv": return "Azure Key Vault"
+        case "bw": return "Bitwarden"
+        case "doppler": return "Doppler"
+        case "infisical": return "Infisical"
+        default: return "another secret manager"
+        }
+    }
     /// `nil` = every agent, empty = none.
     var agents: [String]? {
         if let some = agents_allowed, !some.isEmpty { return some } // agent_denied is also set then
@@ -72,23 +93,47 @@ struct Token: Codable, Identifiable, Hashable {
         switch store {
         case "1password": return "1Password"
         case "aws-profile": return "AWS profile"
-        default: return "macOS Keychain"
+        case nil, "", "keychain", "macos-keychain": return "macOS Keychain"
+        case let other?: return other
         }
     }
-    /// False for AWS profiles, which have no value to copy or rotate.
+    /// False for AWS profiles, which have no value to copy or replace.
     var hasValue: Bool { aws_profile == nil }
-    var needsAttention: Bool { health.level != 0 }
-    /// Nothing is wrong, but no check has ever confirmed the value works.
+    var canCopy: Bool { hasValue && !isElsewhere }
+    var canReplace: Bool { hasValue && !isElsewhere }
+    /// Something the user has to act on. A check that could not run is usually
+    /// just being offline, so it is not enough on its own.
+    var needsAttention: Bool { health.level == 1 || health.level == 2 || !alerts(seen: []).isEmpty }
+    /// Nothing is known to be wrong, but the last check did not confirm it works.
     var isUnverified: Bool { !needsAttention && last_check?.status != "valid" }
     var isHealthy: Bool { !needsAttention && !isUnverified }
-    /// List order: critical, warning, check failed, not verified, healthy.
-    var rank: Int {
-        switch health.level {
-        case 0: return isUnverified ? 3 : 4
-        case 1: return 1
-        case 2: return 0
-        default: return 2
+    /// List order: doesn't work, runs out soon, not confirmed, works.
+    var rank: Int { needsAttention ? (health.level == 2 ? 0 : 1) : (isUnverified ? 2 : 3) }
+
+    /// When it stops working or should be replaced, whichever comes first.
+    var ends: Date? { [expires_at, health.rotation_due].compactMap { $0 }.min() }
+    /// The end is a reminder to replace it, not the provider's expiry date.
+    var endIsReminder: Bool { ends != nil && ends != expires_at }
+    var isInvalid: Bool { last_check?.status == "invalid" }
+
+    /// Everything worth a notification, such as ["expiring-3", "rotation_due"].
+    /// Taken from the facts, because `health.status` only holds the worst one.
+    /// A failed check is usually just being offline, so it is not one of them.
+    func alerts(seen: [String]) -> [String] {
+        var out: [String] = []
+        // Tied to the value, so a new value that is also invalid counts as news.
+        let invalid = "invalid" + (rotated_at.map { "@\(Int($0.timeIntervalSince1970))" } ?? "")
+        // While checks fail, an invalid key is still invalid as far as we know.
+        if last_check?.status == "invalid" || (last_check?.status == "error" && seen.contains(invalid)) { out.append(invalid) }
+        let warn = warn_days ?? 14
+        if let e = expires_at, let d = health.expires_in_days, d <= warn || e <= Date() {
+            let milestone = [1, 3, 7].first { d <= $0 }
+            out.append(e <= Date() ? "expired" : "expiring" + (milestone.map { "-\($0)" } ?? ""))
         }
+        if let due = health.rotation_due, let d = health.rotation_in_days, d <= warn || due <= Date() {
+            out.append(due <= Date() ? "rotation_overdue" : "rotation_due")
+        }
+        return out
     }
 }
 
@@ -126,22 +171,22 @@ struct CheckResponse: Codable {
             let detail = r.result.message.map { ": \($0)" } ?? "."
             switch r.result.status {
             case "valid":
-                var s = "\(r.name) is valid"
+                var s = "\(r.name) works"
                 if let id = r.result.identity, !id.isEmpty { s += " (\(id))" }
-                if let d = r.health.expires_in_days, d > 0 { s += ", expires in \(d) day\(d == 1 ? "" : "s")" }
+                if let d = r.health.expires_in_days, d > 0 { s += ", runs out in \(Fmt.count(d, "day"))" }
                 return s + "."
-            case "invalid": return "\(r.name) is invalid\(detail)"
+            case "invalid": return "\(r.name) doesn't work\(detail)"
             case "skipped": return "\(r.name) was not checked\(detail)"
             default: return "\(r.name) could not be checked\(detail)"
             }
         }
-        if results.isEmpty { return "There are no tokens to check." }
-        let labels = [("valid", "valid"), ("invalid", "invalid"), ("error", "could not be checked"), ("skipped", "with no check set up")]
+        if results.isEmpty { return "There are no keys to check." }
+        let labels = [("valid", "work"), ("invalid", "don't work"), ("error", "could not be checked"), ("skipped", "with no check set up")]
         let parts = labels.compactMap { status, label -> String? in
             let n = results.filter { $0.result.status == status }.count
             return n > 0 ? "\(n) \(label)" : nil
         }
-        return "\(results.count) tokens: " + parts.joined(separator: ", ") + "."
+        return "\(results.count) keys: " + parts.joined(separator: ", ") + "."
     }
 }
 
@@ -164,12 +209,13 @@ struct AuditEntry: Codable, Identifiable, Hashable {
     var parent: String?
     var result: String?
     var duration_ms: Int?
+    var hidden: Int? // how often a value was masked in the output
     /// For "access": how the command ended. Filled in by `joined`.
     var exit: String?
     var took: Int?
 
     enum CodingKeys: String, CodingKey {
-        case time, event, actor, client, via, tokens, command, cwd, pid, parent, result, duration_ms
+        case time, event, actor, client, via, tokens, command, cwd, pid, parent, result, duration_ms, hidden
         case entryID = "id"
     }
 
@@ -189,6 +235,7 @@ struct AuditEntry: Codable, Identifiable, Hashable {
             if e.event == "access", let id = e.entryID, let end = ends[id] {
                 e.exit = end.result
                 e.took = end.duration_ms
+                e.hidden = end.hidden ?? e.hidden
             }
             return e
         }.reversed()
@@ -265,11 +312,8 @@ struct ImportResponse: Codable {
 /// Mirrors `ocluso backend --json`.
 struct BackendResponse: Codable { var `default`: String }
 
-/// What the main window shows.
-enum Route: Hashable { case overview, activity, token(String) }
-
 enum SheetKind: Identifiable {
-    case add, edit(Token), rotate(Token), agents, importRC, awsProfile, importFile(URL)
+    case add, edit(Token), rotate(Token), agents, importRC, awsProfile, importFile(URL), start, moveMCP(IntegrationsResponse.Server), convert(URL), addFor(name: String, file: URL)
     var id: String {
         switch self {
         case .add: return "add"
@@ -279,6 +323,10 @@ enum SheetKind: Identifiable {
         case .importRC: return "import"
         case .awsProfile: return "aws-profile"
         case .importFile(let u): return "import-\(u.path)"
+        case .start: return "start"
+        case .convert(let u): return "convert-\(u.path)"
+        case .addFor(let n, _): return "add-\(n)"
+        case .moveMCP(let s): return "mcp-\(s.id)"
         }
     }
 }
@@ -307,6 +355,14 @@ enum Fmt {
         return f
     }()
     static let rel: RelativeDateTimeFormatter = { let f = RelativeDateTimeFormatter(); f.unitsStyle = .abbreviated; return f }()
+    static func count(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+    /// "16 Dec", with the year only if it is a year or more away.
+    static func short(_ d: Date) -> String {
+        abs(d.timeIntervalSinceNow) < 330 * 86400 ? d.formatted(.dateTime.day().month(.abbreviated)) : d.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+    static func took(_ ms: Int) -> String {
+        ms < 1000 ? "\(ms) ms" : (ms < 60000 ? String(format: "%.1f s", Double(ms) / 1000) : "\(ms / 60000) min")
+    }
     static func date(_ d: Date?) -> String { d.map { day.string(from: $0) } ?? "—" }
     static func ago(_ d: Date?) -> String {
         guard let d else { return "never" }
@@ -340,8 +396,8 @@ enum LoadState: Equatable {
     var problem: String? {
         switch self {
         case .loading, .loaded: return nil
-        case .cliMissing: return "The ocluso command-line tool was not found, so this list may be out of date."
-        case .failed(let m): return "Could not refresh tokens: \(m)"
+        case .cliMissing: return "The ocluso command-line tool was not found, so this may be out of date."
+        case .failed(let m): return "Could not refresh your keys: \(m)"
         }
     }
 }
@@ -365,24 +421,39 @@ final class TokenStore: ObservableObject {
     @Published private(set) var loadState = LoadState.loading
     @Published private(set) var notice: Notice?
     @Published private(set) var clipboard: ClipboardHold?
-    /// `nil` (nothing selected) shows the overview.
-    @Published var route: Route? = .overview
     @Published var sheet: SheetKind?
     @Published var deleting: Token? // waiting for confirmation
     var presenting: Bool { sheet != nil || deleting != nil }
-    @Published var sidebarHidden = false
     /// Component ("shell", "claude"…) to status, from `setup --status`. Empty until loaded.
     @Published private(set) var setupStatus: [String: String] = [:]
     @Published private(set) var rcFindings: [RCFinding] = []
     @Published private(set) var awsProfiles: [AWSProfile] = []
     @Published private(set) var providers: [ProviderInfo] = []
+    // Reports, nil until loaded and in CLIs that don't have them.
+    @Published private(set) var places: WhereResponse?
+    @Published private(set) var integrations: IntegrationsResponse?
+    @Published private(set) var doctor: DoctorResponse?
+    @Published private(set) var sources: [SourcesResponse.Source] = []
+    /// Folder to the .env files in it that were looked at.
+    @Published private(set) var envFiles: [String: [DotenvResponse.File]] = [:]
+    @Published private(set) var reportsLoaded = false
+    @Published var settingUp = false // the first-run button is at work
+    /// This CLI has `ocluso convert`.
+    @Published private(set) var canConvert = false
+    /// `activity` by task, newest first.
+    @Published private(set) var tasks: [ActivityTask] = []
     /// Where new tokens go: "keychain" or "1password".
     @Published var defaultStore = "keychain"
     /// Opens the main window. Set by a view, because only views can do that.
     var openMainWindow: () -> Void = {}
     @Published private var running = 0 // user actions in progress; they can overlap
     var busy: Bool { running > 0 }
-    @Published var lastBackgroundCheck: Date?
+    /// Commands at work that change something. Quitting waits for them.
+    private(set) var writing = 0
+    /// .env file to the keys just added for its empty lines: those lines may have them.
+    var addedFor: [String: Set<String>] = [:]
+    /// A key pasted into the search field, on its way to the Add form. Never shown.
+    var caught = ""
 
     @Published var backgroundChecks: Bool = UserDefaults.standard.object(forKey: "backgroundChecks") as? Bool ?? true {
         didSet { UserDefaults.standard.set(backgroundChecks, forKey: "backgroundChecks") }
@@ -400,8 +471,18 @@ final class TokenStore: ObservableObject {
     @Published var authBeforeCopy = UserDefaults.standard.object(forKey: "authBeforeCopy") as? Bool ?? true {
         didSet { UserDefaults.standard.set(authBeforeCopy, forKey: "authBeforeCopy") }
     }
-    @Published var guideDismissed = UserDefaults.standard.bool(forKey: "guideDismissed") {
-        didSet { UserDefaults.standard.set(guideDismissed, forKey: "guideDismissed") }
+    /// Control-Option-O opens the window from anywhere.
+    @Published var shortcutOn = UserDefaults.standard.object(forKey: "shortcutOn") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(shortcutOn, forKey: "shortcutOn"); HotKey.shared.update(on: shortcutOn) }
+    }
+    /// Suggestions the user doesn't want to see again.
+    @Published var hiddenTips = Set(UserDefaults.standard.stringArray(forKey: "hiddenTips") ?? []) {
+        didSet { UserDefaults.standard.set(Array(hiddenTips), forKey: "hiddenTips") }
+    }
+    /// Replacements that were started but not finished: key name to when. Kept
+    /// on disk, so quitting halfway never loses track of an old key to revoke.
+    @Published private(set) var replacing = UserDefaults.standard.dictionary(forKey: "replacing") as? [String: Date] ?? [:] {
+        didSet { UserDefaults.standard.set(replacing, forKey: "replacing") }
     }
     /// Blocked attempts up to here have been seen in Activity.
     @Published private var blockedSeen = UserDefaults.standard.object(forKey: "blockedSeen") as? Date ?? .distantPast {
@@ -413,9 +494,38 @@ final class TokenStore: ObservableObject {
         if let latest = activity.first(where: { $0.event == "denied" })?.time, latest > blockedSeen { blockedSeen = latest }
     }
 
-    var selectedToken: Token? {
-        guard case .token(let name) = route else { return nil }
-        return tokens.first { $0.name == name }
+    // MARK: Replacing
+
+    /// Keys whose unfinished replacement stored more than one new value.
+    var storedTwice = Set(UserDefaults.standard.stringArray(forKey: "storedTwice") ?? []) {
+        didSet { UserDefaults.standard.set(Array(storedTwice), forKey: "storedTwice") }
+    }
+
+    func startReplacing(_ t: Token) {
+        if replacing[t.name] == nil { replacing[t.name] = Date() }
+        Nav.shared.select(.key(t.name)) // it may move to another group once it works
+    }
+    func finishReplacing(_ name: String) { replacing[name] = nil; storedTwice.remove(name) }
+    enum ReplaceStage { case none, started, stored }
+    /// How far an unfinished replacement got. The new value counts as stored
+    /// once the CLI has recorded it, even if the app quit meanwhile.
+    func replaceStage(_ t: Token) -> ReplaceStage {
+        guard let since = replacing[t.name] else { return .none }
+        return (t.rotated_at ?? .distantPast) >= since.addingTimeInterval(-1) ? .stored : .started
+    }
+
+    // MARK: Where keys are used
+
+    func folders(of name: String) -> [WhereResponse.Place] {
+        (places?.tokens.first { $0.name == name }?.places ?? []).sorted { ($0.last ?? .distantPast, $1.folder) > ($1.last ?? .distantPast, $0.folder) }
+    }
+    /// Every known folder with the keys used there, last used first.
+    var knownFolders: [(folder: String, keys: [(name: String, place: WhereResponse.Place)])] {
+        var out: [String: [(String, WhereResponse.Place)]] = [:]
+        for e in places?.tokens ?? [] { for p in e.places ?? [] where !p.isUnknown { out[Folder.short(p.folder), default: []].append((e.name, p)) } }
+        return out.map { (folder: $0.key, keys: $0.value.map { (name: $0.0, place: $0.1) }, last: $0.value.compactMap { $0.1.last }.max() ?? .distantPast) }
+            .sorted { ($0.last, $1.folder) > ($1.last, $0.folder) }
+            .map { ($0.folder, $0.keys) }
     }
 
     /// "1Password", "macOS Keychain" or both, for the tokens there are.
@@ -424,12 +534,12 @@ final class TokenStore: ObservableObject {
         return used.isEmpty ? Token.storeLabel(defaultStore) : used.sorted().reversed().joined(separator: " and ")
     }
 
-    /// Opens the main window at `route`, optionally with a sheet. An open sheet
+    /// Opens the main window at `item`, optionally with a sheet. An open sheet
     /// is left alone, so nothing typed into it is lost.
-    func show(_ route: Route, sheet: SheetKind? = nil) {
+    func show(_ item: Nav.Item? = nil, sheet: SheetKind? = nil) {
         if !presenting {
-            self.route = route
-            self.sheet = sheet
+            if let item { Nav.shared.open(item) }
+            if let sheet { self.sheet = sheet }
         }
         // Before activating: switching later can leave another app's menu bar showing.
         NSApp.setActivationPolicy(.regular)
@@ -439,20 +549,19 @@ final class TokenStore: ObservableObject {
 
     var attentionCount: Int { tokens.filter(\.needsAttention).count }
 
-    /// One line on overall health. Only tokens a check has confirmed count as healthy.
+    /// One line on all keys. Only keys a check has confirmed count as working.
     var healthSummary: String {
         let total = tokens.count, attention = attentionCount
         let unverified = tokens.filter(\.isUnverified).count
-        if attention > 0 {
-            return "\(attention) of \(total) token\(total == 1 ? "" : "s") need\(attention == 1 ? "s" : "") attention"
-                + (unverified > 0 ? ", \(unverified) not verified" : "")
-        }
-        if unverified == 0 { return total == 1 ? "Your token is healthy" : "All \(total) tokens are healthy" }
-        if unverified == total { return total == 1 ? "Your token is not verified" : "None of your \(total) tokens are verified" }
-        return "\(total - unverified) healthy, \(unverified) not verified"
+        if attention > 0 { return "\(attention == 1 ? "1 key needs" : "\(attention) keys need") you" }
+        if unverified == 0 { return total == 1 ? "Your key works" : "All \(total) keys work" }
+        if unverified == total { return total == 1 ? "Your key isn't checked yet" : "\(total) keys, none confirmed yet" }
+        return "\(total - unverified) work, \(unverified) not confirmed"
     }
 
     private var refreshTimer: Timer?
+    private var asked = 0, answered = 0 // `list` calls started, and the newest one shown
+    private var lastAttempt = Date.distantPast // of a background check
     private var notified: [String: String] {
         get { UserDefaults.standard.dictionary(forKey: "notifiedStatus") as? [String: String] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: "notifiedStatus") }
@@ -460,27 +569,41 @@ final class TokenStore: ObservableObject {
 
     init() {
         Notifier.requestAuthorization()
-        Task { await refresh(); await refreshSetup() }
+        Task {
+            await CLI.loadVersions()
+            await refresh()
+            await CLI.loadPath()
+            await refreshSetup()
+            await refreshReports()
+        }
         // Offline refresh every minute; network checks per the user's interval.
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.tick() }
         }
+        refreshTimer?.tolerance = 15
     }
 
     func tick() async {
         await refresh()
         guard backgroundChecks else { return }
         let last = UserDefaults.standard.object(forKey: "lastBackgroundCheck") as? Date ?? .distantPast
-        if Date().timeIntervalSince(last) >= Double(checkIntervalHours) * 3600 {
-            UserDefaults.standard.set(Date(), forKey: "lastBackgroundCheck")
-            lastBackgroundCheck = Date()
-            _ = await CLI.run(["check", "--quiet"])
-            await refresh()
-        }
+        guard Date().timeIntervalSince(last) >= Double(checkIntervalHours) * 3600, Date().timeIntervalSince(lastAttempt) >= 600 else { return }
+        lastAttempt = Date()
+        let start = Date().addingTimeInterval(-1)
+        let r = await CLI.run(["check", "--quiet"])
+        await refresh()
+        // Offline, say: that was no check, so try again in ten minutes.
+        let fresh = tokens.compactMap(\.last_check).filter { ($0.at ?? .distantPast) >= start }
+        guard (0...3).contains(r.code), fresh.isEmpty || fresh.contains(where: { $0.status != "error" }) else { return }
+        UserDefaults.standard.set(Date(), forKey: "lastBackgroundCheck")
     }
 
     func refresh() async {
+        asked += 1
+        let turn = asked
         let r = await CLI.run(["list", "--json"])
+        guard turn > answered else { return } // a later question was answered first
+        answered = turn
         guard (0...3).contains(r.code), !r.stdout.isEmpty else {
             loadState = CLI.binaryPath == nil ? .cliMissing : .failed(r.message)
             return
@@ -491,9 +614,64 @@ final class TokenStore: ObservableObject {
             loadState = .loaded
             notifyTransitions()
         } catch {
-            loadState = .failed("unexpected output from the ocluso CLI (\(error.localizedDescription))")
+            loadState = .failed("The ocluso command gave an answer this app can't read. One of them may be out of date. Update it with: brew upgrade ocluso")
         }
-        if let day = await log(["--since", "24h", "-n", "0"]), day != activity { activity = day; activityRevision += 1 }
+        if let day = await log(["--since", "24h", "-n", "0"]), day != activity {
+            activity = day
+            tasks = ActivityTask.group(day, roots: roots)
+            activityRevision += 1
+        }
+    }
+
+    var roots: [String] { knownFolders.map(\.folder).filter { $0 != "~" && $0 != "/" } }
+
+    /// What was known before stays if the CLI takes too long.
+    private static func report<T: Decodable>(_ args: [String], in folder: String? = nil, before: T? = nil) async -> T? {
+        let r = await CLI.run(args, cwd: folder, timeout: 20)
+        return r.timedOut ? before : r.json(T.self)
+    }
+
+    private var reporting = false
+    private var reportedAt = Date.distantPast
+    /// Loads what newer CLIs can tell: where keys are used, what is connected,
+    /// and whether the setup works. A missing command leaves its part out.
+    func refreshReports(ifOlderThan age: TimeInterval = 0) async {
+        guard Date().timeIntervalSince(reportedAt) >= age else { return }
+        while reporting { try? await Task.sleep(for: .milliseconds(100)) }
+        reporting = true
+        defer { reporting = false; reportsLoaded = true; reportedAt = Date() }
+        async let w: WhereResponse? = Self.report(["where", "--json"], before: places)
+        async let i: IntegrationsResponse? = Self.report(["integrations", "--json"], before: integrations)
+        async let d: DoctorResponse? = Self.report(["doctor", "--json"], before: doctor)
+        async let s: SourcesResponse? = Self.report(["sources", "--json"])
+        async let h = CLI.run(["help"], timeout: 20)
+        let help = await h
+        let convert = help.timedOut ? canConvert : help.stdout.range(of: #"(?m)^ *(ocluso )?convert\b"#, options: .regularExpression) != nil
+        if convert != canConvert { canConvert = convert }
+        let (newPlaces, newIntegrations, newDoctor, newSources) = await (w, i, d, s)
+        if newPlaces != places { places = newPlaces; tasks = ActivityTask.group(activity, roots: roots) }
+        if newIntegrations != integrations { integrations = newIntegrations }
+        if newDoctor != doctor { doctor = newDoctor }
+        sources = newSources?.sources ?? []
+        await CLI.loadVersions()
+        // Look for plain keys in the folders used most recently.
+        let here = knownFolders.filter { f in f.keys.contains { $0.place.exists != false } }.map(\.folder)
+        envFiles = envFiles.filter { here.contains($0.key) }
+        for f in here.filter({ !Folder.isPrivate($0) }).prefix(12) { guard await lookForEnvFiles(in: f) else { break } }
+    }
+
+    /// False if this CLI can't do it.
+    @discardableResult func lookForEnvFiles(in folder: String) async -> Bool {
+        guard FileManager.default.fileExists(atPath: Folder.full(folder)) else { return true }
+        guard let r: DotenvResponse = await Self.report(["dotenv", "--json"], in: Folder.full(folder)) else { return false }
+        if envFiles[folder] != r.files { envFiles[folder] = r.files }
+        return true
+    }
+
+    /// What doctor found, without what the app already shows: the state of each
+    /// key, and a terminal that was never connected.
+    var problems: [DoctorResponse.Check] {
+        (doctor?.checks ?? []).filter { c in c.status != "ok" && c.id != "keys" && !(c.id == "setup" && setupStatus["shell"] == "not set up") }
     }
 
     /// Reads the audit log, newest first. `nil` if it could not be read.
@@ -502,66 +680,45 @@ final class TokenStore: ObservableObject {
         guard r.ok else { return nil }
         // A month of entries takes a while to decode, so keep it off the main thread.
         return await Task.detached {
-            (try? Fmt.decoder().decode(LogResponse.self, from: Data(r.stdout.utf8))).map { AuditEntry.joined($0.entries) }
+            (r.json(LogResponse.self)).map { AuditEntry.joined($0.entries) }
         }.value
     }
 
     /// Reloads what only changes outside the app: integration, shell files, default store.
     func refreshSetup() async {
         let s = await CLI.run(["setup", "--status", "--json"])
-        if let d = try? JSONDecoder().decode([String: String].self, from: Data(s.stdout.utf8)) { setupStatus = d }
+        if let d = s.json([String: String].self) { setupStatus = d }
         let rc = await CLI.run(["scan-rc", "--json", "--no-compare"])
-        if let d = try? JSONDecoder().decode(RCResponse.self, from: Data(rc.stdout.utf8)) { rcFindings = d.findings }
+        if let d = rc.json(RCResponse.self) { rcFindings = d.findings }
         if providers.isEmpty {
             let p = await CLI.run(["providers", "--json"])
-            if let d = try? JSONDecoder().decode(ProvidersResponse.self, from: Data(p.stdout.utf8)) {
+            if let d = p.json(ProvidersResponse.self) {
                 ProviderInfo.all = d.providers
                 providers = d.providers
             }
         }
         let aws = await CLI.run(["aws-profiles", "--json"])
-        if let d = try? JSONDecoder().decode(AWSProfilesResponse.self, from: Data(aws.stdout.utf8)) { awsProfiles = d.profiles }
+        if let d = aws.json(AWSProfilesResponse.self) { awsProfiles = d.profiles }
         let b = await CLI.run(["backend", "--json"])
-        if let d = try? JSONDecoder().decode(BackendResponse.self, from: Data(b.stdout.utf8)) {
+        if let d = b.json(BackendResponse.self) {
             defaultStore = d.default == "1password" ? "1password" : "keychain"
         }
-    }
-
-    /// Everything worth a notification about `t`, such as ["expiring-3", "rotation_due"].
-    /// Taken from the facts, because `health.status` only holds the worst one.
-    /// A failed check is usually just being offline, so it is not one of them.
-    static func alerts(_ t: Token, seen: [String]) -> [String] {
-        var out: [String] = []
-        // Tied to the value, so a new value that is also invalid counts as news.
-        let invalid = "invalid" + (t.rotated_at.map { "@\(Int($0.timeIntervalSince1970))" } ?? "")
-        // While checks fail, an invalid token is still invalid as far as we know.
-        if t.last_check?.status == "invalid" || (t.last_check?.status == "error" && seen.contains(invalid)) { out.append(invalid) }
-        let warn = t.warn_days ?? 14
-        if let e = t.expires_at, let d = t.health.expires_in_days, d <= warn || e <= Date() {
-            let milestone = [1, 3, 7].first { d <= $0 }
-            out.append(e <= Date() ? "expired" : "expiring" + (milestone.map { "-\($0)" } ?? ""))
-        }
-        if let due = t.health.rotation_due, let d = t.health.rotation_in_days, d <= warn || due <= Date() {
-            out.append(due <= Date() ? "rotation_overdue" : "rotation_due")
-        }
-        return out
     }
 
     /// Notify once per change. Several at once become a single notification.
     private func notifyTransitions() {
         var seen = notified
-        var changed: [(token: Token, alert: String)] = []
+        var changed: [Token] = []
         for t in tokens {
             let before = (seen[t.name] ?? "").split(separator: "+").map(String.init)
-            let now = Self.alerts(t, seen: before)
-            if let new = now.first(where: { !before.contains($0) }) { changed.append((t, new)) }
+            let now = t.alerts(seen: before)
+            if now.contains(where: { !before.contains($0) }) { changed.append(t) }
             seen[t.name] = now.joined(separator: "+")
         }
-        if changed.count == 1, let (t, alert) = changed.first {
-            let what = alert.prefix { $0 != "-" && $0 != "@" }.replacingOccurrences(of: "_", with: " ")
-            Notifier.post(id: "health-\(t.name)", title: "\(t.name): \(what)", body: (t.health.reasons ?? []).joined(separator: "; "), token: t.name)
+        if changed.count == 1, let t = changed.first {
+            Notifier.post(id: "health-\(t.name)", title: "\(t.name): \(KeyWords.short(t))", body: KeyWords.advice(t), token: t.name)
         } else if changed.count > 1 {
-            Notifier.post(id: "health-summary", title: "\(changed.count) tokens need attention", body: changed.map(\.token.name).joined(separator: ", "))
+            Notifier.post(id: "health-summary", title: "\(changed.count) keys need you", body: changed.map(\.name).joined(separator: ", "))
         }
         for name in seen.keys where !tokens.contains(where: { $0.name == name }) { seen.removeValue(forKey: name) }
         notified = seen
@@ -573,6 +730,7 @@ final class TokenStore: ObservableObject {
     func succeeded(_ text: String) {
         let n = Notice(text: text, isError: false)
         notice = n
+        announce(text)
         Task {
             try? await Task.sleep(for: .seconds(6))
             if notice?.id == n.id { notice = nil }
@@ -580,7 +738,16 @@ final class TokenStore: ObservableObject {
     }
 
     /// Reports a failure; stays until dismissed or the next action.
-    func failed(_ text: String) { notice = Notice(text: text, isError: true) }
+    func failed(_ text: String) {
+        notice = Notice(text: text, isError: true)
+        announce(text)
+    }
+
+    /// For VoiceOver, which would not notice a line changing at the bottom.
+    private func announce(_ text: String) {
+        guard let w = NSApp.mainWindow else { return }
+        NSAccessibility.post(element: w, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
 
     func dismissNotice() { notice = nil }
 
@@ -590,15 +757,20 @@ final class TokenStore: ObservableObject {
         running += 1
         defer { running -= 1 }
         await refresh()
+        await refreshSetup()
+        await refreshReports()
     }
 
     /// Runs a CLI command and reloads. The caller reports the outcome, either
     /// in its own sheet or with `succeeded` / `failed`.
-    func perform(_ args: [String], stdin: String? = nil) async -> CLI.Result {
+    func perform(_ args: [String], stdin: String? = nil, cwd: String? = nil) async -> CLI.Result {
         running += 1
-        defer { running -= 1 }
+        let writes = !["check", "login"].contains(args.first ?? "") && !args.contains("--dry-run")
+        if writes { writing += 1 }
+        defer { running -= 1; if writes { writing -= 1 } }
+        await CLI.loadPath()
         notice = nil
-        let r = await CLI.run(args, stdin: stdin)
+        let r = await CLI.run(args, stdin: stdin, cwd: cwd)
         await refresh()
         return r
     }
@@ -606,8 +778,9 @@ final class TokenStore: ObservableObject {
     /// Checks one token, or all of them. `check` exits 1-3 both for health
     /// levels and for real failures, so only its JSON says which one it was.
     func runCheck(_ name: String? = nil) async -> (response: CheckResponse?, error: String) {
-        let r = await perform(["check"] + [name].compactMap { $0 } + ["--json"])
-        if let resp = try? Fmt.decoder().decode(CheckResponse.self, from: Data(r.stdout.utf8)) { return (resp, "") }
+        // All of them by name: without names, keys that make 1Password ask are skipped.
+        let r = await perform(["check"] + (name.map { [$0] } ?? tokens.map(\.name)) + ["--json"])
+        if let resp = r.json(CheckResponse.self) { return (resp, "") }
         return (nil, r.message)
     }
 
@@ -631,8 +804,9 @@ final class TokenStore: ObservableObject {
     /// Touch ID, Apple Watch or the login password. False if the user cancels.
     static func authenticate(_ reason: String) async -> Bool {
         let c = LAContext()
-        // Without a login password there is nothing to ask for.
-        guard c.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return true }
+        var why: NSError?
+        // Only without a login password is there nothing to ask for.
+        guard c.canEvaluatePolicy(.deviceOwnerAuthentication, error: &why) else { return why?.code == LAError.passcodeNotSet.rawValue }
         return (try? await c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 
@@ -659,7 +833,7 @@ final class TokenStore: ObservableObject {
     /// Clears the clipboard on time, or stops early once something else is copied.
     private func watchClipboard(_ hold: ClipboardHold) async {
         // Keep App Nap from delaying the clear while the app is in the background.
-        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Clearing a token from the clipboard")
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Clearing a key from the clipboard")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         while clipboard == hold {
             if hold.until <= Date() { return clearClipboard() }
@@ -675,7 +849,7 @@ enum Notifier {
     static func requestAuthorization() {
         guard available else { return }
         UNUserNotificationCenter.current().setNotificationCategories([
-            UNNotificationCategory(identifier: "token", actions: [UNNotificationAction(identifier: "rotate", title: "Rotate…", options: .foreground)], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "token", actions: [UNNotificationAction(identifier: "rotate", title: "Replace…", options: .foreground)], intentIdentifiers: []),
         ])
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
@@ -706,6 +880,8 @@ struct ClipboardHold: Equatable {
 @MainActor
 enum Clipboard {
     static let seconds = 30
+    static let board = NSPasteboard.general
+    private(set) static var helper: Process?
     struct Failure: Error { let message: String }
 
     static var opPath: String? {
@@ -732,25 +908,35 @@ enum Clipboard {
         // Mark first, so the agent guard is never behind the clipboard.
         let until = Date().addingTimeInterval(Double(seconds))
         writeMarker(name: name, until: until)
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(value, forType: .string)
-        // Ask clipboard managers not to record it.
-        pb.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        pb.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        guard write(value) else { return .failure(Failure(message: "The clipboard could not be written.")) }
+        let count = board.changeCount
+        value = ""
+        return .success(ClipboardHold(name: name, until: until, changeCount: count))
+    }
+
+    static func write(_ value: String) -> Bool {
+        // In one go, so that nobody sees the value without the marks that ask
+        // clipboard managers not to record it. And only on this Mac: Universal
+        // Clipboard would send it to every device nearby.
+        let item = NSPasteboardItem()
+        item.setString(value, forType: .string)
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        board.prepareForNewContents(with: .currentHostOnly)
+        guard board.writeObjects([item]) else { return false }
+        helper?.terminate() // of an earlier copy: it would clear the same key too early
         // The helper gets only a digest, to recognise the value by.
         let digest = SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
-        CLI.spawn(["_clipclear", "\(seconds)s"], stdin: digest + "\n")
-        value = ""
-        return .success(ClipboardHold(name: name, until: until, changeCount: pb.changeCount))
+        helper = CLI.spawn(["_clipclear", "\(seconds)s"], stdin: digest + "\n")
+        return true
     }
 
     /// Whether nothing else has been copied since.
-    static func holds(_ hold: ClipboardHold) -> Bool { NSPasteboard.general.changeCount == hold.changeCount }
+    static func holds(_ hold: ClipboardHold) -> Bool { board.changeCount == hold.changeCount }
 
     static func clear(_ hold: ClipboardHold) {
         guard holds(hold) else { return }
-        NSPasteboard.general.clearContents()
+        board.clearContents()
         try? FileManager.default.removeItem(atPath: markerPath)
     }
 

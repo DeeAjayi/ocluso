@@ -38,10 +38,13 @@ func Sync(dir, bin string, cmds []string) (added, removed []string, err error) {
 		p := filepath.Join(dir, c)
 		content := Script(bin, c)
 		old, rerr := os.ReadFile(p)
-		if rerr == nil && string(old) == content {
+		if rerr == nil && string(old) == content && executable(p) {
 			continue
 		}
 		if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+			return added, removed, err
+		}
+		if err := os.Chmod(p, 0o755); err != nil { // WriteFile keeps an existing file's mode
 			return added, removed, err
 		}
 		if rerr != nil {
@@ -72,4 +75,26 @@ func List(dir string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func executable(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0
+}
+
+// Target returns the ocluso that cmd's shim starts, or "" if there is no
+// working shim for cmd in dir.
+func Target(dir, cmd string) string {
+	p := filepath.Join(dir, cmd)
+	b, err := os.ReadFile(p)
+	if err != nil || !executable(p) {
+		return ""
+	}
+	_, rest, _ := strings.Cut(string(b), "\nif [ -x '")
+	bin, _, _ := strings.Cut(rest, "' ]; then exec ")
+	bin = strings.ReplaceAll(bin, `'\''`, "'")
+	if string(b) != Script(bin, cmd) {
+		return ""
+	}
+	return bin
 }

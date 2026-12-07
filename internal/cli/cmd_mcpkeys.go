@@ -16,6 +16,9 @@ import (
 
 	"github.com/DeeAjayi/ocluso/internal/audit"
 	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/dotenv"
+	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/project"
 	"github.com/DeeAjayi/ocluso/internal/rcscan"
 	"github.com/DeeAjayi/ocluso/internal/runner"
 	"github.com/DeeAjayi/ocluso/internal/setup"
@@ -75,6 +78,12 @@ func (a *App) cmdMCPKeys(in []string) error {
 	if err != nil {
 		return err
 	}
+	st := &mcpStore{}
+	if move && !a.Agent { // reads the stored values, to compare
+		if st, err = a.newMCPStore(); err != nil {
+			return err
+		}
+	}
 	byFile := map[string][]setup.MCPServer{}
 	views := []*mcpKeyView{}
 	viewOf := map[string][]*mcpKeyView{}
@@ -94,9 +103,9 @@ func (a *App) cmdMCPKeys(in []string) error {
 			v := &mcpKeyView{File: f, Server: s.Name, Action: "move", Reason: s.Reason, InGit: rcscan.InGitRepo(f)}
 			for _, k := range s.Keys {
 				v.Keys = append(v.Keys, k.Name)
-				if t, at := f0.Retired(k.Value); t != nil && s.Reason == "" {
-					s.Reason = fmt.Sprintf("holds an old value of %s, replaced on %s. Put the right key in the file, then move it", t.Name, at.Local().Format("2 Jan 2006"))
-				}
+			}
+			if s.Reason == "" {
+				s.Reason = st.refuse(f0, s)
 			}
 			v.Reason = s.Reason
 			if s.Reason != "" {
@@ -135,10 +144,6 @@ func (a *App) cmdMCPKeys(in []string) error {
 		}
 	}
 	bin, err := selfPath()
-	if err != nil {
-		return err
-	}
-	st, err := a.newMCPStore()
 	if err != nil {
 		return err
 	}
@@ -201,8 +206,24 @@ func (a *App) printMCPKeys(views []*mcpKeyView, unread []string) {
 
 // mcpStore finds or creates a stored token for each value.
 type mcpStore struct {
-	a     *App
-	names map[string]string // value -> token name
+	a      *App
+	kr     *keyring.Router
+	names  map[string]string // value -> token name
+	denied map[string]string // value -> name of a token agents may not use
+}
+
+// refuse says why a server's keys should stay where they are.
+func (s *mcpStore) refuse(f *store.File, srv setup.MCPServer) string {
+	for _, k := range srv.Keys {
+		if t, at := f.Retired(k.Value); t != nil {
+			return fmt.Sprintf("holds an old value of %s, replaced on %s. Put the right key in the file, then move it", t.Name, at.Local().Format("2 Jan 2006"))
+		}
+		// A second copy would get round the choice the user made.
+		if n := s.denied[k.Value]; n != "" && s.names[k.Value] == "" {
+			return fmt.Sprintf("holds the same key as %s, which you made off-limits to AI agents. Give this server a key of its own", n)
+		}
+	}
+	return ""
 }
 
 func (a *App) newMCPStore() (*mcpStore, error) {
@@ -214,13 +235,15 @@ func (a *App) newMCPStore() (*mcpStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &mcpStore{a: a, names: map[string]string{}}
+	s := &mcpStore{a: a, kr: kr, names: map[string]string{}, denied: map[string]string{}}
 	for _, t := range f.Tokens {
-		// An off-limits token would not be given to an app's server.
-		if t.AWSProfile != "" || t.AgentDenied {
+		if t.AWSProfile != "" {
 			continue
 		}
-		if v, err := kr.Get(t.Name); err == nil && v != "" {
+		// An off-limits token would not be given to an app's server.
+		if v, err := kr.Get(t.Name); err == nil && v != "" && t.AgentDenied {
+			s.denied[v] = t.Name
+		} else if err == nil && v != "" {
 			s.names[v] = t.Name
 		}
 	}
@@ -252,7 +275,7 @@ func (s *mcpStore) put(server string, k setup.MCPKey) (string, error) {
 	}
 	for _, name := range cands {
 		t := &store.Token{Name: name, Env: []string{store.DefaultEnvName(name)}, CreatedAt: s.a.Now().UTC()}
-		if len(name) > 100 || f.Get(name) != nil || f.ByEnv(name) != nil || f.Conflict(t) != nil {
+		if len(name) > 100 || f.Get(name) != nil || f.ByEnv(name) != nil || f.Conflict(t) != nil || orphan(s.kr, name, k.Value) {
 			continue
 		}
 		if _, _, err := s.a.storeNewToken(t, k.Value, "", true, "cli"); err != nil {
@@ -278,7 +301,15 @@ func (a *App) moveMCPFile(file, bin string, servers []setup.MCPServer, st *mcpSt
 	// The app may start servers with another HOME or without this shell's settings.
 	launch := []string{"mcp-run", "--home=" + config.Dir(), "--"}
 	used := map[string]string{}
+	f, err := a.load()
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range servers {
+		// Moving approves the server, so it must not bring requests of its own.
+		if l, refers := s.Refers(string(b)); refers && (len(l.Argv) == 0 || !allowedMCP(f, l.Argv, l.Env)) {
+			return nil, fmt.Errorf("%s already asks for tokens you have stored, and you haven't approved that. Read its entry; if it is yours, take the {{ocluso:…}} parts out and try again", displayName(s.Name))
+		}
 		for _, k := range s.Keys {
 			used[k.Value] = "x"
 		}
@@ -297,7 +328,7 @@ func (a *App) moveMCPFile(file, bin string, servers []setup.MCPServer, st *mcpSt
 	if err != nil {
 		return nil, err
 	}
-	if err := a.recordMCP(setup.Launches(out)); err != nil {
+	if err := a.recordMCP(setup.Launches(out, servers...)); err != nil {
 		return nil, err
 	}
 	return used, rcscan.ReplaceFile(real, string(b), out)
@@ -307,7 +338,11 @@ func (a *App) moveMCPFile(file, bin string, servers []setup.MCPServer, st *mcpSt
 // could ask it to put a key into any command.
 func (a *App) recordMCP(ls []store.MCPLaunch) error {
 	return a.update(func(f *store.File) error {
+		for i := range f.Settings.MCP { // older versions kept the arguments as they were
+			f.Settings.MCP[i] = sealLaunch(f, f.Settings.MCP[i])
+		}
 		for _, l := range ls {
+			l = sealLaunch(f, l)
 			known := false
 			for _, o := range f.Settings.MCP {
 				known = known || fmt.Sprint(o) == fmt.Sprint(l)
@@ -318,6 +353,28 @@ func (a *App) recordMCP(ls []store.MCPLaunch) error {
 		}
 		return nil
 	})
+}
+
+// sealLaunch hides the arguments that are only compared. Those with a
+// placeholder, or a ${variable} the app fills in, must stay readable.
+func sealLaunch(f *store.File, l store.MCPLaunch) store.MCPLaunch {
+	out := store.MCPLaunch{Env: l.Env}
+	for i, s := range l.Argv {
+		if i > 0 && !store.Sealed(s) && !strings.Contains(s, "${") && !setup.PlaceholderRe.MatchString(s) {
+			s = f.Seal(s)
+		}
+		out.Argv = append(out.Argv, s)
+	}
+	return out
+}
+
+// mcpLogged is how a server start appears in the log: the program, and a mark
+// that tells its servers apart without showing the arguments.
+func mcpLogged(f *store.File, argv []string) string {
+	if len(argv) == 0 || f.Settings.PrintKey == "" {
+		return strings.Join(argv[:min(1, len(argv))], "")
+	}
+	return argv[0] + " #" + f.Seal(strings.Join(argv, "\x00"))[len("sealed:"):][:8]
 }
 
 // approveMCP accepts servers whose settings the user changed by hand.
@@ -362,6 +419,9 @@ func placeholders(l store.MCPLaunch) []string {
 // allowedMCP reports whether this start matches a recorded server.
 func allowedMCP(f *store.File, argv []string, env map[string]string) bool {
 	same := func(tmpl, got string) bool {
+		if store.Sealed(tmpl) {
+			return tmpl == f.Seal(got)
+		}
 		if !strings.Contains(tmpl, "${") {
 			return tmpl == got
 		}
@@ -398,6 +458,12 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 	if err != nil || len(p.after) == 0 {
 		return exitUsage, usagef("usage: ocluso mcp-run -- COMMAND [ARGS...] (written by `ocluso mcp-keys move`)")
 	}
+	// The user approved this server by name, and the app that starts it may be
+	// an agent: as before, only an explicit marker makes it count as one.
+	a.parent = nil
+	if a.byParent {
+		a.Agent, a.AgentName = false, ""
+	}
 	environ := os.Environ() // what the server gets, before the changes below
 	if h := p.str("home"); h != "" {
 		os.Setenv("OCLUSO_HOME", h)
@@ -406,6 +472,8 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 		}
 		audit.SetPath(filepath.Join(config.Dir(), "audit.log"))
 	}
+	// Apps may start servers with a PATH that lacks the secret managers' tools.
+	a.toolDirs = []string{filepath.Join(config.Home(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/snap/bin"}
 	// Apps may start servers with almost no environment; secret-tool needs the bus.
 	if run := fmt.Sprintf("/run/user/%d", os.Getuid()); runtime.GOOS == "linux" && os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
 		if _, err := os.Stat(run + "/bus"); err == nil {
@@ -429,18 +497,22 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 	}
 	names := keys(set)
 	values := map[string]string{}
+	logged := argv[0]
 	if len(names) > 0 {
 		f, err := a.load()
 		if err != nil {
 			return exitErr, err
 		}
+		logged = mcpLogged(f, argv)
 		if !allowedMCP(f, argv, keyed) {
-			a.audit(audit.Entry{Event: "denied", Via: "mcp-server", Tokens: names, Command: strings.Join(argv, " "), Result: "not an approved MCP server"})
+			a.audit(audit.Entry{Event: "denied", Via: "mcp-server", Tokens: names, Command: logged, Result: "not an approved MCP server"})
 			return exitErr, errors.New("this is not an MCP server you approved, or its settings changed. Review it yourself with: ocluso mcp-keys approve")
 		}
 		for _, n := range names {
 			if t := f.Get(n); t == nil || t.AWSProfile != "" {
 				return exitErr, fmt.Errorf("this MCP server needs the token %s, which is not stored; add it: ocluso add %s", n, n)
+			} else if wantsStandIn(t) {
+				return exitErr, fmt.Errorf("this MCP server needs the real %s, but that key is only used through a stand-in here. Give the server its own key, or allow it: ocluso edit %s --no-stand-in", n, n)
 			}
 		}
 		r, err := a.resolveTokens(f, names, nil, true, "")
@@ -460,7 +532,7 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 	if err != nil {
 		return 127, err
 	}
-	a.audit(audit.Entry{Event: "access", Via: "mcp-server", Tokens: names, Command: strings.Join(argv, " ")})
+	a.audit(audit.Entry{Event: "access", Via: "mcp-server", Tokens: names, Command: logged})
 	for i := range argv {
 		argv[i] = fill(argv[i])
 	}
@@ -473,6 +545,28 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 		err = syscall.Exec("/bin/sh", append([]string{"sh", bin}, argv[1:]...), env)
 	}
 	return exitErr, err
+}
+
+// noteConverted lists the .env files that only work with ocluso, while the
+// keys can still be put back.
+func (a *App) noteConverted() {
+	tr, err := project.LoadTrust(config.TrustedProjects())
+	if err != nil {
+		return
+	}
+	var files []string
+	for p := range tr.EnvFiles {
+		if refs, err := dotenv.Refs(p); err == nil && len(refs) > 0 {
+			files = append(files, printable(tilde(p)))
+		}
+	}
+	sort.Strings(files)
+	if len(files) > 0 {
+		a.printf("These files hold ocluso://NAME instead of keys, and their apps need ocluso:\n  %s\n", strings.Join(files, "\n  "))
+	}
+	if f, err := a.load(); err == nil && len(f.Tokens) > 0 {
+		a.printf("Deleting ocluso? First put back what you need with: ocluso copy NAME\nKeep %s, or the list of key names is gone and ocluso can't find their values again.\n", tilde(config.Dir()))
+	}
 }
 
 // noteWrappedMCP warns that some servers still start through ocluso.

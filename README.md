@@ -1,10 +1,10 @@
 # ocluso
 
-Keep API tokens in the OS keychain. You and your AI coding agents can **use** them;
-nobody **reads** them.
+Keeps your API keys out of files, chats and logs. Commands and AI coding agents can still use
+them, and you always know which ones work.
 
-- Values live only in the macOS Keychain (Linux: Secret Service) or, if you choose,
-  **1Password** (Touch ID-gated). Metadata (names, dates, policy) is in
+- Values live in the macOS Keychain (Linux: Secret Service), in **1Password**, or where your team
+  already keeps them: Vault, AWS, Google Cloud, Azure, Bitwarden, Doppler or Infisical. Metadata (names, dates, policy) is in
   `~/.config/ocluso/tokens.json` and never contains a value.
 - `tofu plan`, `gh pr list` etc. receive the tokens they need, in any terminal and in any
   agent session. Tokens are never exported into your shell.
@@ -14,15 +14,19 @@ nobody **reads** them.
 - Shows expiry (read from GitHub, GitLab and JWTs), rotation policy, and validity checks,
   with cron-friendly exit codes.
 - Claude Code, Codex and Cursor pick it up automatically. Obvious attempts to read a value
-  fail with a pointer to the right command.
+  fail with a pointer to the right command. This is a strong seatbelt, not a wall: a determined
+  program running as you can still reach the keychain ([threat model](docs/THREAT_MODEL.md)).
 - Includes a macOS menu-bar app.
 
 ## Install
 
 ```bash
 brew install deeajayi/tap/ocluso     # macOS and Linux
-ocluso start
+ocluso                               # shows a plan, asks once, sets everything up
 ```
+
+Only curious? `ocluso report` lists the keys any program could read right now. It changes nothing.
+Companies can collect [numbers only](docs/COMPANIES.md) with `ocluso report --summary`.
 
 On Linux, also install `secret-tool` (`apt install libsecret-tools`). Binaries are attached to
 each [GitHub release](https://github.com/DeeAjayi/ocluso/releases).
@@ -35,8 +39,12 @@ git clone https://github.com/DeeAjayi/ocluso && cd ocluso
 ./install.sh            # CLI → ~/.local/bin/ocluso, app → ~/Applications/Ocluso.app
 ```
 
-Use `./install.sh --no-gui` for the CLI only. Uninstall: `ocluso teardown`, then `brew uninstall ocluso`, or delete
-`~/.local/bin/ocluso`, `~/Applications/Ocluso.app` and `~/.config/ocluso`.
+Use `./install.sh --no-gui` for the CLI only.
+
+**Uninstall.** Run `ocluso teardown`. It lists the `.env` files and MCP servers that rely on ocluso; put back the
+keys you still need with `ocluso copy NAME`. Then `brew uninstall ocluso`, or delete `~/.local/bin/ocluso` and
+`~/Applications/Ocluso.app`. `~/.config/ocluso` holds the list of your key names: without it, ocluso can't find their values in
+the keychain again, so delete it last.
 
 ### Coming from tokenward
 
@@ -54,13 +62,16 @@ Rename any `.tokenward.toml` to `.ocluso.toml` and run `ocluso trust` in that re
 ## Quick start
 
 ```bash
-ocluso start
+cd my-project && ocluso
 ```
 
-It finds the API keys exported in your shell files, stores them in the keychain, links each one
-to the programs that use it, connects your shell and coding agents, checks the keys with their
-providers and takes the lines out. It shows the plan first. Anything unclear (a key set twice,
-inside a function, or with no known program) is left where it is. `--dry-run` only previews.
+It finds the keys in your shell files, this folder's `.env` and your MCP settings, stores them,
+connects your shell and coding agents, checks the keys with their providers and takes them out of
+the files. You see the whole plan first and answer one question (plus one if it can't tell which
+programs use a key). Anything unclear (a key set twice,
+inside a function, in a file git tracks, or needed by another program's settings) is left where it
+is and listed at the end. Run it again any time: it only does what is left. `ocluso start --dry-run`
+only previews.
 
 Or step by step:
 
@@ -87,7 +98,10 @@ ocluso check                              # online: tests each token, records re
 | `add NAME` | Store a value: hidden prompt, piped stdin, `--from-env[=VAR]`, or `--from-rc FILE:LINE` (a line `scan-rc` reported). Options: `--env VAR`, `--provider`, `--for cmd,…`, `--expires DATE\|30d`, `--rotate-every 90d`, `--warn 14d`, `--no-agents`, `--check-cmd`, `--check-url`/`--check-header`, `--with OTHER`, `--api-url` |
 | `edit NAME` | Change metadata (same options, plus `--agents`, `--clear-check`) |
 | `add NAME --aws-profile P` / `login NAME` | Stand for an AWS profile (SSO, assumed role…): each use gets temporary credentials through the `aws` CLI, and nothing is stored. `login` signs in again |
+| `add NAME --from REF` / `sources` | Use a key kept in another secret manager (1Password, Vault, AWS, Google, Azure, Bitwarden, Doppler, Infisical). Ocluso keeps only the reference. `sources` lists them with an example |
 | `import [FILE…] [--only NAME,…]` | Copy credentials from `.env`, `.npmrc` or `~/.aws/credentials` into the store. The files are not changed. Humans only |
+| `convert [FILE…]` | Move the keys in `.env` into ocluso; the file keeps `VAR=ocluso://NAME`. `--example` writes `.env.example`. Humans only. See [below](#keys-in-env-files) |
+| `dotenv [FILE…] [--json]` | Which keys the env files here refer to, and which are still plain text |
 | `providers` | List the services ocluso can check tokens against |
 | `rotate NAME --auto` | GitLab only: GitLab replaces the token itself and revokes the old value at once |
 | `rotate NAME [--check]` | Replace the value and record the rotation date. With `--check`, a rejected value is not stored |
@@ -97,13 +111,18 @@ ocluso check                              # online: tests each token, records re
 | `run [-t NAME]… -- CMD` | Run with tokens in the child's environment; output masked |
 | `copy NAME` | Clipboard, auto-cleared after 30s. Humans only |
 | `project init NAME…` / `project check` | `.ocluso.toml`: per-repo token names, safe to commit. `--agents-md` also adds a section to the repo's AGENTS.md |
-| `trust [DIR] [--yes]` / `untrust [DIR]` / `trust --list` | Approve a repo's `.ocluso.toml` on this machine. Nothing it declares is injected before that. Humans only |
+| `trust [DIR\|FILE] [--yes]` / `untrust [DIR\|FILE]` / `trust --list` | Approve a repo's `.ocluso.toml` and the references in its `.env` on this machine. Nothing they ask for is injected before that. Humans only |
 | `shims [list\|sync\|add CMD\|rm CMD]` | Commands that get tokens automatically |
 | `setup` / `teardown` | Integrate shell + agents / undo everything. Both list the files they would change and ask first; `--diff` (or `d` at the prompt) shows every changed line, `--dry-run` only previews |
 | `scan-rc` | Report tokens exported in shell rc files (never edits them) |
 | `cleanup [FILE:LINE…] [--dry-run] [--yes] [--json]` | Remove shell-file lines and history entries whose value ocluso already stores. Asks first. Humans only |
+| `integrations [--json]` | Which tools and MCP servers are connected, and which are missing |
+| `where [NAME…] [--json]` | Which folders use each token |
 | `guard -- 'CMD'` | Would the agent guard block this? |
 | `log [NAME] [--since 24h] [--agents] [--event E] [-f] [--json]` | Audit trail: who used which token, when, for what |
+| `doctor [--json]` | Is everything working, and if not, what to type |
+| `commit-check [--install\|--remove] [--json]` | Look for keys in the staged changes, or before every commit in this repository |
+| `completion zsh\|bash\|fish` | Tab completion |
 | `mcp` | MCP server for agents |
 
 ### Cleaning up after an import
@@ -134,6 +153,98 @@ ocluso cleanup ~/.zshrc:19        # just this line
 Programs that relied on the export stop getting it. Bind them first with
 `ocluso edit NAME --for COMMAND`. Then rotate the value, because it was in plain text.
 
+### Keys in .env files
+
+```bash
+cd my-app
+ocluso convert          # shows the plan, asks once
+npm run dev             # works as before, with the real keys
+```
+
+`convert` stores each key and leaves a reference in its place, so the file is safe to show to
+an AI agent:
+
+```bash
+PORT=3000
+STRIPE_KEY=ocluso://MY_APP_STRIPE_KEY
+```
+
+- **Only the values change.** Comments, quotes, order, line endings and permissions stay. A
+  value is replaced after its stored copy was read back, in one step, and no plain copy is kept.
+- A key ocluso already has is reused. A new one is named after its folder, so a key that came
+  with a cloned project never becomes "your" `OPENAI_API_KEY` elsewhere. An empty or placeholder
+  line uses your stored key of that name, or asks you for one.
+- Ordinary settings stay. So does anything programs read differently (`$`, `\`, `#`, several
+  lines, set twice), and ordinary values like `postgres`, which would be hidden all over a
+  program's output. The plan gives each reason. Choose such variables yourself with `--only VAR`.
+- **A variable that `.env.test` or another mode file sets too stays**, and so do AWS keys. In the
+  environment they would win over those files, and over your AWS profile, for everything `npm`
+  starts. If such a file appears later, the shim stops setting that variable; `ocluso run` still does.
+- The plan warns about things in the folder that read `.env` themselves (a Makefile, direnv,
+  Compose, scripts that source it) and would get the reference as if it were the key.
+- `--dry-run` only shows the plan. `--yes` doesn't ask, leaves out what the plan warns about, and
+  gives no stored key to an empty line, unless `--only` names the variable. To go back: `ocluso copy NAME` and paste
+  it over the reference.
+- `ocluso convert --example` writes `.env.example` with names and references but no values, for
+  teammates.
+
+**Starting the app.** `ocluso run -- COMMAND` fills in the references. `convert` also adds the
+project's own runner (npm, pnpm, yarn, bun, uv, poetry or docker) when that is clear, as
+`ocluso shims add npm` does, so you can leave out the prefix. `--no-shim` skips that.
+
+- ocluso reads `.env`, then `.env.local`, in the current folder, or else at the top of the git
+  repository. The later file wins. `--env-file FILE` (repeatable) names other files instead, and
+  `--no-project` reads none.
+- Only references are filled in. Everything else is left to your app's own loader, which
+  leaves variables alone that are already set: checked with node's dotenv, `node --env-file`,
+  Next.js, Vite, python-dotenv and Docker Compose's `${VAR}`.
+- `-t`, `-e` and `ocluso use` win over the file. Without the prefix, a variable you set yourself
+  wins too: `STRIPE_KEY=test npm test`.
+- Without the prefix, installing packages (`npm install`, `yarn add`, `uv sync`, `docker build`…)
+  gets no keys: it runs code from every dependency. If one is needed there, use `ocluso run`.
+- In a monorepo, `ocluso shims add node` gives each package the keys of its own `.env`.
+- If a key is missing, `ocluso run` says which and doesn't start the command.
+
+**A program started without ocluso gets the text `ocluso://MY_APP_STRIPE_KEY`.** So do programs that
+read only the file: `dotenv` with `override: true`, python's `dotenv_values()`, and Docker's
+`env_file:`. For Compose, list the keys under `environment:` as `- STRIPE_KEY`.
+
+**The file is a request**, like `.ocluso.toml` below. `convert` approves the file it wrote.
+References that came with a repository do nothing until you run `ocluso trust`, which shows
+them, and a file that later points at another key must be approved again.
+
+### Keys your team keeps in a secret manager
+
+A project can say where each key is kept. The address is safe to commit:
+
+```bash
+# .env or .env.example, in the form 1Password's own `op run` uses
+STRIPE_KEY="op://Engineering/Stripe/test key"
+```
+
+```toml
+# or .ocluso.toml
+[from]
+STRIPE_KEY = "op://Engineering/Stripe/test key"
+```
+
+Every manager in `ocluso sources` works. To set a project up, one person runs
+`ocluso convert --example --vault Engineering`, which finds the keys in that 1Password vault and
+writes their addresses into `.env.example`. `ocluso convert --vault Engineering` does the same for
+your `.env`; a value that differs from the vault's is kept.
+
+Everybody else runs `ocluso trust` once. It lists every address in full and asks, with no as the
+default. Nothing is read from a manager before that.
+
+- A key you already have under that name is used instead of the address.
+- The others become entries in your ocluso that are read with your own sign-in. If the manager
+  isn't installed or you are signed out, nothing is changed and it says what to do first.
+- If a later commit changes an address, nothing is injected until you approve the new one, shown
+  next to the old. A project can't change the key another project gets.
+- An address in a vault of your own (`op://Private/…`) gets a warning and can't be approved
+  with `--yes`. Addresses may not choose an account, contain variables, or number more than 50.
+- `ocluso untrust` says which entries came from the project. They stay until you remove them.
+
 ### A different token in one repo
 
 ```bash
@@ -159,7 +270,31 @@ ocluso mcp-keys move [SERVER…]  # store the keys; quit the app first
 The file then holds a placeholder, `{{ocluso:API_KEY}}`, and the server starts through
 `ocluso mcp-run`, which fills it in and becomes the server. Remote servers are only listed,
 because the app sends that key itself. `mcp-run` starts only servers recorded by `move`; if you
-edit one by hand, run `ocluso mcp-keys approve`. Codex's `config.toml` isn't covered.
+edit one by hand, run `ocluso mcp-keys approve`. Codex's `config.toml` isn't covered by `mcp-keys`.
+
+### What is connected, and what is missing?
+
+```bash
+ocluso integrations      # tools and MCP servers: added, partly added, missing
+```
+
+It lists your shell, Claude Code, Codex and Cursor (which `ocluso setup` connects) and Claude
+Desktop, Gemini CLI, Windsurf and VS Code (it shows what to add yourself). Then every MCP server:
+protected, key in plain text, needs a look, or no key found, each with its fix. "Protected" means
+the server starts through ocluso, you approved it, its tokens are stored and nothing else in its
+entry looks like a key. Anything unclear is "needs a look". It reads the apps' own settings, Codex's
+`config.toml` included, and files such as `.mcp.json` in project folders that ocluso or Claude Code
+has been used in. It changes nothing.
+
+### Where is a key used?
+
+```bash
+ocluso where [NAME…]     # folders, commands, last use, how often
+```
+
+This comes from the audit log, approved `.ocluso.toml` files, `ocluso use` and approved MCP
+servers. Worktrees count as their main repository, and folders that are gone are marked. `rm` and
+`rotate` also name the folders.
 
 ### Has an AI agent already seen a key?
 
@@ -172,6 +307,40 @@ searches them for your stored keys, without showing any, and says which agent sa
 when. A key found there was most likely sent to the AI provider too, so replace it. "Not found"
 is no proof: deleted conversations, other machines and scrambled values can't be checked. The
 audit log also notes when a key was hidden from a command's output.
+
+### Is everything working?
+
+```bash
+ocluso doctor
+```
+
+It checks your PATH, the linked commands, setup, the keychain, expired keys, plain copies of a key in
+this terminal and leftovers, and gives the fix to type for each problem. It is offline, changes
+nothing and never triggers a Touch ID prompt. Exit code 0, 1 or 2 for ok, warning or failure; `--json` for scripts.
+
+### Stop a key from being committed
+
+```bash
+ocluso commit-check --install    # in a repository: check every commit (undo: --remove)
+ocluso commit-check              # check what is staged now
+```
+
+The check looks at the lines a commit would add, for your stored keys (also base64 and URL-encoded)
+and for the key formats of about 35 services, such as GitHub, OpenAI, AWS and Stripe. It prints the file, the line and
+the key's name, never the value.
+
+- Your own pre-commit hook keeps working, and `--remove` restores it byte for byte. Hooks run by
+  husky, the pre-commit framework or lefthook, and hooks that aren't shell scripts, are left alone:
+  you get the lines to add.
+- Obvious placeholders are skipped. If a line only looks like a key, put `ocluso:allow` in a comment on it.
+- Keys in 1Password are not compared, because each commit would ask for Touch ID. Neither are short or ordinary values.
+- If ocluso is deleted or can't run, commits go through. So do `git commit --no-verify` and programs that
+  skip hooks, so this catches accidents, not intent.
+
+### Tab completion
+
+Add `eval "$(ocluso completion zsh)"` to `~/.zshrc` after `compinit`, or `eval "$(ocluso completion bash)"` to
+`~/.bashrc`. For fish: `ocluso completion fish > ~/.config/fish/completions/ocluso.fish`.
 
 ### Old keys
 
@@ -224,6 +393,77 @@ ocluso backend                                 # where each token lives
   `ocluso migrate --to keychain`. The guard also blocks agents from reading values via
   `op read`, `op item get --reveal`, `op inject` and `op run --no-masking`.
 
+### Keys kept in another secret manager
+
+If a key already lives in Vault, AWS or another manager, leave it there. Ocluso keeps only a
+reference and asks that manager's own command-line tool for the value each time a command needs
+it, with your own sign-in. Nothing is copied or cached.
+
+```bash
+ocluso sources                                                # the managers, with an example each
+ocluso add GITHUB_TOKEN --from 'vault://secret/github#token' --for gh
+ocluso edit OPENAI_API_KEY --from 'op://Private/OpenAI/key'   # move a stored key there
+ocluso migrate --to keychain GITHUB_TOKEN                     # copy it into the keychain after all
+```
+
+| Manager | Reference | Read with |
+|---|---|---|
+| 1Password | `op://vault/item/[section/]field` | `op read` |
+| HashiCorp Vault, OpenBao | `vault://mount/path#field` (KV v1 and v2) | `vault kv get`, `bao kv get` |
+| AWS Secrets Manager | `aws-sm://name-or-arn#field?region=…&profile=…` | `aws secretsmanager get-secret-value` |
+| AWS Parameter Store | `aws-ssm://path/name?region=…&profile=…` | `aws ssm get-parameter` |
+| Google Secret Manager | `gcp-sm://project/secret[/version]` | `gcloud secrets versions access` |
+| Azure Key Vault | `azure-kv://vault/secret[/version]` | `az keyvault secret show` |
+| Bitwarden | `bw://item/field` (`password`, `username`, `notes` or a custom field) | `bw get item` |
+| Doppler | `doppler://project/config/NAME` | `doppler secrets get` |
+| Infisical | `infisical://project-id/env/[folder/]NAME` | `infisical secrets-manager secrets get` |
+
+- **1Password, the short way:** in the app, open the item and choose **⋮ > Copy Private Link**,
+  then `ocluso add STRIPE_KEY --from 'https://start.1password.com/open/i?…'`. `op://VAULT/ITEM`
+  works too. Ocluso picks the field if it is clear and otherwise asks (or takes `--field LABEL`).
+  It keeps the item's IDs, so renaming it changes nothing. Share links can't be read by the
+  1Password CLI. Add `?account=acme.1password.com` to a reference to choose the account; that
+  part is ocluso's own, so `op run` doesn't know it.
+- Put the reference in quotes. `#field` picks one field of a JSON secret (AWS, Google, Azure).
+  For AWS, add `profile=` so that the same account is always used.
+- Ocluso never signs you in. If you are signed out, `run` stops before the command starts and says
+  what to type; a shim warns and runs the command without the key. A tool that does not answer is
+  stopped after 30 seconds (1Password: 60).
+- To replace a key, change it in the manager, then run `ocluso rotate NAME --check`.
+- Background work (the app's regular checks, cron, `seen`, MCP `check_tokens` without names) does
+  not read these keys, nor those in the 1Password store, so nothing asks for Touch ID out of the
+  blue. Run `ocluso check` in a terminal, or `ocluso check NAME`, to check them.
+- The tool runs in your home folder, sees only its own settings and no other keys, and is never
+  one of ocluso's shims. Values must be a single line.
+- This differs from the 1Password *store* above, where ocluso creates and updates its own items.
+
+### Programs that never get the real key
+
+For OpenAI, Anthropic, Gemini and Groq keys:
+
+```bash
+ocluso run --stand-in -t OPENAI_API_KEY -- python app.py
+ocluso edit OPENAI_API_KEY --stand-in      # always, also through shims (undo: --no-stand-in)
+```
+
+The program gets a random stand-in as its key, and the provider's base-URL variable
+(`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`, `GROQ_BASE_URL`) points to
+ocluso on 127.0.0.1. Ocluso puts in the real key and passes the request on to that provider,
+nowhere else. Streaming, large files and WebSockets work. There is no certificate to install.
+
+- **What it does:** the program, its libraries and its logs can't keep or leak the key. When the
+  command ends, the stand-in is worthless.
+- **What it doesn't:** while it runs, the program can still use the key, spend money and do
+  whatever the key allows, such as creating other keys with an admin key. And an AI agent with a
+  shell can still go to the keychain itself.
+- It works with the providers' own libraries and others that read those variables. Code that
+  sets its own address gets "invalid key" from the provider.
+- If a base URL is already set (a gateway, Azure, a proxy), ocluso stops and says so.
+- A process that outlives the command loses access. So do web pages: requests from a browser are
+  refused.
+- Claude Code, when used interactively, asks you to approve each new stand-in.
+- MCP servers started by `mcp-run` and your own `--check-cmd` need the real key.
+
 ### Audit log: what accessed what
 
 Every time a value leaves the Keychain, ocluso appends one JSON line to
@@ -250,8 +490,7 @@ The file is mode 0600 and rotates at 10 MB to `audit.log.1`. Each event is also 
 the system log (macOS unified log / syslog), where it is harder to quietly rewrite:
 `log show --last 1d --predicate 'eventMessage CONTAINS "ocluso audit"'`. Set
 `OCLUSO_NO_SYSLOG=1` to disable the mirror. Agents are blocked from editing or deleting
-the log file. The desktop app shows the same trail under **Activity**, and per token under
-**Recent activity**.
+the log file. The desktop app shows the same trail under **Activity**, and on each key's page.
 
 ### Providers and checks
 
@@ -285,6 +524,8 @@ tokens   = ["GITHUB_TOKEN", "OPENAI_API_KEY"]
 commands = ["tofu", "terraform"]     # optional: auto-inject only for these
 [env]
 GH_TOKEN = "GITHUB_TOKEN"            # optional alias
+[from]
+STRIPE_KEY = "op://Engineering/Stripe/test key"   # optional: where the team keeps it
 ```
 
 In that repo, `tofu …` gets both tokens, and `ocluso run -- anything` injects everything
@@ -317,18 +558,23 @@ $ ocluso trust          # shows the tokens, aliases and commands requested, then
 
 ### Desktop app (macOS 14+)
 
-`~/Applications/Ocluso.app` adds a menu-bar key icon with a count of tokens that need
-attention, and a window with these features:
+`~/Applications/Ocluso.app` is one window and a menu-bar icon that counts the keys that need you.
+**⌃⌥O** opens it from anywhere (Settings turns that off; it needs no Accessibility permission).
 
-- Sidebar of tokens with health, an overview dashboard, and a detail page per token
-- Add, edit, rotate, check and delete
-- **Activity**: the audit trail (who used what, what was blocked), filterable by agents or you
-- A getting-started guide, including import of tokens exported in shell files
-- Copy to the clipboard after Touch ID or your password (Settings), auto-cleared after 30 seconds and marked concealed so clipboard
-  managers skip it
-- Notifications when a token is expiring, expired, failing or due for rotation
-- Background checks every N hours (Settings; on by default, 12h)
-- **Set up agents**: shows the exact diff, then applies or removes it
+- Type to search keys, folders and activity. Arrows move, Return does the main thing, ⌘K checks,
+  ⇧⌘C copies, ⌘. shows everything else.
+- First run: one screen with what was found, and one button that does what `ocluso start` does.
+- Adding a key takes a paste. Ocluso sees what kind it is and suggests the name and the commands.
+- Replacing a key is one guided flow. If you stop halfway, the app remembers what is left, such as
+  revoking the old key.
+- **Activity** groups the log by task: "Claude Code in ~/api: 3 commands, 1 blocked".
+- **Integrations** shows what is connected and what is still missing, including MCP servers with a
+  plain key, each with its fix.
+- Drop a `.env` file on the window (or ⌘O) to convert it.
+- Copy after Touch ID or your password (Settings). The clipboard is cleared after 30 seconds, and
+  the value is marked concealed so clipboard managers skip it.
+- Notifications when a key runs out, stops working or is due for replacement, and background
+  checks every N hours (Settings; on by default, 12h).
 
 The app never displays a stored value. It drives the CLI, and new values pass to it on stdin.
 
@@ -355,11 +601,16 @@ What agents can do:
 - Run `ocluso run -t NAME -- cmd`.
 - Use the MCP tools (below).
 
+To start a command with nothing from your shell except basics such as `PATH` and `HOME`, plus
+the keys you name: `ocluso run --clean-env -t NAME -- cmd`.
+
 What fails, with a message pointing at the right command:
 - `echo $TOKEN`, `printenv TOKEN`, `env | grep …`
 - `security find-generic-password -w`, `secret-tool lookup`, `ps eww`, `/proc/*/environ`
 - `ocluso copy`, `--no-mask`
 - Piping a token into `base64`/`rev`/`xxd`, or reading rc files that export secrets
+- Changing ocluso's own files or switching off its hooks, `git credential fill`, and saving a
+  token in a git remote's address
 
 The tool itself also refuses `copy`, `--no-mask`, `rotate`, `edit`, `rm` and `setup` when
 it detects an agent, and never injects `--no-agents` tokens into agent processes.

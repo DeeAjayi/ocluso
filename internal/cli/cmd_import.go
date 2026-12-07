@@ -11,6 +11,7 @@ import (
 
 	"github.com/DeeAjayi/ocluso/internal/checks"
 	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/dotenv"
 	"github.com/DeeAjayi/ocluso/internal/keyring"
 	"github.com/DeeAjayi/ocluso/internal/store"
 )
@@ -175,6 +176,8 @@ func parseCredentials(file, content string) []importItem {
 	add := func(line int, name, value, problem string) {
 		it := importItem{File: file, Line: line, Name: name, Action: "import", value: value}
 		switch {
+		case dotenv.IsRef(value):
+			it.Action, it.Reason = "skip", "already kept in ocluso"
 		case problem != "":
 			it.Action, it.Reason = "skip", problem
 		case len(value) < 8:

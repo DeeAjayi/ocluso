@@ -8,7 +8,7 @@ func TestSecretStoreCLIs(t *testing.T) {
 		"aws secretsmanager get-secret-value --secret-id x", "aws --profile prod ssm get-parameter --name x --with-decryption",
 		"cd infra && aws configure export-credentials", "aws configure get profile.x.aws_secret_access_key",
 		"gcloud secrets versions access latest --secret=x", "gcloud auth print-access-token", "az keyvault secret show --name x",
-		"doppler secrets get KEY --plain", "infisical export", "bws secret get id", "bw get password x", "pass show x", "sops -d secrets.yaml",
+		"doppler secrets get KEY --plain", "infisical export", "infisical secrets-manager secrets get KEY --plain", "bao kv get secret/app", "bws secret get id", "bw get password x", "pass show x", "sops -d secrets.yaml",
 		"sops --output-type json decrypt x.yaml", "gh auth token", "/opt/homebrew/bin/gh auth token | cat", "gh auth status --show-token",
 		"echo $(gh auth token)", `bash -c "gh auth token"`, "ocluso run -t X -- gh auth token", "ls\ngh auth token", "if true; then gh auth token; fi",
 		"aws ecr get-login-password --region eu-west-1",

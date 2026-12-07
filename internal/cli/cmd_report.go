@@ -1,0 +1,419 @@
+package cli
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/commitcheck"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/dotenv"
+	"github.com/DeeAjayi/ocluso/internal/project"
+	"github.com/DeeAjayi/ocluso/internal/rcscan"
+	"github.com/DeeAjayi/ocluso/internal/setup"
+	"github.com/DeeAjayi/ocluso/internal/store"
+)
+
+// reportPlace is one kind of place where keys lie in plain text.
+type reportPlace struct {
+	ID    string       `json:"id"`
+	Title string       `json:"title"`
+	Keys  int          `json:"keys"`
+	Items []reportItem `json:"items"`
+	Fix   string       `json:"fix,omitempty"`
+	all   map[string]bool
+	order int
+}
+
+type reportItem struct {
+	Where string   `json:"where"`
+	Names []string `json:"names,omitempty"` // variable names, never values
+	Keys  int      `json:"keys"`
+}
+
+func (p *reportPlace) add(where string, names []string, values ...string) {
+	set := map[string]bool{}
+	for _, v := range values {
+		set[v], p.all[v] = true, true
+	}
+	if len(set) > 0 {
+		p.Items = append(p.Items, reportItem{where, names, len(set)})
+	}
+	p.Keys = len(p.all)
+}
+
+// Other programs' own files. Each pattern's group is the secret.
+var ownFiles = []struct {
+	path, name string
+	re         *regexp.Regexp
+}{
+	{".npmrc", "npm", regexp.MustCompile(`(?m)^[^#;\n]*_(?:authToken|password|auth)\s*=\s*"?([^\s"$]{8,})`)},
+	{".aws/credentials", "AWS", regexp.MustCompile(`(?mi)^\s*aws_secret_access_key\s*=\s*(\S{16,})`)},
+	{".git-credentials", "git", regexp.MustCompile(`(?m)^https?://[^:/\s]*:([^@\s]{6,})@`)},
+	{".netrc", "netrc", regexp.MustCompile(`\bpassword\s+(\S{6,})`)},
+	{".pypirc", "PyPI", regexp.MustCompile(`(?m)^\s*password\s*[=:]\s*(\S{6,})`)},
+	{".docker/config.json", "Docker", regexp.MustCompile(`"auth"\s*:\s*"([^"]{8,})"`)},
+	{".config/gh/hosts.yml", "GitHub CLI", regexp.MustCompile(`oauth_token:\s*(\S{16,})`)},
+	{".kube/config", "Kubernetes", regexp.MustCompile(`(?m)^\s*(?:token|password|client-key-data):\s*(\S{8,})`)},
+}
+
+// readPlain reads a regular file of reasonable size without ever blocking.
+func readPlain(path string, limit int64) []byte {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > limit {
+		return nil
+	}
+	b := make([]byte, fi.Size())
+	n, _ := io.ReadFull(f, b)
+	return b[:n]
+}
+
+type looseKey struct {
+	file, value string
+	line        int
+}
+
+// looseKeys finds keys in shell startup files that no export sets: in a
+// function, an alias or a command's argument. They are never moved, because
+// only the user knows what that line is for.
+func looseKeys(home string) (out []looseKey) {
+	known := map[string]bool{}
+	for _, x := range rcscan.Scan(home) {
+		known[x.File+"\x00"+x.Value] = x.Value != ""
+	}
+	finder := commitcheck.NewFinder(nil)
+	for _, file := range rcscan.Files(home) {
+		for i, l := range strings.Split(string(readPlain(file, 4<<20)), "\n") {
+			for _, v := range finder.Keys([]byte(l)) {
+				if !known[file+"\x00"+v] {
+					out = append(out, looseKey{file, v, i + 1})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// cmdReport answers "what could any program I start read right now?". It
+// changes nothing, stores nothing and works before any setup.
+func (a *App) cmdReport(in []string) error {
+	// A list of where the keys lie is the last thing to hand an agent.
+	if err := a.refuseAgent("the report"); err != nil {
+		return err
+	}
+	p, err := parse(in, []spec{{"json", "", kBool}, {"share", "", kBool}, {"summary", "", kBool}}, false)
+	if err != nil {
+		return err
+	}
+	if len(p.pos) > 0 {
+		return usagef("usage: ocluso report [--json | --share | --summary [--json]]")
+	}
+	f, err := a.load()
+	if err != nil {
+		return err
+	}
+	if p.has("summary") {
+		return a.reportSummary(f, p.has("json"))
+	}
+	places, total, looked, _ := a.reportPlaces(f, false)
+	sh, term, mcp, own := places["shell_files"], places["terminal"], places["mcp"], places["programs"]
+	n := 0
+	for _, x := range places.list() {
+		if x.Keys > 0 {
+			n++
+		}
+	}
+	if p.has("json") {
+		return json.NewEncoder(a.Stdout).Encode(map[string]any{"total": total, "places": places.list(), "folders_looked_in": looked})
+	}
+	if p.has("share") { // safe to post: no names, no paths
+		if total == 0 {
+			a.printf("My computer has no API keys lying around in plain text, checked with ocluso report. Yours? https://deeajayi.github.io/ocluso/\n")
+		} else {
+			a.printf("%s lying around in plain text on my computer, says ocluso report. Yours? https://deeajayi.github.io/ocluso/\n", plural(total, "API key"))
+		}
+		return nil
+	}
+	if total == 0 {
+		a.printf("No keys found in plain text.\n")
+	} else {
+		a.printf("%s in plain text, in %s.\nAny program you start can read them: an npm package, an editor extension, an AI agent.\n", plural(total, "key"), plural(n, "place"))
+	}
+	for _, x := range places.list() {
+		if x.Keys == 0 {
+			continue
+		}
+		a.printf("\n%s: %d\n", x.Title, x.Keys)
+		for i, it := range x.Items {
+			if i == 8 {
+				a.printf("  and %d more\n", len(x.Items)-i)
+				break
+			}
+			what := strings.Join(it.Names, ", ")
+			if what == "" {
+				what = plural(it.Keys, "key")
+			}
+			a.printf("  %-28s %s\n", it.Where, shortenText(what, 90))
+		}
+		if x.Fix != "" && x.Fix != "ocluso" {
+			a.printf("  Fix: %s\n", x.Fix)
+		}
+	}
+	if sh.Keys+term.Keys+mcp.Keys > 0 {
+		a.printf("\nMove most of them in one go (it shows a plan first): ocluso\n")
+	}
+	if own.Keys > 0 {
+		a.printf("\nOcluso doesn't clean other programs' sign-in files. Where you can, sign in again with their own keychain option.\n")
+	}
+	a.printf("\nLooked at your shell files and history, this terminal, MCP settings, known sign-in files and %s.\n"+
+		"Not the whole disk, and nothing was changed, stored or sent. Keys in the keychain are safer, not out of reach:\n"+
+		"a determined program running as you can still ask for them. Has an AI agent seen one already? ocluso seen\n", plural(looked, "project folder"))
+	return nil
+}
+
+func shortenText(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+type reportPlaces map[string]*reportPlace
+
+func (m reportPlaces) list() []*reportPlace {
+	out := make([]*reportPlace, len(m))
+	for _, x := range m {
+		out[x.order] = x
+	}
+	return out
+}
+
+// asksFirst reports whether macOS would show the user a question when a
+// program without permission looks into dir.
+func asksFirst(home, dir string) bool {
+	for _, d := range []string{"Desktop", "Documents", "Downloads", "Library"} {
+		p := filepath.Join(physical(home), d)
+		if dir == p || strings.HasPrefix(dir, p+"/") {
+			return true
+		}
+	}
+	return strings.HasPrefix(dir, "/Volumes/")
+}
+
+// reportPlaces looks everywhere. unattended is for a company's device
+// management: nothing may ask the user anything, and there is no terminal.
+func (a *App) reportPlaces(f *store.File, unattended bool) (places reportPlaces, total, looked, skipped int) {
+	home := config.Home()
+	places = reportPlaces{}
+	place := func(id, title, fix string) *reportPlace {
+		x := &reportPlace{ID: id, Title: title, Fix: fix, Items: []reportItem{}, all: map[string]bool{}}
+		x.order = len(places)
+		places[id] = x
+		return x
+	}
+
+	sh := place("shell_files", "Shell files", "ocluso")
+	term := place("terminal", "This terminal, and everything started from it", "ocluso")
+	byFile := map[string][2][]string{}
+	var order []string
+	for _, x := range rcscan.Scan(home) {
+		if x.Kind != "literal" {
+			continue
+		}
+		e, ok := byFile[x.File]
+		if !ok {
+			order = append(order, x.File)
+		}
+		byFile[x.File] = [2][]string{append(e[0], x.Name), append(e[1], x.Value)}
+	}
+	for _, k := range looseKeys(home) {
+		e, ok := byFile[k.file]
+		if !ok {
+			order = append(order, k.file)
+		}
+		byFile[k.file] = [2][]string{append(e[0], fmt.Sprintf("line %d", k.line)), append(e[1], k.value)}
+	}
+	for _, file := range order {
+		sh.add(tilde(file), byFile[file][0], byFile[file][1]...)
+	}
+	var names, values []string
+	if os.Getenv("OCLUSO_ACTIVE") == "" && !unattended {
+		for _, e := range os.Environ() {
+			k, v, _ := strings.Cut(e, "=")
+			if rcscan.LooksSecret(k, v) {
+				names, values = append(names, k), append(values, v)
+			}
+		}
+	}
+	term.add("variables", names, values...)
+
+	finder := commitcheck.NewFinder(nil)
+	hist := place("history", "Shell history", "ocluso cleanup, for keys stored in ocluso")
+	for _, file := range rcscan.HistoryFiles(home) {
+		fh, err := os.Open(file)
+		if err != nil {
+			continue
+		}
+		var found []string
+		sc := bufio.NewScanner(fh)
+		sc.Buffer(make([]byte, 64<<10), 4<<20)
+		for sc.Scan() {
+			found = append(found, finder.Keys(sc.Bytes())...)
+		}
+		fh.Close()
+		hist.add(tilde(file), nil, found...)
+	}
+
+	env := place("env_files", "Projects' .env files", "ocluso convert, in each folder")
+	folders := map[string]bool{}
+	if !unattended {
+		folders[physical(".")] = true
+	}
+	if unattended { // findUses looks into every folder to find its repository
+		_ = audit.Each(func(e audit.Entry) { folders[filepath.Clean(e.Cwd)] = filepath.IsAbs(e.Cwd) })
+		if tr, err := project.LoadTrust(config.TrustedProjects()); err == nil {
+			for path := range tr.EnvFiles {
+				folders[filepath.Dir(path)] = true
+			}
+		}
+		delete(folders, ".")
+	} else if u, err := a.findUses(f); err == nil || u != nil {
+		for d := range u.folders {
+			folders[d] = true
+		}
+	}
+	for _, d := range setup.ClaudeFolders(home) {
+		folders[d] = true
+	}
+	tr, _ := project.LoadTrust(config.TrustedProjects())
+	done := map[string]bool{}
+	for _, d := range keys(folders) {
+		if d == "" || unattended && asksFirst(home, d) || !unattended && gone(d) {
+			if d != "" && unattended {
+				skipped++
+			}
+			continue
+		}
+		if unattended && gone(d) {
+			continue
+		}
+		looked++
+		for _, file := range envFilesListed(d) {
+			v, err := a.viewDotenv(f, tr, file)
+			if err != nil || v.file == nil || done[v.File] {
+				continue
+			}
+			done[v.File] = true
+			var ns, vs []string
+			byLine := map[int]*dotenv.Entry{}
+			for i := range v.file.Entries {
+				byLine[v.file.Entries[i].Line] = &v.file.Entries[i]
+			}
+			for _, x := range v.Plain {
+				if e := byLine[x.Line]; x.Reason == "" && e != nil {
+					ns, vs = append(ns, x.Var), append(vs, e.Value)
+				}
+			}
+			env.add(printable(tilde(v.File)), ns, vs...)
+		}
+	}
+
+	mcp := place("mcp", "MCP server settings", "ocluso")
+	for _, file := range setup.MCPFiles(home) {
+		servers, _ := setup.ScanMCP(file)
+		var ns, vs []string
+		for _, s := range servers {
+			for _, k := range s.Keys {
+				ns, vs = append(ns, printable(s.Name)+": "+printable(k.Name)), append(vs, k.Value)
+			}
+		}
+		mcp.add(tilde(file), ns, vs...)
+	}
+
+	own := place("programs", "Other programs' own sign-in files", "")
+	for _, x := range ownFiles {
+		var vs []string
+		for _, m := range x.re.FindAllSubmatch(readPlain(filepath.Join(home, x.path), 4<<20), -1) {
+			vs = append(vs, string(m[1]))
+		}
+		own.add("~/"+x.path, []string{x.name}, vs...)
+	}
+
+	_, _, _, _, _ = sh, term, hist, mcp, own
+	all := map[string]bool{}
+	for _, x := range places {
+		for v := range x.all {
+			all[v] = true
+		}
+	}
+	return places, len(all), looked, skipped
+}
+
+// reportSummary is what a company may collect: numbers only. No value, key
+// name, file, folder, command, user or computer name is in it.
+func (a *App) reportSummary(f *store.File, asJSON bool) error {
+	places, total, looked, skipped := a.reportPlaces(f, true)
+	by := map[string]int{}
+	for id, x := range places {
+		if id != "terminal" {
+			by[id] = x.Keys
+		}
+	}
+	var due, offLimits int
+	for _, v := range a.views(f) {
+		switch v.Health.Status {
+		case "expired", "invalid", "rotation_overdue":
+			due++
+		}
+		if v.AgentDenied {
+			offLimits++
+		}
+	}
+	none, _ := parse(nil, setupSpecs, false)
+	o, err := a.setupOptions(none)
+	if err != nil {
+		return err
+	}
+	agents, guarded := 0, 0
+	for _, t := range setup.Tools(o) {
+		if t.Automatic && t.ID != "shell" && t.Status != "not_installed" {
+			agents++
+			if t.Status == "connected" {
+				guarded++
+			}
+		}
+	}
+	out := struct {
+		Schema    int            `json:"schema"`
+		Version   string         `json:"ocluso"`
+		At        string         `json:"at"`
+		Plain     int            `json:"plain_text_keys"`
+		Places    map[string]int `json:"places"`
+		Stored    int            `json:"stored_keys"`
+		Due       int            `json:"overdue_keys"`
+		OffLimits int            `json:"keys_off_limits_to_agents"`
+		Agents    int            `json:"ai_agents"`
+		Guarded   int            `json:"ai_agents_guarded"`
+		Looked    int            `json:"folders_looked_in"`
+		Skipped   int            `json:"folders_skipped"`
+	}{1, Version, a.Now().UTC().Format("2006-01-02T15:04Z"), total, by, len(f.Tokens), due, offLimits, agents, guarded, looked, skipped}
+	// The person whose computer this is can see that it was asked for.
+	a.audit(audit.Entry{Event: "report", Via: "cli", Cwd: "/", Command: "ocluso report --summary", Result: fmt.Sprintf("numbers only: %d in plain text, %d overdue", total, due)})
+	if asJSON {
+		return json.NewEncoder(a.Stdout).Encode(out)
+	}
+	a.printf("plain-text keys: %d, overdue keys: %d of %d, AI agents guarded: %d of %d\n", out.Plain, out.Due, out.Stored, out.Guarded, out.Agents)
+	return nil
+}

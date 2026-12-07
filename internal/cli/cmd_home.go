@@ -1,0 +1,383 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/DeeAjayi/ocluso/internal/audit"
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/health"
+	"github.com/DeeAjayi/ocluso/internal/rcscan"
+	"github.com/DeeAjayi/ocluso/internal/setup"
+	"github.com/DeeAjayi/ocluso/internal/store"
+	"golang.org/x/term"
+)
+
+// atTerminal reports a person typing in a terminal: both ends are one.
+func (a *App) atTerminal() bool {
+	out, ok := a.Stdout.(*os.File)
+	return !a.Agent && a.stdinTTY() && ok && term.IsTerminal(int(out.Fd()))
+}
+
+// cmdHome is plain `ocluso`: the whole setup the first time, after that a
+// short "what needs me?".
+func (a *App) cmdHome() error {
+	o, err := a.setupOptions(&args{})
+	if err != nil {
+		return err
+	}
+	f, err := a.load()
+	if err != nil {
+		return err
+	}
+	dir, inProject := startDir()
+	if setup.Status(o)["shell"] != "set up" || len(f.Tokens) == 0 && !(inProject && a.repoNeeds(dir)) {
+		if err := a.cmdStart(nil); err != nil || !inProject || !a.repoNeeds(dir) {
+			return err
+		}
+		a.printf("\n")
+	}
+	// A repository a teammate set up: its keys come before anything else.
+	if inProject && a.repoNeeds(dir) {
+		_, err := a.joinRepo(dir)
+		return err
+	}
+	a.printNeeds(a.views(f))
+	if inProject {
+		pl, err := a.planConvert(convertOptions{dir: dir, careful: true})
+		if err == nil {
+			ready, add := pl.todo()
+			switch {
+			case ready > 0:
+				a.printf("\nThis folder: %s in plain text in its .env. Move: ocluso convert\n", plural(ready, "key"))
+			case add > 0:
+				a.printf("\nThis folder: its .env has no value yet for %s. Add: ocluso convert\n", plural(add, "key"))
+			default:
+				a.printStart(pl)
+			}
+		}
+	}
+	a.printf("\nAll keys: ocluso list   Add one: ocluso add NAME   Something not working: ocluso doctor   Everything else: ocluso help\n")
+	return nil
+}
+
+// printNeeds says which keys need the user, and what to type.
+func (a *App) printNeeds(views []tokenView) {
+	n, unchecked := 0, 0
+	for _, v := range views {
+		if v.Health.Status == "unchecked" {
+			unchecked++
+		}
+		if v.Health.Level == health.OK || v.Health.Status == "unchecked" {
+			continue
+		}
+		if n++; n == 1 {
+			a.printf("Needs you:\n")
+		}
+		fix := "ocluso rotate " + v.Name + " --check"
+		if v.AWSProfile != "" {
+			fix = "ocluso login " + v.Name
+		} else if v.Health.Status == "check_error" {
+			fix = "ocluso check " + v.Name
+		}
+		a.printf("  %-24s %s\n  %-24s %s\n", v.Name, strings.Join(v.Health.Reasons, "; "), "", fix)
+	}
+	if ok := len(views) - n - unchecked; n > 0 && ok > 0 {
+		a.printf("No problem known with the other %d.\n", ok)
+	} else if n == 0 && ok > 0 {
+		a.printf("%s, no problem known.\n", plural(ok, "key"))
+	}
+	if unchecked > 0 {
+		a.printf("%s never checked. Ask the providers whether they work: ocluso check\n", plural(unchecked, "key"))
+	}
+}
+
+// startDir is the folder whose .env files belong to the setup: the one the
+// user is in, unless that is no project at all.
+func startDir() (string, bool) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", false
+	}
+	dir := envDir(wd)
+	return dir, physical(dir) != physical(config.Home()) && filepath.Dir(dir) != dir
+}
+
+// planStartEnv is `convert` for the current folder. `start` shows one line
+// per key, so it never hands a stored key to a folder that did not hold it.
+func (a *App) planStartEnv() (pl *convertPlan, left []string) {
+	dir, ok := startDir()
+	if !ok {
+		return nil, nil
+	}
+	pl, err := a.planConvert(convertOptions{dir: dir, careful: true})
+	if err != nil {
+		return nil, []string{".env: " + err.Error()}
+	}
+	var files []*convertFile
+	for _, cf := range pl.Files {
+		if cf.Error != "" {
+			left = append(left, cf.Error)
+			continue
+		}
+		if len(cf.Hazards) > 0 {
+			left = append(left, fmt.Sprintf("%s holds keys, but %s. Look at it with: ocluso convert", shown(cf.File), cf.Hazards[0]))
+			continue
+		}
+		if n, _ := (&convertPlan{Files: []*convertFile{cf}}).todo(); n == 0 {
+			continue
+		}
+		why := ""
+		if cf.InGit {
+			why = "git tracks it, so it may be somebody else's"
+		}
+		for _, p := range rcscan.Files(config.Home()) {
+			if physical(p) == physical(cf.File) {
+				why = "your shell reads it at startup"
+			}
+		}
+		if why != "" {
+			left = append(left, fmt.Sprintf("%s holds keys, but %s. Look at it with: ocluso convert", shown(cf.File), why))
+			continue
+		}
+		n := 0
+		for _, c := range cf.Changes {
+			if c.Grant {
+				c.Action, c.Reason = "keep", "needs a key this folder doesn't have yet; see: ocluso convert"
+				left = append(left, fmt.Sprintf("%s in %s: look at it with `ocluso convert`", c.Var, shown(cf.File)))
+			}
+			if c.Action == "store" || c.Action == "reuse" {
+				n++
+			}
+		}
+		if n > 0 {
+			files = append(files, cf)
+		}
+	}
+	pl.Files = files
+	if len(files) == 0 {
+		return nil, left
+	}
+	return pl, left
+}
+
+// startMCP is a server `start` offers to move.
+type startMCP struct {
+	file string
+	srv  setup.MCPServer
+}
+
+// planStartMCP finds the keys in the user's own MCP settings that can be moved.
+func (a *App) planStartMCP(f *store.File) (move []startMCP, left []string) {
+	st := (*mcpStore)(nil)
+	for _, file := range setup.MCPFiles(config.Home()) {
+		servers, err := setup.ScanMCP(file)
+		if err != nil {
+			left = append(left, "MCP settings: "+printable(err.Error()))
+			continue
+		}
+		git := len(servers) > 0 && rcscan.InGitRepo(file)
+		for _, s := range servers {
+			if st == nil {
+				if st, err = a.newMCPStore(); err != nil {
+					return nil, append(left, "MCP settings: "+err.Error())
+				}
+			}
+			why := s.Reason
+			if why == "" {
+				why = st.refuse(f, s)
+			}
+			if git && why == "" {
+				why = "the file is in a git repository, and others may use it"
+			}
+			if why != "" {
+				left = append(left, fmt.Sprintf("MCP server %s in %s: %s", printable(s.Name), printable(tilde(file)), why))
+				continue
+			}
+			move = append(move, startMCP{file, s})
+		}
+	}
+	return move, left
+}
+
+// moveStartMCP moves them. Setup has changed some of these files since the
+// plan, so each is read again; only the very servers the user was shown are
+// touched, and only if they still hold the same keys.
+func (a *App) moveStartMCP(move []startMCP) (n int, err error) {
+	bin, err := selfPath()
+	if err != nil {
+		return 0, err
+	}
+	st, err := a.newMCPStore()
+	if err != nil {
+		return 0, err
+	}
+	var errs []error
+	for _, file := range setup.MCPFiles(config.Home()) {
+		planned := map[string]string{}
+		for _, m := range move {
+			if m.file == file {
+				planned[m.srv.ID()] = fmt.Sprint(m.srv.Keys)
+			}
+		}
+		if len(planned) == 0 {
+			continue
+		}
+		all, err := setup.ScanMCP(file)
+		var servers []setup.MCPServer
+		for _, s := range all {
+			if s.Reason == "" && planned[s.ID()] == fmt.Sprint(s.Keys) {
+				servers = append(servers, s)
+			}
+		}
+		if err == nil && len(servers) == 0 {
+			continue
+		}
+		used := map[string]string{}
+		if err == nil {
+			used, err = a.moveMCPFile(file, bin, servers, st)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s was not changed: %w", tilde(file), err))
+			continue
+		}
+		errs = append(errs, rcscan.DropBackups(config.BackupDir(), config.Home(), file)) // setup's copies hold the keys
+		for _, s := range servers {
+			var toks []string
+			for _, k := range s.Keys {
+				toks = append(toks, used[k.Value])
+			}
+			a.audit(audit.Entry{Event: "edit", Via: "start", Tokens: toks, Result: "moved keys of MCP server " + s.Name + " out of " + file})
+			n++
+		}
+	}
+	return n, errors.Join(errs...)
+}
+
+// planStartSetup plans the tools one by one: a settings file ocluso can't
+// edit safely must not keep a new user from everything else.
+func (a *App) planStartSetup(o *setup.Options) (changes []setup.Change, left []string, err error) {
+	if changes, err = setup.PlanSetup(*o); err == nil {
+		return changes, nil, nil
+	}
+	found := setup.Detected(*o)
+	var good []string
+	for _, c := range setup.Components {
+		one := *o
+		one.Only = []string{c}
+		if !found[c] {
+			continue
+		}
+		if _, err := setup.PlanSetup(one); err != nil {
+			if c == "shell" {
+				return nil, nil, err
+			}
+			why, _, _ := strings.Cut(err.Error(), "\n")
+			left = append(left, fmt.Sprintf("%s was not connected: %s. Then: ocluso setup", c, strings.TrimRight(why, ".")))
+			continue
+		}
+		good = append(good, c)
+	}
+	o.Only = good
+	changes, err = setup.PlanSetup(*o)
+	return changes, left, err
+}
+
+// neededBy names a settings file that takes the variable from the
+// environment, so that taking its export away would break that program. For
+// npm's own file it returns the commands to link instead.
+func neededBy(name string) (file string, link []string) {
+	q := regexp.QuoteMeta(name)
+	uses := regexp.MustCompile(`\$\{?(?:env:)?` + q + `\b|env_(?:var|vars|http_headers)\w*"?\s*[=:][^\n]*["']` + q + `["']`)
+	home := config.Home()
+	has := func(p string) bool {
+		b, ok := readSmall(p)
+		return ok && uses.Match(b)
+	}
+	for _, p := range []string{".npmrc", ".yarnrc.yml", ".yarnrc"} {
+		if has(filepath.Join(home, p)) {
+			for _, c := range []string{"npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx"} {
+				if _, err := exec.LookPath(c); err == nil {
+					link = append(link, c)
+				}
+			}
+			break
+		}
+	}
+	files := append(setup.MCPFiles(home), filepath.Join(home, ".codex", "config.toml"), filepath.Join(home, ".m2", "settings.xml"),
+		filepath.Join(home, ".config", "pip", "pip.conf"), filepath.Join(home, ".cargo", "config.toml"), filepath.Join(home, ".docker", "config.json"))
+	for _, p := range files {
+		if has(p) {
+			return p, link
+		}
+	}
+	return "", link
+}
+
+// refreshLine makes the terminal `start` ran in behave like a new one. Its
+// old exported copies would otherwise stay until it is closed.
+func refreshLine(moved []string) string {
+	switch filepath.Base(os.Getenv("SHELL")) {
+	case "zsh", "bash":
+	default:
+		return ""
+	}
+	line := ". " + typedPath(config.ShellInit())
+	var held []string
+	for _, n := range moved {
+		if os.Getenv(n) != "" && !contains(held, n) {
+			held = append(held, n)
+		}
+	}
+	if len(held) > 0 {
+		line = "unset " + strings.Join(held, " ") + "; " + line
+	}
+	return line
+}
+
+// printStarted ends the setup with what works now: each key, who gets it and
+// what its provider said.
+func (a *App) printStarted(f *store.File, env *convertPlan) {
+	inEnv := map[string]bool{}
+	if env != nil {
+		for _, cf := range env.Files {
+			for _, c := range cf.Changes {
+				if cf.Done && c.Token != "" && c.Action != "keep" {
+					inEnv[c.Token] = true
+				}
+			}
+		}
+	}
+	mcp := map[string]bool{}
+	for _, l := range f.Settings.MCP {
+		for _, n := range placeholders(l) {
+			mcp[n] = true
+		}
+	}
+	a.printf("\nYour keys:\n\n")
+	for _, v := range a.views(f) {
+		to := append([]string{}, v.Commands...)
+		if inEnv[v.Name] {
+			to = append(to, firstNonEmpty(env.Start, "this folder's app"))
+		}
+		if mcp[v.Name] {
+			to = append(to, "MCP server")
+		}
+		state := "not checked"
+		if c := v.LastCheck; c != nil {
+			state = map[string]string{"valid": "works", "invalid": "rejected by its provider", "skipped": "can't be checked"}[c.Status]
+			if state == "" {
+				state = "check failed"
+			}
+		}
+		if v.Health.ExpiresInDays != nil {
+			state += fmt.Sprintf(", %d days left", *v.Health.ExpiresInDays)
+		}
+		a.printf("  %-24s %-28s %s\n", v.Name, firstNonEmpty(strings.Join(to, ", "), "ocluso run"), state)
+	}
+}

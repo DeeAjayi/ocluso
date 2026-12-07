@@ -2,7 +2,11 @@ package redact
 
 import (
 	"bytes"
+	"encoding/base32"
 	"encoding/base64"
+	"encoding/hex"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -180,5 +184,38 @@ func TestLargeStreamPerformance(t *testing.T) {
 	w.Close()
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("too slow: %v", d)
+	}
+}
+
+func TestMoreEncodings(t *testing.T) {
+	v := "kE7/d+f=9hZ_qW2xR5tY8uI1oP4"
+	s := []Secret{{"K", v}}
+	h := hex.EncodeToString([]byte(v))
+	every := regexp.MustCompile("..").ReplaceAllString(h, "%$0")
+	forms := map[string]string{"hex": h, "HEX": strings.ToUpper(h), "hex inside": hex.EncodeToString([]byte("token " + v + "\n")),
+		"every byte": every, "EVERY BYTE": strings.ToUpper(every), "lower escapes": "kE7%2fd%2bf%3d9hZ_qW2xR5tY8uI1oP4",
+		"path": url.PathEscape(v), "user info": url.UserPassword("x", v).String()}
+	for i := range 5 {
+		forms["base32 after "+strings.Repeat("x", i)] = base32.StdEncoding.EncodeToString([]byte(strings.Repeat("x", i) + v))
+	}
+	for name, f := range forms {
+		for i := 0; i <= len(f); i++ { // split anywhere, also with a pause there
+			for _, pause := range []bool{false, true} {
+				var b bytes.Buffer
+				w := NewWriter(&b, s, time.Hour)
+				w.Write([]byte(f[:i]))
+				if pause {
+					w.Flush()
+				}
+				w.Write([]byte(f[i:]))
+				w.Close()
+				if mid := f[len(f)/2-6 : len(f)/2+6]; strings.Contains(b.String(), mid) || !strings.Contains(b.String(), "[REDACTED") {
+					t.Fatalf("%s split at %d (pause %v): %q", name, i, pause, b.String())
+				}
+			}
+		}
+	}
+	if n := len(Forms(s[0])); n > 24 {
+		t.Fatalf("%d forms: too many to search large files for", n)
 	}
 }

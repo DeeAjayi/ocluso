@@ -40,6 +40,9 @@ type MCPServer struct {
 	path []string // location of the entry in the document
 }
 
+// ID tells servers of one file apart; two projects can use the same name.
+func (s MCPServer) ID() string { return strings.Join(s.path, "\x00") }
+
 // MCPFiles are the per-user MCP configs of the supported apps.
 func MCPFiles(home string) []string {
 	return []string{
@@ -395,8 +398,46 @@ func WrappedMCP(file string) []string {
 	return out
 }
 
-// Launches returns how the servers in a config start through mcp-run.
-func Launches(src string) []store.MCPLaunch {
+// Refers reports how s starts now and whether it already uses placeholders.
+// A file from somebody else could hold a key as bait next to a placeholder
+// for one of the user's own tokens.
+func (s MCPServer) Refers(src string) (store.MCPLaunch, bool) {
+	d, err := newJdoc(src)
+	if err != nil {
+		return store.MCPLaunch{}, true
+	}
+	e := d.at(s.path...)
+	if e == nil {
+		return store.MCPLaunch{}, true
+	}
+	var all []string // decoded: a placeholder can be written with \u escapes
+	var walk func(n *jnode)
+	walk = func(n *jnode) {
+		if t, ok := text(d, n); ok {
+			all = append(all, t)
+		}
+		for _, m := range n.members {
+			walk(m.val)
+		}
+		for _, x := range n.elems {
+			walk(x)
+		}
+	}
+	walk(e)
+	refers := PlaceholderRe.MatchString(strings.Join(all, "\n"))
+	if l := Launches(src, s); len(l) == 1 {
+		return l[0], refers
+	}
+	return store.MCPLaunch{}, refers
+}
+
+// Launches returns how the servers in a config start through mcp-run: all of
+// them, or only the given ones.
+func Launches(src string, only ...MCPServer) []store.MCPLaunch {
+	want := map[string]bool{}
+	for _, s := range only {
+		want[strings.Join(s.path, "\x00")] = true
+	}
 	d, err := newJdoc(src)
 	if err != nil {
 		return nil
@@ -409,7 +450,7 @@ func Launches(src string) []store.MCPLaunch {
 		}
 		for _, m := range obj.members {
 			args := child(m.val, "args")
-			if !launches(d, args) {
+			if !launches(d, args) || len(only) > 0 && !want[strings.Join(append(append([]string{}, root...), m.key), "\x00")] {
 				continue
 			}
 			l := store.MCPLaunch{Env: map[string]string{}}

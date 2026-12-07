@@ -26,7 +26,7 @@ var metaSpecs = []spec{
 	{"no-agents", "", kBool}, {"agents", "", kOpt}, {"api-url", "", kString},
 	{"check-cmd", "", kString}, {"check-url", "", kString}, {"check-header", "", kMulti},
 	{"with", "", kMulti}, {"note", "", kString}, {"json", "", kBool},
-	{"command-env", "", kMulti},
+	{"command-env", "", kMulti}, {"stand-in", "", kBool}, {"no-stand-in", "", kBool},
 }
 
 // parseCommandEnv parses "gh=GH_TOKEN,glab=GITLAB_TOKEN" items.
@@ -41,6 +41,9 @@ func parseCommandEnv(items []string) (map[string][]string, error) {
 			cmd, env, ok = strings.Cut(it, ":")
 		}
 		cmd, env = strings.TrimSpace(cmd), strings.TrimSpace(env)
+		if err := refuseKeyName(env, it); err != nil {
+			return nil, err
+		}
 		if !ok || !store.ValidCommandName(cmd) || !store.ValidEnvName(env) {
 			return nil, usagef("--command-env expects CMD=ENV_VAR items, e.g. gh=GH_TOKEN (got %q)", it)
 		}
@@ -57,6 +60,9 @@ var valueSpecs = []spec{{"from-env", "", kOpt}, {"stdin", "", kBool}, {"check", 
 // applyMeta applies metadata flags to t.
 func (a *App) applyMeta(t *store.Token, p *args) error {
 	if p.has("env") {
+		if err := refuseKeyName(p.multi("env")...); err != nil {
+			return err
+		}
 		var envs []string
 		for _, e := range p.multi("env") {
 			if !store.ValidEnvName(e) {
@@ -150,6 +156,12 @@ func (a *App) applyMeta(t *store.Token, p *args) error {
 		}
 		t.AgentDenied = len(t.AgentsAllowed) > 0
 	}
+	if p.has("stand-in") || p.has("no-stand-in") {
+		if p.has("stand-in") && p.has("no-stand-in") {
+			return usagef("choose --stand-in or --no-stand-in")
+		}
+		t.StandIn = p.has("stand-in")
+	}
 	if p.has("api-url") {
 		t.APIURL = p.str("api-url")
 	}
@@ -206,14 +218,23 @@ func (a *App) syncShims(f *store.File) {
 }
 
 func (a *App) cmdAdd(in []string) error {
-	p, err := parse(in, append(append([]spec{{"force", "f", kBool}, {"store", "", kString}, {"from-rc", "", kString}, {"aws-profile", "", kString}}, metaSpecs...), valueSpecs...), false)
+	p, err := parse(in, append(append([]spec{{"force", "f", kBool}, {"store", "", kString}, {"from-rc", "", kString}, {"aws-profile", "", kString}, {"from", "", kString}, {"field", "", kString}}, metaSpecs...), valueSpecs...), false)
 	if err != nil {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return usagef("usage: ocluso add NAME [--env VAR] [--provider P] [--for cmd,...] [--expires DATE] [--rotate-every 90d] [--no-agents] [--from-env[=VAR] | --from-rc FILE:LINE | --stdin]")
+		return usagef("usage: ocluso add NAME [--env VAR] [--provider P] [--for cmd,...] [--expires DATE] [--rotate-every 90d] [--no-agents] [--from-env[=VAR] | --from-rc FILE:LINE | --from REFERENCE | --stdin]")
 	}
 	name := p.pos[0]
+	if err := refuseKeyName(name); err != nil {
+		return err
+	}
+	if p.has("from") {
+		return a.addFrom(p, name)
+	}
+	if p.has("field") {
+		return usagef("--field only goes with --from")
+	}
 	if p.has("aws-profile") {
 		return a.addAWSProfile(p, name)
 	}
@@ -281,6 +302,9 @@ func (a *App) cmdAdd(in []string) error {
 			return usagef("unknown store %q (use keychain or 1password)", st)
 		}
 	}
+	if prev := f.Get(name); prev != nil && prev.From != "" && storeName == "" {
+		storeName = firstNonEmpty(f.Settings.Backend, keyring.PlatformDefault()) // ocluso can't write where it was
+	}
 	backendDesc, detected, err := a.storeNewToken(t, value, storeName, !p.has("provider"), "cli")
 	if err != nil {
 		return err
@@ -317,6 +341,7 @@ func (a *App) cmdAdd(in []string) error {
 		_, err := a.runChecks([]string{name}, false, false)
 		return err
 	}
+	a.hintSiblings(t)
 	a.printf("Use it: ocluso run -t %s -- <command>   |   verify: ocluso check %s\n", name, name)
 	return nil
 }
@@ -332,14 +357,23 @@ func (a *App) cmdEdit(in []string) error {
 	if err := a.refuseAgent("editing token settings"); err != nil {
 		return err
 	}
-	p, err := parse(in, append([]spec{{"clear-check", "", kBool}}, metaSpecs...), false)
+	p, err := parse(in, append([]spec{{"clear-check", "", kBool}, {"from", "", kString}, {"field", "", kString}, {"check", "", kBool}, {"force", "f", kBool}}, metaSpecs...), false)
 	if err != nil {
 		return err
 	}
 	if len(p.pos) != 1 {
-		return usagef("usage: ocluso edit NAME [metadata options]")
+		return usagef("usage: ocluso edit NAME [metadata options] [--from REFERENCE]")
 	}
 	name := p.pos[0]
+	if !p.has("from") && (p.has("force") || p.has("check") || p.has("field")) {
+		return usagef("--force, --check and --field only go with --from; to check a token: ocluso check %s", name)
+	}
+	var moved *movedKey
+	if p.has("from") {
+		if moved, err = a.prepareFrom(p, name); err != nil {
+			return err
+		}
+	}
 	var out *store.Token
 	err = a.update(func(f *store.File) error {
 		t := f.Get(name)
@@ -361,6 +395,14 @@ func (a *App) cmdEdit(in []string) error {
 		if err := f.Conflict(t); err != nil {
 			return err
 		}
+		if err := checkStandIn(f, t); err != nil {
+			return err
+		}
+		if moved != nil {
+			if err := moved.apply(f, t, a.Now().UTC()); err != nil {
+				return err
+			}
+		}
 		a.syncShims(f)
 		out = t
 		return nil
@@ -369,7 +411,13 @@ func (a *App) cmdEdit(in []string) error {
 		return err
 	}
 	a.audit(audit.Entry{Event: "edit", Via: "cli", Tokens: []string{out.Name}, Command: cmdline()})
+	if moved != nil {
+		return a.finishFrom(p, out, moved)
+	}
 	a.printf("Updated %s.\n", out.Name)
+	if p.has("for") {
+		a.hintSiblings(out)
+	}
 	return nil
 }
 
@@ -395,6 +443,9 @@ func (a *App) cmdRotate(in []string) error {
 	}
 	if t.AWSProfile != "" {
 		return fmt.Errorf("%s has no stored value to rotate; sign in again with: ocluso login %s", name, name)
+	}
+	if t.From != "" {
+		return a.rotateFrom(t, p)
 	}
 	if p.has("auto") {
 		return a.rotateAuto(f, t, p)
@@ -440,6 +491,7 @@ func (a *App) cmdRotate(in []string) error {
 		return err
 	}
 	a.printf("Rotated %s at %s.\n", name, now.Local().Format("2006-01-02 15:04"))
+	a.noteUsedIn(f, name)
 	if expires == nil && t.ExpirySource == "manual" && t.ExpiresAt != nil {
 		a.printf("  expiry is still the date you set, %s; update it with: ocluso edit %s --expires DATE\n", fmtDate(t.ExpiresAt), name)
 	}
@@ -476,6 +528,7 @@ func (a *App) cmdRotate(in []string) error {
 // checkValue tests value as t's value, without storing anything. Pass the
 // shim directory as skipPathDir if value is not the stored one.
 func (a *App) checkValue(f *store.File, kr *keyring.Router, t *store.Token, value, skipPathDir string) checks.Result {
+	later := "" // why another token the check needs can't be read right now
 	lookup := func(n string) (string, *store.Token, error) {
 		t := f.Get(n)
 		if t == nil {
@@ -487,16 +540,23 @@ func (a *App) checkValue(f *store.File, kr *keyring.Router, t *store.Token, valu
 		if why := a.barred(t); why != "" {
 			return "", nil, fmt.Errorf("%s is %s", n, why)
 		}
-		v, err := kr.Get(t.Name)
+		v, err := kr.Fetch(t.Name)
+		if notNow(err) {
+			later = t.Name + " " + kept(t, err)
+		}
 		return v, t, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	e := checks.Env{HTTP: a.HTTP, Now: a.Now, Lookup: lookup, SkipPathDir: skipPathDir}
+	e := checks.Env{HTTP: a.HTTP, Now: a.Now, Lookup: lookup, SkipPathDir: skipPathDir, Background: kr.Background}
 	if a.Agent {
 		e.Agent = a.AgentName
 	}
-	return checks.Run(ctx, t, value, e)
+	r := checks.Run(ctx, t, value, e)
+	if later != "" && r.Status == "error" {
+		return checks.Result{Status: "skipped", Message: later}
+	}
+	return r
 }
 
 // recordCheck saves a check result in t's metadata and the audit log.
@@ -536,11 +596,18 @@ func (a *App) cmdRemove(in []string) error {
 	if f.Get(name) == nil {
 		return fmt.Errorf("unknown token %s", name)
 	}
+	if in := a.usedIn(f, name); in != "" {
+		a.printf("%s is used in %s.\n", name, in)
+	}
 	if !p.has("yes") {
 		if !a.stdinTTY() {
 			return errors.New("refusing to delete without --yes when not interactive")
 		}
-		if !a.confirm(fmt.Sprintf("Delete %s from the keychain? This cannot be undone.", name)) {
+		q := fmt.Sprintf("Delete %s from the keychain? This cannot be undone.", name)
+		if t := f.Get(name); t.From != "" {
+			q = fmt.Sprintf("Remove %s from ocluso? The value stays in %s.", name, storeLabel(t.Store))
+		}
+		if !a.confirm(q) {
 			return errors.New("aborted")
 		}
 	}
@@ -557,6 +624,10 @@ func (a *App) cmdRemove(in []string) error {
 		return err
 	}
 	a.audit(audit.Entry{Event: "remove", Via: "cli", Tokens: []string{name}})
+	if t := f.Get(name); t.From != "" {
+		a.printf("Removed %s from ocluso. The value is still in %s.\n", name, storeLabel(t.Store))
+		return nil
+	}
 	a.printf("Deleted %s.\n", name)
 	return nil
 }
@@ -564,7 +635,8 @@ func (a *App) cmdRemove(in []string) error {
 // tokenView is the JSON shape of `list --json` (consumed by the GUI).
 type tokenView struct {
 	*store.Token
-	Health health.Report `json:"health"`
+	StoreLabel string        `json:"store_label"` // where the value lives, for people
+	Health     health.Report `json:"health"`
 }
 
 func (a *App) views(f *store.File) []tokenView {
@@ -572,9 +644,9 @@ func (a *App) views(f *store.File) []tokenView {
 	out := make([]tokenView, 0, len(f.Tokens))
 	for _, t := range f.Tokens {
 		c := *t
-		c.Replaced = nil // only for recognising old values, not for output
+		c.Replaced, c.LastPrint = nil, "" // only for recognising old values, not for output
 		t = &c
-		out = append(out, tokenView{Token: t, Health: health.Evaluate(t, now, f.EffectiveWarnDays(t))})
+		out = append(out, tokenView{Token: t, StoreLabel: storeLabel(firstNonEmpty(t.Store, keyring.PlatformDefault())), Health: health.Evaluate(t, now, f.EffectiveWarnDays(t))})
 	}
 	return out
 }
@@ -620,6 +692,9 @@ func (a *App) printTable(views []tokenView) {
 	for _, v := range views {
 		t := v.Token
 		prov := firstNonEmpty(t.Provider, "-")
+		if t.StandIn {
+			prov += " (stand-in)"
+		}
 		forCmds := firstNonEmpty(strings.Join(t.Commands, ","), "-")
 		if len(t.AgentsAllowed) > 0 {
 			forCmds += " (" + t.AgentAccess() + ")"
@@ -709,6 +784,9 @@ func (a *App) runChecks(names []string, asJSON, quiet bool) (health.Level, error
 	if err != nil {
 		return health.Unknown, err
 	}
+	// Checking everything, or quietly, without a terminal is background work
+	// (the app's timer, cron): nobody is there to approve a prompt.
+	background := (len(names) == 0 || quiet) && !a.stdinTTY()
 	if len(names) == 0 {
 		for _, t := range f.Tokens {
 			names = append(names, t.Name)
@@ -717,6 +795,9 @@ func (a *App) runChecks(names []string, asJSON, quiet bool) (health.Level, error
 	kr, err := a.keyring()
 	if err != nil {
 		return health.Unknown, err
+	}
+	if background {
+		defer a.background()()
 	}
 	results := make([]checkOutput, len(names))
 	var wg sync.WaitGroup
@@ -736,10 +817,17 @@ func (a *App) runChecks(names []string, asJSON, quiet bool) (health.Level, error
 				r = checks.Result{Status: "skipped", Message: why}
 			} else if t.AWSProfile != "" {
 				r = a.checkAWSProfile(t)
-			} else if v, err := kr.Get(t.Name); err != nil {
+			} else if v, err := kr.Fetch(t.Name); notNow(err) {
+				r = checks.Result{Status: "skipped", Message: kept(t, err)}
+			} else if err != nil && t.From != "" {
+				r = checks.Result{Status: "error", Message: kept(t, err)}
+			} else if err != nil {
 				r = checks.Result{Status: "error", Message: "cannot read value: " + err.Error()}
 			} else {
 				r = a.checkValue(f, kr, t, v, "")
+				if t.From != "" && r.Status == "skipped" {
+					r.Message = "can be read from " + storeLabel(t.Store) + "; " + r.Message
+				}
 			}
 			results[i] = checkOutput{Name: t.Name, Result: r}
 		}(i, t)

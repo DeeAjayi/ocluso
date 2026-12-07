@@ -14,14 +14,19 @@
 //
 // Besides the raw value, common encodings are masked: base64 (std and URL,
 // at all three alignments, so "Basic base64(user:token)" headers are caught),
-// JSON "\/" escaping and URL query escaping.
+// JSON "\/" escaping, URL escaping (also with every byte escaped), hex in lower
+// and upper case, and base32. Text that was reversed, cut up or encrypted is
+// not recognised, and neither is an encoding with line breaks inside.
 package redact
 
 import (
 	"bytes"
+	"encoding/base32"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -44,6 +49,11 @@ const RawFlushLimit = 6
 
 // DefaultIdle is how long a possible prefix is held while the producer is quiet.
 const DefaultIdle = 100 * time.Millisecond
+
+var (
+	bytePairs    = regexp.MustCompile(`..`)
+	lowerEscapes = regexp.MustCompile(`%[0-9A-F]{2}`)
+)
 
 type pattern struct {
 	b     []byte
@@ -75,8 +85,22 @@ func buildPatterns(secrets []Secret) (byFirst [256][]pattern, maxLen int) {
 		if strings.Contains(v, "/") {
 			add(strings.ReplaceAll(v, "/", `\/`), s.Name)
 		}
-		if q := url.QueryEscape(v); q != v {
+		// Programs differ in what they escape in a URL, and in the case of %2F.
+		for _, q := range []string{url.QueryEscape(v), url.PathEscape(v), url.UserPassword("", v).String()[1:]} {
 			add(q, s.Name)
+			add(lowerEscapes.ReplaceAllStringFunc(q, strings.ToLower), s.Name)
+		}
+		h := hex.EncodeToString([]byte(v))
+		add(h, s.Name)
+		add(strings.ToUpper(h), s.Name)
+		every := bytePairs.ReplaceAllString(h, "%$0")
+		add(every, s.Name)
+		add(strings.ToUpper(every), s.Name)
+		// base32 works in 5-byte groups, so it has 5 alignments; see base64 below.
+		for k := 0; k < 5 && k < len(v); k++ {
+			if n := (len(v) - k) / 5 * 5; n >= 10 {
+				add(base32.StdEncoding.EncodeToString([]byte(v[k:k+n])), s.Name)
+			}
 		}
 		// base64: the encoding of the bytes that fill complete 3-byte groups is
 		// identical wherever the value sits in a larger encoded string, for

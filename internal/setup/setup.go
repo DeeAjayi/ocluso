@@ -21,10 +21,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/DeeAjayi/ocluso/internal/config"
 	"github.com/DeeAjayi/ocluso/internal/rcscan"
 )
 
@@ -199,15 +201,25 @@ func (o Options) rcFiles() []string {
 	switch sh {
 	case "bash":
 		files := []string{filepath.Join(o.Home, ".bashrc")}
-		bp := filepath.Join(o.Home, ".bash_profile")
-		if c, ok, _ := readFile(bp); ok && !strings.Contains(c, ".bashrc") {
-			files = append(files, bp)
+		// A login shell, which is what macOS terminals open, reads only the
+		// first of these.
+		for _, n := range []string{".bash_profile", ".bash_login", ".profile"} {
+			p := filepath.Join(o.Home, n)
+			if c, ok, _ := readFile(p); ok {
+				if !strings.Contains(c, ".bashrc") {
+					files = append(files, p)
+				}
+				return files
+			}
+		}
+		if runtime.GOOS == "darwin" {
+			files = append(files, filepath.Join(o.Home, ".bash_profile"))
 		}
 		return files
 	case "fish":
 		return nil
 	default: // zsh is the macOS default
-		return []string{filepath.Join(o.Home, ".zshrc")}
+		return []string{filepath.Join(config.ZDotDir(o.Home), ".zshrc")}
 	}
 }
 

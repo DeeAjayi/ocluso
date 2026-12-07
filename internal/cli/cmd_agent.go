@@ -149,6 +149,7 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 	} else {
 		a.printf("Removed ocluso's shell/agent integration. Your tokens are still in the keychain.\n")
 		a.noteWrappedMCP()
+		a.noteConverted()
 	}
 	return nil
 }
@@ -241,7 +242,7 @@ func (a *App) cmdHook(in []string) error {
 		case "Grep", "Glob":
 			d = agent.EvaluatePath(str(toolInput, "path"), gc)
 		case "Write", "Edit", "MultiEdit", "NotebookEdit":
-			d = agent.EvaluateWritePath(firstNonEmpty(str(toolInput, "file_path"), str(toolInput, "notebook_path")))
+			d = evaluateWrite(firstNonEmpty(str(toolInput, "file_path"), str(toolInput, "notebook_path")), str(input, "cwd"), toolInput)
 		}
 		if d.Deny {
 			cmd := str(toolInput, "command")
@@ -284,6 +285,52 @@ func (a *App) cmdHook(in []string) error {
 	return usagef("unknown hook %q", in[0])
 }
 
+// evaluateWrite judges a Write or Edit by the file it would leave behind.
+func evaluateWrite(path, cwd string, in map[string]any) agent.Decision {
+	if strings.HasPrefix(path, "~/") {
+		path = filepath.Join(config.Home(), path[2:])
+	} else if path != "" && !filepath.IsAbs(path) {
+		path = filepath.Join(cwd, path)
+	}
+	real := path // a link may lead into ocluso's folder
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		real = r
+	} else if r, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		real = filepath.Join(r, filepath.Base(path))
+	}
+	dir, _ := filepath.EvalSymlinks(config.Dir())
+	for _, p := range []string{path, real} {
+		if d := agent.EvaluateWritePath(p, config.Dir(), dir); d.Deny {
+			return d
+		}
+	}
+	base, parent := filepath.Base(path), filepath.Base(filepath.Dir(path))
+	if !(parent == ".claude" && (base == "settings.json" || base == "settings.local.json") || base == "hooks.json" && (parent == ".codex" || parent == ".cursor")) {
+		return agent.Decision{}
+	}
+	b, _ := os.ReadFile(path)
+	after := string(b)
+	if c, ok := in["content"].(string); ok {
+		after = c
+	}
+	edits, _ := in["edits"].([]any)
+	for _, e := range append([]any{in}, edits...) {
+		m, _ := e.(map[string]any)
+		from, _ := m["old_string"].(string)
+		to, _ := m["new_string"].(string)
+		n := 1
+		if all, _ := m["replace_all"].(bool); all {
+			n = -1
+		}
+		if from != "" {
+			after = strings.Replace(after, from, to, n)
+		} else if to != "" && after == "" {
+			after = to
+		}
+	}
+	return agent.EvaluateSettings(string(b), after)
+}
+
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // agentBriefing is injected into agent sessions: names and usage, never values.
@@ -321,6 +368,7 @@ func (a *App) agentBriefing() string {
 			b.WriteString("This repo's " + project.FileName + " declares: " + strings.Join(gate.proj.TokenNames(), ", ") + "\n")
 		}
 	}
+	b.WriteString(a.envBriefing(f))
 	b.WriteString("Run commands normally (shims inject tokens) or `ocluso run -t NAME -- <cmd>`. Never try to print or read a value.\n")
 	return b.String()
 }
@@ -402,6 +450,9 @@ func (a *App) cmdScanRC(in []string) error {
 	}
 	var views []view
 	f, _ := a.load()
+	if !a.stdinTTY() {
+		defer a.background()()
+	}
 	kr, _ := a.keyring()
 	stored := map[string]string{}
 	if compare && f != nil && kr != nil && len(fs) > 0 {
@@ -416,7 +467,7 @@ func (a *App) cmdScanRC(in []string) error {
 		if f != nil {
 			if t := f.ByEnv(x.Name); t != nil {
 				v.StoredAs, v.Match = t.Name, "different"
-				if !compare {
+				if _, read := stored[t.Name]; !read {
 					v.Match = "unknown"
 				}
 				if x.Value != "" && stored[t.Name] == x.Value {
@@ -535,18 +586,29 @@ func (a *App) cmdProject(in []string) error {
 		if gate.blocked() {
 			worst = health.Warning // present and healthy is not enough: it will not be injected
 		}
+		if !a.stdinTTY() {
+			defer a.background()()
+		}
 		kr, _ := a.keyring()
 		for _, n := range proj.TokenNames() {
 			t := f.Get(n)
+			if contains(gate.open, n) {
+				a.printf("  %-24s NOT SET UP  (finish with: ocluso trust)\n", n)
+				worst = health.Critical
+				continue
+			}
+			if u := f.Get(gate.uses[n]); u != nil {
+				t = u
+			}
 			if t == nil {
 				a.printf("  %-24s MISSING  (add it: ocluso add %s)\n", n, n)
 				worst = health.Critical
 				continue
 			}
 			if in[0] == "check" && kr != nil {
-				if t.AWSProfile != "" {
-					// nothing stored
-				} else if _, err := kr.Get(t.Name); err != nil {
+				if t.AWSProfile != "" || t.From != "" {
+					// nothing stored here
+				} else if _, err := kr.Get(t.Name); err != nil && !notNow(err) {
 					a.printf("  %-24s MISSING VALUE in keychain (%v)\n", n, err)
 					worst = health.Critical
 					continue

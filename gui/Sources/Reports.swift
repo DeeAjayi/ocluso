@@ -1,0 +1,290 @@
+import Foundation
+
+// What the CLI's reports say. Older CLIs lack some of these commands; then
+// decoding gives nil and the app leaves that part out. None contains a value.
+
+/// Mirrors `ocluso where --json`.
+struct WhereResponse: Codable, Equatable {
+    struct Place: Codable, Hashable, Identifiable {
+        var id: String { folder }
+        var folder: String
+        var exists: Bool?
+        var commands: [String]?
+        var uses: Int?
+        var last: Date?
+        var agents: [String]?
+        var declared: [String]? // ocluso.toml | use | env | mcp
+        var mcp_servers: [String]? // "github (Cursor)"
+        /// An MCP server started outside any folder, say.
+        var isUnknown: Bool { folder.isEmpty }
+        var isGone: Bool { exists == false && !isUnknown }
+    }
+    struct Entry: Codable, Equatable {
+        var name: String
+        var commands: [String]?
+        var places: [Place]?
+    }
+    var since: Date?
+    var tokens: [Entry]
+}
+
+/// Mirrors `ocluso integrations --json`.
+struct IntegrationsResponse: Codable, Equatable {
+    struct Part: Codable, Hashable { var name: String; var ok: Bool }
+    struct Tool: Codable, Hashable, Identifiable {
+        var id: String
+        var name: String
+        var status: String // connected | partial | missing | not_installed
+        var automatic: Bool?
+        var parts: [Part]?
+        var fix: String?
+        var file: String?    // where snippet goes
+        var snippet: String? // goes inside "mcpServers"
+        var note: String?
+    }
+    struct Server: Codable, Hashable, Identifiable {
+        var id: String { "\(file ?? "")|\(folder ?? "")|\(app ?? "")|\(server)" }
+        /// The file itself is the problem: it could not be read.
+        var isWholeFile: Bool { server == "(whole file)" }
+        var title: String { Outside.name(isWholeFile ? (file.map { ($0 as NSString).lastPathComponent } ?? "Settings file") : server) }
+        var appName: String? { app.map { Outside.shorten($0, 30) } }
+        /// The CLI's own command for moving the key, as arguments. nil if it offers none.
+        var move: (args: [String], cwd: String?)? {
+            guard status == "exposed", var c = CLI.suggested(fix ?? ""), c.args.starts(with: ["mcp-keys", "move"]) else { return nil }
+            // Only in this file: other apps may have a server of the same name.
+            if !c.args.contains("--file"), let f = file, !f.isEmpty {
+                guard !f.contains(",") else { return nil } // the option takes a list
+                c.args += ["--file", Folder.full(f)]
+            }
+            return c
+        }
+        var server: String
+        var app: String?
+        var file: String?
+        var status: String // protected | exposed | no_key | check
+        var keys: [String]?
+        var tokens: [String]?
+        var reason: String?
+        var in_git: Bool?
+        var fix: String?
+        var folder: String? // the project it belongs to
+    }
+    var tools: [Tool]
+    var mcp_servers: [Server]?
+}
+
+/// Mirrors `ocluso mcp-keys move SERVER --dry-run --json`.
+struct MCPKeysResponse: Codable {
+    struct Server: Codable, Hashable, Identifiable {
+        var id: String { "\(file)|\(server)" }
+        var file: String
+        var server: String
+        var keys: [String]?
+        var action: String // move | keep
+        var reason: String?
+        var tokens: [String]?
+        var in_git: Bool?
+    }
+    var servers: [Server]
+}
+
+/// Mirrors `ocluso doctor --json`.
+struct DoctorResponse: Codable, Equatable {
+    struct Check: Codable, Hashable {
+        var id: String // can repeat
+        var title: String
+        var status: String // ok | warn | fail
+        var detail: String?
+        var fix: String? // to show, never to run
+    }
+    var ok: Bool
+    var checks: [Check]
+}
+
+/// Mirrors `ocluso dotenv --json`.
+struct DotenvResponse: Codable, Equatable {
+    struct Ref: Codable, Hashable {
+        var `var`: String
+        var token: String?
+        var stored: Bool?
+    }
+    struct Plain: Codable, Hashable {
+        var `var`: String
+        var line: Int?
+        var reason: String? // empty: can be moved
+    }
+    struct File: Codable, Hashable, Identifiable {
+        var id: String { file }
+        var file: String
+        var trust: String? // trusted | untrusted | changed | replaced | none
+        var in_git: Bool?
+        var refs: [Ref]?
+        var plain: [Plain]?
+        var problem: String?
+    }
+    var files: [File]
+}
+
+/// Mirrors `ocluso sources --json`: other secret managers a key can stay in.
+struct SourcesResponse: Codable, Equatable {
+    struct Source: Codable, Hashable, Identifiable {
+        var id: String
+        var name: String
+        var scheme: String
+        var installed: Bool?
+        var example: String?
+    }
+    var sources: [Source]
+}
+
+enum Folder {
+    /// "/Users/maya/api" -> "~/api"
+    static func short(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        if path == home { return "~" }
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+    static func full(_ path: String) -> String {
+        path == "~" || path.hasPrefix("~/") ? NSHomeDirectory() + path.dropFirst() : path
+    }
+    /// Safe to paste into a shell, with a leading ~ still working.
+    static func quoted(_ path: String) -> String {
+        let p = short(path)
+        if p.range(of: "^[A-Za-z0-9~/._@+][A-Za-z0-9~/._@+-]*$", options: .regularExpression) != nil { return p }
+        let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        return p.hasPrefix("~/") ? "~/" + q(String(p.dropFirst(2))) : q(p)
+    }
+    /// macOS asks the user before an app may look in these, so only go there when they ask.
+    static func isPrivate(_ path: String) -> Bool {
+        let p = short(full(path))
+        return p == "~" || ["~/Documents", "~/Desktop", "~/Downloads", "~/Library", "~/Pictures", "~/Movies", "~/Music", "/Volumes", "/Network"]
+            .contains { p == $0 || p.hasPrefix($0 + "/") }
+    }
+}
+
+// MARK: - Activity by task
+
+/// What one person or agent did in one folder in one go, or one kind of change.
+struct ActivityTask: Identifiable, Hashable {
+    let id: String // of its oldest entry, so it stays the same while the task goes on
+    let actor: String
+    let folder: String?
+    let entries: [AuditEntry] // newest first
+
+    var last: Date { entries[0].time }
+    var used: [AuditEntry] { entries.filter { $0.event == "access" } }
+    var blocked: [AuditEntry] { entries.filter { $0.event == "denied" } }
+    var isUse: Bool { ["access", "denied"].contains(entries[0].event) }
+    var isAgent: Bool { actor != "human" }
+    var mark: String { entries[0].event == "check" ? "check" : actor } // for ActorMark
+    var tokens: [String] {
+        var seen = Set<String>()
+        return entries.flatMap { $0.tokens ?? [] }.filter { seen.insert($0).inserted }
+    }
+    var failed: Int { used.filter { $0.exit != nil && $0.exit != "exit 0" }.count }
+
+    /// Breaks longer than this start a new task.
+    static let pause: TimeInterval = 45 * 60
+
+    /// Takes entries newest first. `roots` are known folders, so work in ~/api/src counts as ~/api.
+    static func group(_ entries: [AuditEntry], roots: [String] = []) -> [ActivityTask] {
+        struct Open { var actor: String; var folder: String?; var entries: [AuditEntry] }
+        var tasks: [Open] = []
+        var open: [String: Int] = [:]
+        var known: [String: String] = [:] // cwd -> folder
+        for e in entries {
+            let use = e.event == "access" || e.event == "denied"
+            var folder: String?
+            if use, let cwd = e.cwd, !cwd.isEmpty {
+                let f = known[cwd] ?? root(of: Folder.short(cwd), in: roots)
+                known[cwd] = f
+                folder = f
+            }
+            let who = e.actor + "|" + (e.client ?? "")
+            // Checks, additions and deletions often come in batches; other changes are told apart by key.
+            let batch = ["check", "add", "remove"].contains(e.event)
+            let key = use ? "\(who)|in|\(folder ?? "")" : "\(who)|\(e.event)|\(batch ? "" : (e.tokens ?? []).joined(separator: ","))"
+            if let i = open[key], let prev = tasks[i].entries.last, prev.time.timeIntervalSince(e.time) <= (use ? pause : 300),
+               Calendar.current.isDate(prev.time, inSameDayAs: e.time) {
+                tasks[i].entries.append(e)
+            } else {
+                open[key] = tasks.count
+                tasks.append(Open(actor: e.actor, folder: folder, entries: [e]))
+            }
+        }
+        return tasks.map { ActivityTask(id: $0.entries.last!.id, actor: $0.actor, folder: $0.folder, entries: $0.entries) }
+    }
+
+    private static func root(of folder: String, in roots: [String]) -> String {
+        roots.filter { folder == $0 || folder.hasPrefix($0 + "/") }.max { $0.count < $1.count } ?? folder
+    }
+
+    /// The name an MCP app gave itself, if there is one.
+    var who: String { isAgent ? Outside.name(entries[0].client ?? Agents.label(actor), max: 30).trimmingCharacters(in: CharacterSet(charactersIn: entries[0].client == nil ? "“”" : "")) : "You" }
+    /// The folder, for a sentence.
+    var place: String? { folder.map { Outside.name($0, max: 60) } }
+    private var keys: String {
+        let t = tokens
+        return t.isEmpty ? "a key" : (t.count <= 2 ? t.joined(separator: " and ") : Fmt.count(t.count, "key"))
+    }
+
+    /// "Claude Code in ~/api", or "You replaced NPM_TOKEN".
+    var title: String {
+        if isUse { return place.map { "\(who) in \($0)" } ?? who }
+        switch entries[0].event {
+        case "check": return "Checked \(keys)"
+        case "copy": return "\(who) copied \(keys)"
+        case "add": return "\(who) added \(keys)"
+        case "rotate": return "\(who) replaced \(keys)"
+        case "edit": return "\(who) changed \(keys)"
+        case "remove": return "\(who) deleted \(keys)"
+        case "setup": return "\(who) connected tools to Ocluso"
+        case "teardown": return "\(who) disconnected tools from Ocluso"
+        case "request": return "\(who) asked for \(keys)"
+        case "trust": return "\(who) approved a folder"
+        case "untrust": return "\(who) withdrew a folder's approval"
+        case "cleanup": return "\(who) removed plain-text copies of \(keys)"
+        default: return "\(who): \(entries[0].event.replacingOccurrences(of: "_", with: " "))"
+        }
+    }
+
+    /// "3 commands, 1 blocked"
+    var summary: String {
+        guard isUse else {
+            guard entries[0].event == "check" else { return "" }
+            let bad = entries.filter { !($0.result ?? "").hasPrefix("valid") }.count
+            return bad > 0 ? "\(bad) didn't pass" : (entries.count == 1 ? "works" : "all work")
+        }
+        var parts: [String] = []
+        if !used.isEmpty { parts.append(Fmt.count(used.count, "command")) }
+        if failed > 0 { parts.append("\(failed) failed") }
+        if !blocked.isEmpty { parts.append("\(blocked.count) blocked") }
+        return parts.joined(separator: ", ")
+    }
+
+    func matches(_ q: String) -> Bool {
+        q.isEmpty || title.localizedCaseInsensitiveContains(q) || entries.contains { e in
+            ((e.tokens ?? []) + [e.command, e.cwd, e.client].compactMap { $0 }).contains { $0.localizedCaseInsensitiveContains(q) }
+        }
+    }
+}
+
+extension AuditEntry {
+    /// Why it was blocked, in plain words.
+    var reason: String {
+        let r = result ?? ""
+        if r.hasPrefix("guard: ") {
+            switch String(r.dropFirst(7)) {
+            case "env-dump": return "it would list every variable, keys included"
+            case "keychain-file", "keyring-file": return "it would read the files keys are kept in"
+            case "project-trust": return "only you can approve a folder"
+            case "audit-tamper": return "it would change Ocluso's log"
+            default: return "it could have shown a key"
+            }
+        }
+        if r.contains("off-limits") { return "this key is off-limits to AI agents" }
+        if r.hasPrefix("project file not trusted") { return "you haven't approved this folder's settings" }
+        if r.contains("not an approved MCP server") { return "this MCP server isn't approved" }
+        return r.replacingOccurrences(of: "token", with: "key")
+    }
+}

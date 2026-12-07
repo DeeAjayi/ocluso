@@ -82,6 +82,7 @@ func (s *mcpServer) send(v any) {
 
 func (a *App) cmdMCP() error {
 	a.Agent = true
+	a.parent = nil // the app's settings may choose another OCLUSO_HOME for this server
 	if a.AgentName == "" {
 		a.AgentName = unknownClient
 	}
@@ -430,7 +431,9 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 			return cmdFail("cwd does not exist or is not a directory: " + args.Cwd)
 		}
 	}
-	if d := agent.Evaluate(args.Command, a.guardContext()); d.Deny {
+	gc := a.guardContext()
+	gc.Injected = true
+	if d := agent.Evaluate(args.Command, gc); d.Deny {
 		a.audit(audit.Entry{Event: "denied", Via: "mcp", Command: args.Command, Cwd: args.Cwd, Result: "guard: " + d.Rule})
 		return cmdFail(d.Reason)
 	}
@@ -457,6 +460,9 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 		if perr != nil {
 			a.eprintf("ocluso: warning: %v\n", perr)
 		}
+		if msg := gate.openMsg(); msg != "" {
+			a.eprintf("ocluso: warning: %s\n", msg)
+		}
 		if proj := gate.trusted(); proj != nil {
 			names, aliases = proj.TokenNames(), proj.Env
 		} else if gate.blocked() {
@@ -473,6 +479,11 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 	if err != nil {
 		return cmdFail(err.Error())
 	}
+	done, err := a.useStandIns(f, r, []string{args.Command}, nil)
+	if err != nil {
+		return cmdFail("not run: " + err.Error())
+	}
+	defer done()
 	// Shimmed commands inside the snippet still get their bound tokens.
 	r.env["PATH"] = config.ShimDir() + string(filepath.ListSeparator) + os.Getenv("PATH")
 	r.env["OCLUSO_AGENT"] = a.AgentName
@@ -679,6 +690,9 @@ func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMes
 	}
 	if t.AWSProfile != "" {
 		return requestStatus("error", t.Name, "this is an AWS profile with nothing to rotate; ask the user to run: ocluso login "+t.Name)
+	}
+	if t.From != "" {
+		return requestStatus("error", t.Name, "this value is kept in "+storeLabel(t.Store)+", which ocluso only reads; ask the user to change it there")
 	}
 	where := checks.DefaultAPI(t.Provider)
 	if where == "" {

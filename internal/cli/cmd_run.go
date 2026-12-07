@@ -14,10 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/DeeAjayi/ocluso/internal/agent"
 	"github.com/DeeAjayi/ocluso/internal/audit"
 	"github.com/DeeAjayi/ocluso/internal/awsprofile"
 	"github.com/DeeAjayi/ocluso/internal/clip"
 	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/dotenv"
 	"github.com/DeeAjayi/ocluso/internal/project"
 	"github.com/DeeAjayi/ocluso/internal/runner"
 	"github.com/DeeAjayi/ocluso/internal/store"
@@ -60,7 +62,7 @@ func stablePath(p string) string {
 }
 
 func (a *App) cmdRun(in []string) (int, error) {
-	p, err := parse(in, []spec{{"token", "t", kMulti}, {"env", "e", kMulti}, {"no-mask", "", kBool}, {"pty", "", kString}, {"no-project", "", kBool}}, true)
+	p, err := parse(in, []spec{{"token", "t", kMulti}, {"env", "e", kMulti}, {"no-mask", "", kBool}, {"pty", "", kString}, {"no-project", "", kBool}, {"env-file", "", kString}, {"stand-in", "", kOpt}, {"clean-env", "", kBool}}, true)
 	if err != nil {
 		return exitUsage, err
 	}
@@ -79,6 +81,9 @@ func (a *App) cmdRun(in []string) (int, error) {
 			return exitErr, errors.New("--no-mask is only allowed in an interactive terminal")
 		}
 	}
+	if p.has("no-project") && p.has("env-file") {
+		return exitUsage, usagef("--no-project ignores every env file, so it can't be combined with --env-file")
+	}
 	f, err := a.load()
 	if err != nil {
 		return exitErr, err
@@ -95,6 +100,32 @@ func (a *App) cmdRun(in []string) (int, error) {
 		names = append(names, tok)
 	}
 	explicit := len(names) > 0
+	var env envGate // references in .env files; only approved ones are in env.refs
+	// With --clean-env, -t and -e are the whole list unless a file is named too.
+	if !p.has("no-project") && !(p.has("clean-env") && explicit && !p.has("env-file")) {
+		if env, err = a.lookupEnv(".", p.multi("env-file")); err != nil {
+			if !explicit || p.has("env-file") {
+				return exitErr, fmt.Errorf("not run: %w\n  Fix that, or leave env files out with --no-project", err)
+			}
+			a.eprintf("ocluso: warning: %v (file ignored)\n", err)
+			env = envGate{}
+		}
+		a.denyEnv(env, "run", strings.Join(argv, " "))
+		if !env.named && len(env.refs) > 0 {
+			var both []string
+			for _, v := range refVars(env) {
+				if m := modeVars(filepath.Dir(env.from[v]))[v]; m != "" {
+					both = append(both, v+" ("+m+")")
+				}
+			}
+			if len(both) > 0 {
+				a.eprintf("ocluso: note: this run uses the key in .env for %s, not the other file's\n", strings.Join(both, ", "))
+			}
+		}
+		for _, n := range env.ignored {
+			a.eprintf("ocluso: warning: %s\n", n)
+		}
+	}
 	var sel selection
 	if explicit {
 		sel = applyUses(f, ".", filepath.Base(argv[0]), names, aliases, true, false)
@@ -108,6 +139,9 @@ func (a *App) cmdRun(in []string) (int, error) {
 		}
 		// Only a declaration the user approved on this machine is honoured.
 		proj := gate.trusted()
+		if msg := gate.openMsg(); msg != "" {
+			return exitErr, errors.New("not run: " + msg)
+		}
 		names, aliases = implicitTokens(f, proj, argv[0])
 		if proj != nil && !proj.AppliesTo(filepath.Base(argv[0])) {
 			// explicit `run` in a project injects everything it declares
@@ -118,12 +152,12 @@ func (a *App) cmdRun(in []string) (int, error) {
 		names, aliases = sel.names, sel.aliases
 		if gate.blocked() {
 			a.denyProject(gate, "run", strings.Join(argv, " "), "")
-			if len(names) == 0 {
-				return exitErr, exitError{exitErr, "ocluso: nothing to inject, so the command was not run (pass -t NAME to choose tokens yourself)"}
-			}
 		}
-		if len(names) == 0 {
-			return exitUsage, usagef("no tokens selected: pass -t NAME, bind tokens to %s (ocluso edit NAME --for %s), or declare them in %s",
+		if len(names)+len(env.refs)+len(env.open) == 0 && (gate.blocked() || len(env.blocked) > 0) {
+			return exitErr, exitError{exitErr, "ocluso: nothing to inject, so the command was not run (pass -t NAME to choose tokens yourself)"}
+		}
+		if len(names)+len(env.refs)+len(env.open) == 0 {
+			return exitUsage, usagef("no tokens selected: pass -t NAME, bind tokens to %s (ocluso edit NAME --for %s), declare them in %s, or refer to them in .env (ocluso dotenv)",
 				filepath.Base(argv[0]), filepath.Base(argv[0]), project.FileName)
 		}
 	}
@@ -131,8 +165,25 @@ func (a *App) cmdRun(in []string) (int, error) {
 	if err == nil {
 		err = sel.enforce(r)
 	}
+	if err == nil {
+		err = a.addEnvRefs(f, r, env, explicit, false, filepath.Base(argv[0]))
+	}
 	if err != nil {
 		return exitErr, err
+	}
+	only := strings.FieldsFunc(strings.Join(p.multi("stand-in"), ","), func(c rune) bool { return c == ',' })
+	for _, n := range only {
+		if !contains(r.names, n) {
+			return exitErr, fmt.Errorf("--stand-in names %s, which this command does not get; add -t %s", printable(n), printable(n))
+		}
+	}
+	done, err := a.useStandIns(f, r, argv, func(n string) bool { return p.has("stand-in") && (len(only) == 0 || contains(only, n)) })
+	if err != nil {
+		return exitErr, fmt.Errorf("not run: %w", err)
+	}
+	defer done()
+	if r.standIn && p.has("no-mask") {
+		return exitErr, errors.New("not run: a stand-in needs ocluso to stay in between, so it can't be combined with --no-mask")
 	}
 	pty := p.str("pty")
 	if pty == "" {
@@ -142,14 +193,47 @@ func (a *App) cmdRun(in []string) (int, error) {
 	res := ""
 	if p.has("no-mask") {
 		res = "unmasked (interactive)"
+	} else if r.standIn {
+		res = "stand-in: " + r.env[standInEnv]
 	}
 	a.audit(audit.Entry{ID: id, Event: "access", Via: "run", Tokens: r.names, Command: strings.Join(argv, " "), Result: res}, r.secrets...)
 	var hidden atomic.Int64
-	code, err := runner.Run(argv, runner.Options{Hidden: &hidden, Env: r.env, Secrets: r.secrets, Mask: !p.has("no-mask"),
+	var base []string
+	if p.has("clean-env") {
+		base = cleanEnv(os.Environ())
+	}
+	code, err := runner.Run(argv, runner.Options{Hidden: &hidden, Base: base, Env: r.env, Secrets: r.secrets, Mask: !p.has("no-mask"),
 		PTY: pty, ExcludePathDir: config.ShimDir(), Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr})
 	a.audit(audit.Entry{ID: id, Event: "end", Via: "run", Tokens: r.names, Command: strings.Join(argv, " "),
 		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load()}, r.secrets...)
 	return code, err
+}
+
+// cleanEnv keeps what programs need to run at all, and nothing that could be a
+// credential. The agent markers stay, or an agent could hide behind it.
+func cleanEnv(environ []string) []string {
+	keep := map[string]bool{}
+	for _, n := range strings.Fields(`HOME USER LOGNAME SHELL PATH PWD TMPDIR TERM COLORTERM NO_COLOR COLUMNS LINES LANG TZ CI
+		XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+		SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE CURL_CA_BUNDLE
+		HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
+		OCLUSO_HOME OCLUSO_KEYRING OCLUSO_SERVICE OCLUSO_NO_SYSLOG OCLUSO_TEST_KEYRING_DIR OCLUSO_TEST_IGNORE_PARENTS`) {
+		keep[n] = true
+	}
+	for _, m := range agent.Markers {
+		keep[m.Env] = true
+	}
+	out := []string{}
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		if strings.HasSuffix(strings.ToLower(k), "_proxy") && strings.Contains(v, "@") {
+			continue // a proxy address with a password in it
+		}
+		if keep[k] || strings.HasPrefix(k, "LC_") {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // cmdShimExec is invoked by a shim: inject bound/project tokens, or exec directly.
@@ -158,6 +242,9 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 		return exitUsage, usagef("shim-exec needs a command")
 	}
 	cmd := in[0]
+	if strings.Contains(cmd, "/") { // shims pass a bare name; a path could be any program called "gh"
+		return exitUsage, usagef("shim-exec takes a command name, not a path")
+	}
 	if os.Getenv(awsprofile.NoInjectEnv) != "" {
 		return runner.Run(in, runner.Options{ExcludePathDir: config.ShimDir(), PTY: "auto", Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr})
 	}
@@ -176,32 +263,101 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 		}
 		// Tokens the user bound to this command are always injected; what the
 		// repository's file asks for is injected only once the user trusts it.
-		names, aliases = implicitTokens(f, gate.trusted(), cmd)
+		proj := gate.trusted()
+		if base := filepath.Base(cmd); contains(f.Settings.ExtraShims, base) && proj != nil {
+			if installs(base, in[1:]) {
+				// Dependencies' install scripts don't get the project's keys, not
+				// even if its file lists npm: that is meant for its own scripts.
+				if contains(proj.Commands, base) && len(proj.Tokens) > 0 {
+					a.eprintf("ocluso: installing runs other people's code, so this project's keys were not given to it. If the registry needs one: ocluso run -t NAME -- %s\n", strings.Join(in, " "))
+				}
+				proj = nil
+			} else {
+				proj = a.trimProject(proj, f, base)
+			}
+		}
+		names, aliases = implicitTokens(f, proj, cmd)
 		sel = applyUses(f, ".", filepath.Base(cmd), names, aliases, false, false)
 		names, aliases = sel.names, sel.aliases
+		if msg := gate.openMsg(); msg != "" && gate.proj.AppliesTo(filepath.Base(cmd)) {
+			a.eprintf("ocluso: warning: %s\n", msg)
+		}
 		if gate.blocked() && gate.proj.AppliesTo(filepath.Base(cmd)) {
 			a.denyProject(gate, "shim", strings.Join(in, " "), "")
 		}
 	}
 	opts := runner.Options{ExcludePathDir: config.ShimDir(), PTY: "auto", Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr}
+	// References in .env files apply only to commands the user chose for it.
+	var env envGate
+	useEnv := f != nil && contains(f.Settings.ExtraShims, filepath.Base(cmd))
+	if useEnv && installs(filepath.Base(cmd), in[1:]) {
+		useEnv = false
+		opts.Env = map[string]string{}
+		for v := range outerRefs() { // inside `npm run`, which has them
+			opts.Env[v] = runner.Unset
+		}
+	}
+	if useEnv {
+		if env, err = a.lookupEnv(".", nil); err != nil {
+			a.eprintf("ocluso: warning: %v (file ignored)\n", err)
+			env = envGate{}
+		}
+		a.denyEnv(env, "shim", strings.Join(in, " "))
+		for _, v := range refVars(env) {
+			if _, set := os.LookupEnv(v); !set || dotenv.IsRef(os.Getenv(v)) {
+				if a.blockRepoVar(v, filepath.Base(env.from[v]), filepath.Base(cmd), modeVars(filepath.Dir(env.from[v]))) {
+					delete(env.refs, v)
+					delete(env.open, v)
+				}
+			}
+		}
+	}
 	var injected []string
-	if len(names) > 0 {
+	res := ""
+	if len(names) > 0 || len(env.sets) > 0 {
 		r, err := a.resolveTokens(f, names, aliases, false, filepath.Base(cmd))
 		if e := sel.enforce(r); e != nil {
 			return exitErr, e
 		}
 		if err != nil {
 			a.eprintf("ocluso: warning: %v\n", err)
-		} else if len(r.names) > 0 {
-			opts.Env, opts.Secrets, opts.Mask = r.env, r.secrets, true
-			injected = r.names
+		} else {
+			if useEnv {
+				if err := a.addEnvRefs(f, r, env, false, true, filepath.Base(cmd)); err != nil {
+					return exitErr, err
+				}
+			}
+			done, err := a.useStandIns(f, r, in, nil)
+			if err != nil {
+				before := len(r.names)
+				dropStandIns(f, r)
+				if sel.enforce(r) != nil || len(r.names) == before {
+					return exitErr, fmt.Errorf("not run: %w", err)
+				}
+				a.eprintf("ocluso: key not given to %s: %v\n", filepath.Base(cmd), err)
+			} else {
+				defer done()
+			}
+			if r.standIn {
+				res = "stand-in: " + r.env[standInEnv]
+			}
+			for v, x := range r.env {
+				if opts.Env == nil {
+					opts.Env = map[string]string{}
+				}
+				opts.Env[v] = x
+			}
+			if len(r.names) > 0 {
+				opts.Secrets, opts.Mask = r.secrets, true
+				injected = r.names
+			}
 		}
 	}
 	if len(injected) == 0 {
 		return runner.Run(in, opts) // nothing injected: plain exec, nothing to audit
 	}
 	id, start := audit.NewID(), time.Now()
-	a.audit(audit.Entry{ID: id, Event: "access", Via: "shim", Tokens: injected, Command: strings.Join(in, " ")}, opts.Secrets...)
+	a.audit(audit.Entry{ID: id, Event: "access", Via: "shim", Tokens: injected, Command: strings.Join(in, " "), Result: res}, opts.Secrets...)
 	var hidden atomic.Int64
 	opts.Hidden = &hidden
 	code, err := runner.Run(in, opts)
@@ -247,9 +403,9 @@ func (a *App) cmdCopy(in []string) error {
 	if t.AWSProfile != "" {
 		return fmt.Errorf("%s has no stored value to copy", t.Name)
 	}
-	v, err := kr.Get(t.Name)
+	v, err := kr.Fetch(t.Name)
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot read %s from %s: %w", t.Name, storeLabel(kr.StoreName(t.Name)), err)
 	}
 	if err := clip.Set(v); err != nil {
 		return err

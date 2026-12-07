@@ -7,6 +7,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 )
 
 // Home returns the user's home directory (honours $HOME so tests can sandbox).
@@ -21,13 +23,23 @@ func Home() string {
 // Dir is ocluso's config directory: $OCLUSO_HOME, else
 // $XDG_CONFIG_HOME/ocluso, else ~/.config/ocluso.
 func Dir() string {
-	if d := os.Getenv("OCLUSO_HOME"); d != "" {
+	return DirFor(func(k string) string {
+		if k == "HOME" {
+			return Home()
+		}
+		return os.Getenv(k)
+	})
+}
+
+// DirFor is Dir for a given environment.
+func DirFor(getenv func(string) string) string {
+	if d := getenv("OCLUSO_HOME"); d != "" {
 		return d
 	}
-	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
+	if x := getenv("XDG_CONFIG_HOME"); x != "" {
 		return filepath.Join(x, "ocluso")
 	}
-	return filepath.Join(Home(), ".config", "ocluso")
+	return filepath.Join(getenv("HOME"), ".config", "ocluso")
 }
 
 // LegacyDir is where the config lived before the rename to ocluso.
@@ -73,4 +85,28 @@ func KeychainService() string {
 		return s
 	}
 	return "ocluso"
+}
+
+var zdotdirRe = regexp.MustCompile(`(?m)^\s*(?:export\s+)?ZDOTDIR=["']?([^"'\s;#]+)`)
+
+// ZDotDir is where zsh looks for its startup files: $ZDOTDIR, which is often
+// set in ~/.zshenv and so unknown to programs started from the Dock.
+func ZDotDir(home string) string {
+	z := os.Getenv("ZDOTDIR")
+	if z == "" {
+		if fi, err := os.Stat(filepath.Join(home, ".zshenv")); err == nil && fi.Mode().IsRegular() && fi.Size() < 1<<20 {
+			b, _ := os.ReadFile(filepath.Join(home, ".zshenv"))
+			if m := zdotdirRe.FindSubmatch(b); m != nil {
+				z = strings.NewReplacer("${XDG_CONFIG_HOME:-$HOME/.config}", home+"/.config", "${HOME}", home, "$HOME", home,
+					"${XDG_CONFIG_HOME}", home+"/.config", "$XDG_CONFIG_HOME", home+"/.config").Replace(string(m[1]))
+				if strings.HasPrefix(z, "~/") {
+					z = home + z[1:]
+				}
+			}
+		}
+	}
+	if fi, err := os.Stat(z); !filepath.IsAbs(z) || err != nil || !fi.IsDir() {
+		return home
+	}
+	return filepath.Clean(z)
 }

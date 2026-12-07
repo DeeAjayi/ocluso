@@ -8,7 +8,10 @@
 //	[env]                              # optional: extra env var aliases
 //	GH_TOKEN = "GITHUB_TOKEN"
 //
-// Only this TOML subset is supported (strings, string arrays, one [env] table),
+//	[from]                             # optional: where the team keeps a key
+//	STRIPE_KEY = "op://Engineering/Stripe/test key"
+//
+// Only this TOML subset is supported (strings, string arrays, two tables),
 // which keeps ocluso dependency-free.
 package project
 
@@ -33,7 +36,8 @@ type Project struct {
 	Path     string            `json:"path"`
 	Tokens   []string          `json:"tokens"`
 	Commands []string          `json:"commands,omitempty"`
-	Env      map[string]string `json:"env,omitempty"` // env var -> token name
+	Env      map[string]string `json:"env,omitempty"`  // env var -> token name
+	From     map[string]string `json:"from,omitempty"` // token name -> address in a secret manager
 }
 
 // AppliesTo reports whether shim injection applies to command cmd.
@@ -86,7 +90,7 @@ func Load(path string) (*Project, error) {
 		return nil, err
 	}
 	defer f.Close()
-	p := &Project{Path: path, Env: map[string]string{}}
+	p := &Project{Path: path, Env: map[string]string{}, From: map[string]string{}}
 	path = Printable(path) // for error messages below
 	table := ""
 	sc := bufio.NewScanner(f)
@@ -102,8 +106,8 @@ func Load(path string) (*Project, error) {
 				return nil, fmt.Errorf("%s:%d: bad table header", path, ln)
 			}
 			table = strings.TrimSpace(line[1 : len(line)-1])
-			if table != "env" {
-				return nil, fmt.Errorf("%s:%d: unknown table (only [env] is supported)", path, ln)
+			if table != "env" && table != "from" {
+				return nil, fmt.Errorf("%s:%d: unknown table (only [env] and [from] are supported)", path, ln)
 			}
 			continue
 		}
@@ -114,12 +118,18 @@ func Load(path string) (*Project, error) {
 		k = unquoteKey(strings.TrimSpace(k))
 		v = strings.TrimSpace(v)
 		switch {
-		case table == "env":
+		case table != "":
 			s, err := parseString(v)
 			if err != nil {
 				return nil, fmt.Errorf("%s:%d: %v", path, ln, err)
 			}
-			p.Env[k] = s
+			if table == "env" {
+				p.Env[k] = s
+			} else if _, twice := p.From[k]; twice {
+				return nil, fmt.Errorf("%s:%d: the same name twice in [from]", path, ln)
+			} else {
+				p.From[k] = s
+			}
 		case k == "tokens" || k == "commands":
 			arr, err := parseArray(v)
 			if err != nil {
@@ -131,7 +141,7 @@ func Load(path string) (*Project, error) {
 				p.Commands = arr
 			}
 		default:
-			return nil, fmt.Errorf("%s:%d: unknown key (only tokens, commands and an [env] table are supported)", path, ln)
+			return nil, fmt.Errorf("%s:%d: unknown key (only tokens, commands and the tables [env] and [from] are supported)", path, ln)
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -154,6 +164,9 @@ var (
 // errors say where the problem is but never repeat the offending text: they
 // are shown on terminals and to agents.
 func (p *Project) Validate() error {
+	if err := p.checkFrom(); err != nil {
+		return err
+	}
 	const shape = "use letters, digits, '_', '.', '-'"
 	for i, t := range p.Tokens {
 		if !nameRe.MatchString(t) {
@@ -168,6 +181,9 @@ func (p *Project) Validate() error {
 	for k, v := range p.Env {
 		if !envRe.MatchString(k) {
 			return errors.New("[env] has a key that is not a valid environment variable name")
+		}
+		if UnsafeVar(k) {
+			return fmt.Errorf("[env] may not set $%s: it controls how programs run", k)
 		}
 		if !nameRe.MatchString(v) {
 			return fmt.Errorf("[env] maps $%s to something that is not a plain token name (%s)", k, shape)
@@ -196,13 +212,16 @@ func Printable(s string) string {
 	return s
 }
 
-// TokenNames returns all tokens referenced (tokens + env alias targets).
+// TokenNames returns all tokens referenced (tokens, alias targets and [from]).
 func (p *Project) TokenNames() []string {
 	set := map[string]bool{}
 	for _, t := range p.Tokens {
 		set[t] = true
 	}
 	for _, t := range p.Env {
+		set[t] = true
+	}
+	for t := range p.From {
 		set[t] = true
 	}
 	out := make([]string, 0, len(set))

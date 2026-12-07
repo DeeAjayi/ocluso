@@ -16,7 +16,10 @@ type Router struct {
 	byToken         map[string]string
 	open            func(name string) (Backend, error)
 	cache           map[string]Backend
-	mu              sync.Mutex // the MCP server uses the router from many goroutines
+	// Background is set when nobody is waiting: then only Quiet stores are
+	// read, by Get and Fetch alike.
+	Background bool
+	mu         sync.Mutex // the MCP server uses the router from many goroutines
 }
 
 // NewRouter builds a router. byToken maps token name -> store name.
@@ -69,7 +72,47 @@ func (r *Router) Set(name, value string) error {
 	return b.Set(name, value)
 }
 
+// external is a store that belongs to another secret manager. Reading it can
+// ask the user to approve or sign in.
+type external interface{ External() string }
+
+// IsExternal returns the name of the secret manager behind b, or "".
+func IsExternal(b Backend) string {
+	if x, ok := b.(external); ok {
+		return x.External()
+	}
+	return ""
+}
+
+// ErrNotRead means a value was left alone because reading it could have
+// prompted the user.
+type ErrNotRead struct{ Store string }
+
+func (e ErrNotRead) Error() string {
+	return "kept in " + e.Store + ", which is not read in the background (nobody may be there to approve it)"
+}
+
+// Get reads a value to compare or look something up. It never bothers the
+// user: for a token kept in another secret manager it returns ErrNotRead.
 func (r *Router) Get(name string) (string, error) {
+	b, err := r.For(name)
+	if err != nil {
+		return "", err
+	}
+	if s := IsExternal(b); s != "" {
+		return "", ErrNotRead{s}
+	}
+	if r.Background && !Quiet(r.StoreName(name)) {
+		return "", ErrNotRead{b.Description()}
+	}
+	return b.Get(name)
+}
+
+// Fetch reads a value because a command, or the user, needs it now.
+func (r *Router) Fetch(name string) (string, error) {
+	if r.Background {
+		return r.Get(name)
+	}
 	b, err := r.For(name)
 	if err != nil {
 		return "", err
@@ -102,7 +145,9 @@ func (r *Router) Description() string {
 	}
 	var parts []string
 	for n := range set {
-		if b, err := r.Backend(n); err == nil {
+		if b, err := r.Backend(n); err == nil && IsExternal(b) != "" {
+			continue // holds nothing of ours
+		} else if err == nil {
 			parts = append(parts, b.Description())
 		} else {
 			parts = append(parts, fmt.Sprintf("%s (unavailable)", n))

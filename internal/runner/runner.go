@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,12 +29,14 @@ import (
 
 	"github.com/DeeAjayi/ocluso/internal/redact"
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
 // Options configure Run.
 type Options struct {
 	Env     map[string]string // variables to inject (name -> value)
+	Base    []string          // the environment to add them to; nil: this process's own
 	Secrets []redact.Secret   // values to mask in output
 	Hidden  *atomic.Int64     // if set, counts the values masked
 	Mask    bool              // false: exec directly, no output filtering
@@ -48,6 +51,10 @@ type Options struct {
 
 // ActiveEnv marks processes running under ocluso (used to avoid nested PTYs).
 const ActiveEnv = "OCLUSO_ACTIVE"
+
+// InjectedEnv lists the names of the variables ocluso injected, so that a
+// secret manager's tool started further down does not get them.
+const InjectedEnv = "OCLUSO_INJECTED"
 
 // LookPath resolves name on PATH, skipping exclude (the shim directory).
 func LookPath(name, exclude string) (string, error) {
@@ -86,23 +93,49 @@ const Unset = "\x00unset"
 
 // BuildEnv returns base with inject applied (replacing existing entries).
 func BuildEnv(base []string, inject map[string]string) []string {
-	out := make([]string, 0, len(base)+len(inject)+1)
+	out := make([]string, 0, len(base)+len(inject)+2)
+	injected := map[string]bool{}
 	for _, kv := range base {
-		k, _, _ := strings.Cut(kv, "=")
+		k, v, _ := strings.Cut(kv, "=")
+		if k == InjectedEnv {
+			for _, n := range strings.Split(v, ",") {
+				injected[n] = true
+			}
+			continue
+		}
 		if _, ok := inject[k]; ok || k == ActiveEnv {
 			continue
 		}
 		out = append(out, kv)
 	}
 	for k, v := range inject {
+		delete(injected, k)
 		if v != Unset {
 			out = append(out, k+"="+v)
+			injected[k] = k != "PATH" && !strings.HasPrefix(k, "OCLUSO_")
 		}
+	}
+	var names []string
+	for n, yes := range injected {
+		if yes && n != "" {
+			names = append(names, n)
+		}
+	}
+	if len(names) > 0 {
+		sort.Strings(names)
+		out = append(out, InjectedEnv+"="+strings.Join(names, ","))
 	}
 	return append(out, ActiveEnv+"=1")
 }
 
 func isTTY(f *os.File) bool { return f != nil && term.IsTerminal(int(f.Fd())) }
+
+// inForeground reports whether this process may change the terminal's
+// settings. A background job (`npm run dev &`) that tries is suspended.
+func inForeground(tty *os.File) bool {
+	pg, err := unix.IoctlGetInt(int(tty.Fd()), unix.TIOCGPGRP)
+	return err != nil || pg == syscall.Getpgrp()
+}
 
 // Run executes argv and returns its exit code (128+signal if killed).
 func Run(argv []string, o Options) (int, error) {
@@ -122,7 +155,10 @@ func Run(argv []string, o Options) (int, error) {
 	if err != nil {
 		return 127, err
 	}
-	env := BuildEnv(os.Environ(), o.Env)
+	if o.Base == nil {
+		o.Base = os.Environ()
+	}
+	env := BuildEnv(o.Base, o.Env)
 
 	if !o.Mask {
 		// Nothing to filter: become the command (perfect TTY behaviour).
@@ -141,7 +177,7 @@ func Run(argv []string, o Options) (int, error) {
 
 	stdoutF, _ := o.Stdout.(*os.File)
 	usePTY := o.PTY == "always" ||
-		(o.PTY != "never" && os.Getenv(ActiveEnv) == "" && isTTY(o.Stdin) && isTTY(stdoutF))
+		(o.PTY != "never" && os.Getenv(ActiveEnv) == "" && isTTY(o.Stdin) && isTTY(stdoutF) && inForeground(o.Stdin))
 	if usePTY {
 		return runPTY(cmd, o)
 	}

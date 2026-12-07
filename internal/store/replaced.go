@@ -34,12 +34,38 @@ func (f *File) fingerprint(v string) string {
 
 // Retire remembers that old was t's value until now.
 func (f *File) Retire(t *Token, old string, now time.Time) {
+	f.ensureKey()
+	t.retire(f.fingerprint(old), now)
+}
+
+func (f *File) ensureKey() {
 	if f.Settings.PrintKey == "" {
 		b := make([]byte, 32)
 		rand.Read(b)
 		f.Settings.PrintKey = hex.EncodeToString(b)
 	}
-	if p := f.fingerprint(old); p != "" {
+}
+
+// Note records v as the value t has now in another secret manager. changed
+// reports whether it differs from the one noted before; known is false if
+// that can't be told.
+func (f *File) Note(t *Token, v string, now time.Time) (changed, known bool) {
+	f.ensureKey()
+	old := t.LastPrint
+	t.LastPrint = f.fingerprint(v)
+	if old == "" || t.LastPrint == "" {
+		return false, false
+	}
+	if old == t.LastPrint {
+		return false, true
+	}
+	f.Unretire(v)
+	t.retire(old, now)
+	return true, true
+}
+
+func (t *Token) retire(p string, now time.Time) {
+	if p != "" {
 		t.Replaced = append(t.Replaced, Replaced{p, now})
 		if n := len(t.Replaced); n > keepReplaced {
 			t.Replaced = t.Replaced[n-keepReplaced:]
@@ -76,3 +102,17 @@ func (f *File) Unretire(v string) {
 		t.Replaced = keep
 	}
 }
+
+const sealed = "sealed:"
+
+// Seal hides a text that is only ever compared, such as an approved server's
+// argument, which may hold a password ocluso doesn't manage.
+func (f *File) Seal(s string) string {
+	f.ensureKey()
+	m := hmac.New(sha256.New, []byte(f.Settings.PrintKey))
+	m.Write([]byte("seal\x00" + s))
+	return sealed + hex.EncodeToString(m.Sum(nil)[:16])
+}
+
+// Sealed reports whether s came from Seal.
+func Sealed(s string) bool { return strings.HasPrefix(s, sealed) }

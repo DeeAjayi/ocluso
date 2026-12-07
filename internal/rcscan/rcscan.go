@@ -11,6 +11,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
+
+	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/dotenv"
 )
 
 // Finding is one suspicious assignment. It never includes the value.
@@ -46,11 +50,20 @@ var (
 
 // Scan checks the default files under home (following `source` one level).
 func Scan(home string) []Finding {
-	var files []string
+	files := startFiles(home)
+	return ScanFiles(home, files)
+}
+
+func startFiles(home string) (files []string) {
 	for _, f := range DefaultFiles {
 		files = append(files, filepath.Join(home, f))
 	}
-	return ScanFiles(home, files)
+	if z := config.ZDotDir(home); z != home {
+		for _, f := range []string{".zshenv", ".zprofile", ".zshrc", ".zlogin"} {
+			files = append(files, filepath.Join(z, f))
+		}
+	}
+	return files
 }
 
 // ScanFiles checks the given files.
@@ -61,10 +74,7 @@ func ScanFiles(home string, files []string) []Finding {
 
 // Files lists the startup files Scan reads, including sourced ones.
 func Files(home string) []string {
-	var files []string
-	for _, f := range DefaultFiles {
-		files = append(files, filepath.Join(home, f))
-	}
+	files := startFiles(home)
 	_, read := scanFiles(home, files)
 	return read
 }
@@ -79,11 +89,15 @@ func scanFiles(home string, files []string) (out []Finding, read []string) {
 			return
 		}
 		seen[real] = true
-		f, err := os.Open(path)
+		// `source /dev/stdin <<<…` and password managers' pipes would block.
+		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return
 		}
 		defer f.Close()
+		if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || strings.HasPrefix(path, "/dev/") {
+			return
+		}
 		read = append(read, path)
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 64*1024), 1<<20)
@@ -173,7 +187,7 @@ func classify(name, raw string) (Finding, bool) {
 		return Finding{}, false
 	}
 	val := unquote(raw)
-	if val == "" {
+	if val == "" || dotenv.IsRef(val) {
 		return Finding{}, false
 	}
 	f := Finding{Name: name, Trailing: hasTrailing(raw)}
@@ -199,6 +213,12 @@ func classify(name, raw string) (Finding, bool) {
 		return Finding{}, false
 	}
 	return f, true
+}
+
+// LooksSecret reports whether a variable holds what Scan would call a key.
+func LooksSecret(name, value string) bool {
+	f, ok := classify(name, value)
+	return ok && f.Kind == "literal" && !strings.ContainsAny(value, "\n ")
 }
 
 // FilesWithFindings returns the distinct files containing findings.

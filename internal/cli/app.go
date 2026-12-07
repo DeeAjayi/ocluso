@@ -3,6 +3,7 @@ package cli
 
 import (
 	"bufio"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -17,17 +18,20 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/agent"
 	"github.com/DeeAjayi/ocluso/internal/audit"
 	"github.com/DeeAjayi/ocluso/internal/awsprofile"
+	"github.com/DeeAjayi/ocluso/internal/checks"
 	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/dotenv"
 	"github.com/DeeAjayi/ocluso/internal/keyring"
 	"github.com/DeeAjayi/ocluso/internal/project"
 	"github.com/DeeAjayi/ocluso/internal/redact"
 	"github.com/DeeAjayi/ocluso/internal/runner"
+	"github.com/DeeAjayi/ocluso/internal/sources"
 	"github.com/DeeAjayi/ocluso/internal/store"
 	"golang.org/x/term"
 )
 
 // Version is set at build time.
-var Version = "0.2.0"
+var Version = "0.3.0"
 
 // App holds process-wide state; tests construct it directly.
 type App struct {
@@ -37,17 +41,32 @@ type App struct {
 	HTTP           *http.Client
 	Agent          bool
 	AgentName      string
-	Client         string // what an MCP client calls itself, for the audit log
+	parent         *agent.Parent // the agent process that started this one, if any
+	byParent       bool          // only the process tree says this is an agent
+	Client         string        // what an MCP client calls itself, for the audit log
 	kr             *keyring.Router
+	toolDirs       []string // where to look for secret managers' tools besides PATH
 }
 
 // NewApp builds an App from the real environment.
 func NewApp() *App {
 	a := &App{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Now: time.Now,
-		HTTP: &http.Client{Timeout: 20 * time.Second}}
-	a.Agent, a.AgentName = agent.Detect()
+		HTTP: &http.Client{Timeout: 20 * time.Second, Transport: quietTransport()}}
+	marked, _ := agent.Detect()
+	a.Agent, a.AgentName, a.parent = agent.DetectAll()
+	a.byParent = a.Agent && !marked
 	audit.SetPath(filepath.Join(config.Dir(), "audit.log"))
 	return a
+}
+
+// quietTransport is Go's usual one without HTTP/2. With HTTP/2, anyone who can
+// set GODEBUG=http2debug=2 makes Go print every request header, and so the
+// key that `ocluso check` sends.
+func quietTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ForceAttemptHTTP2 = false
+	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	return t
 }
 
 // actor is who is acting: "human" or the detected agent.
@@ -106,14 +125,19 @@ func (a *App) keyring() (*keyring.Router, error) {
 	if newName == "" {
 		newName = legacy
 	}
-	byToken := map[string]string{}
+	byToken, refs := map[string]string{}, map[string]string{}
 	for _, t := range f.Tokens {
 		byToken[t.Name] = t.Store
+		refs[t.Name] = t.From
 	}
 	vault := f.Settings.OPVault
 	a.kr = keyring.NewRouter(newName, legacy, byToken, func(name string) (keyring.Backend, error) {
+		if s := sources.ByID(name); s != nil {
+			return sources.NewBackend(s, refs, a.sourceOptions()), nil
+		}
 		return keyring.OpenNamed(name, config.KeychainService(), vault)
 	})
+	a.kr.Background = os.Getenv(checks.BackgroundEnv) != ""
 	return a.kr, nil
 }
 
@@ -148,6 +172,37 @@ func (a *App) barred(t *store.Token) string {
 		return "off-limits to agents"
 	}
 	return "not allowed for " + a.AgentName
+}
+
+// sameConfig refuses an agent that points ocluso at other settings than the
+// agent itself was started with: in those, no key would be off-limits.
+func (a *App) sameConfig() error {
+	if !a.Agent || a.parent == nil {
+		return nil
+	}
+	if home, ok := a.parent.Getenv("HOME"); !ok || home == "" {
+		return nil // the system doesn't show that process's settings
+	}
+	want := config.DirFor(func(k string) string { v, _ := a.parent.Getenv(k); return v })
+	if sameDir(want, config.Dir()) {
+		return nil
+	}
+	// An app started from the Dock doesn't know what your shell files set. Only
+	// refuse when the settings it does know are really in use.
+	if _, err := os.Stat(filepath.Join(want, filepath.Base(config.TokensFile()))); err != nil {
+		return nil
+	}
+	a.audit(audit.Entry{Event: "denied", Via: "cli", Command: cmdline(), Result: "other ocluso settings than the agent's own"})
+	return errors.New("HOME, XDG_CONFIG_HOME or OCLUSO_HOME was changed for this command, so ocluso would use other settings than yours. Not available to AI agents; run it without that change.")
+}
+
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	x, err1 := os.Stat(a)
+	y, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(x, y)
 }
 
 // --- argument parsing --------------------------------------------------------
@@ -326,6 +381,7 @@ func (a *App) readValue(p *args, name string, envNames []string) (string, error)
 		return "", errors.New("no terminal to prompt on; pipe the value in or use --from-env")
 	}
 	defer tty.Close()
+	defer quietInput(tty)()
 	fmt.Fprintf(tty, "Value for %s (input hidden, paste then Enter): ", name)
 	b, err := term.ReadPassword(int(tty.Fd()))
 	fmt.Fprintln(tty)
@@ -341,6 +397,9 @@ func validateValue(v string) error {
 	}
 	if strings.ContainsAny(v, "\n\r\x00") {
 		return errors.New("value contains a newline or NUL byte")
+	}
+	if dotenv.IsRef(v) {
+		return errors.New("that is a reference to a key (ocluso://...), not a key")
 	}
 	return nil
 }
@@ -364,12 +423,16 @@ type resolved struct {
 	env     map[string]string
 	secrets []redact.Secret
 	names   []string
+	standIn bool // some keys are stand-ins
 }
 
 // resolveTokens loads values for names (explicit=true: errors are fatal).
 // cmd (basename of the program, "" if unknown) selects per-command env names.
 func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]string, explicit bool, cmd string) (*resolved, error) {
 	r := &resolved{env: map[string]string{}}
+	if err := a.sameConfig(); err != nil && len(names) > 0 {
+		return nil, err
+	}
 	kr, err := a.keyring()
 	if err != nil {
 		return nil, err
@@ -453,9 +516,16 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			r.names = append(r.names, t.Name)
 			continue
 		}
-		v, err := kr.Get(t.Name)
+		v, err := kr.Fetch(t.Name)
+		if err == nil && dotenv.IsRef(v) {
+			err = errors.New("it holds an ocluso:// reference instead of a key; replace it with `ocluso rotate " + t.Name + "`")
+		}
 		if err != nil {
-			msg := fmt.Sprintf("cannot read %s from %s: %v", t.Name, kr.Description(), err)
+			where := kr.Description()
+			if t.From != "" {
+				where = storeLabel(t.Store)
+			}
+			msg := fmt.Sprintf("cannot read %s from %s: %v", t.Name, where, err)
 			if explicit {
 				return nil, errors.New(msg)
 			}

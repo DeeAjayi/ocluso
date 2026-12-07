@@ -2,13 +2,9 @@ package e2e
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/creack/pty"
 )
 
 func TestStart(t *testing.T) {
@@ -38,23 +34,7 @@ func TestStart(t *testing.T) {
 	s.assertNoLeak(gh)
 
 	// With a terminal it asks. A typo keeps the good answer.
-	cmd := exec.Command(twBin, "start", "--no-check")
-	cmd.Dir, cmd.Env = s.home, s.env("TERM=dumb")
-	tty, err := pty.Start(cmd)
-	must(t, err == nil, "pty: %v", err)
-	seen := ""
-	for _, step := range [][2]string{{"leave it where it is: ", "mytool, othr\n"}, {"Not found: othr", "\n"}, {"Go ahead?", "y\n"}, {"Done.", ""}} {
-		buf := make([]byte, 4096)
-		tty.SetReadDeadline(time.Now().Add(15 * time.Second))
-		for !strings.Contains(seen, step[0]) {
-			n, err := tty.Read(buf)
-			seen += string(buf[:n])
-			must(t, err == nil || strings.Contains(seen, step[0]), "waiting for %q: %s", step[0], strings.ReplaceAll(seen, llm, "<value>"))
-		}
-		tty.WriteString(step[1])
-	}
-	cmd.Wait()
-	s.record(seen)
+	onTTY(t, s, s.home, nil, [][2]string{{"leave it where it is: ", "mytool, othr\n"}, {"Not found: othr", "\n"}, {"Go ahead?", "y\n"}, {"Done.", ""}}, "start", "--no-check")
 	out, _ = s.shell(s.home, "mytool; gh")
 	must(t, strings.Contains(out, "gh= my=set") && strings.Contains(out, "gh=set my="), "each tool gets its own key: %s", out)
 	s.assertNoLeak(gh)

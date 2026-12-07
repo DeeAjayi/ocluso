@@ -68,6 +68,7 @@ func randomToken(prefix string, n int) string {
 		x, _ := rand.Int(rand.Reader, big.NewInt(int64(len(alnum))))
 		b[i] = alnum[x.Int64()]
 	}
+	b[n-1] = '7' // a key without any digit would be treated as a word
 	return prefix + string(b)
 }
 
@@ -124,6 +125,7 @@ func (s *sandbox) env(extra ...string) []string {
 		"OCLUSO_TEST_KEYRING_DIR=" + s.krDir,
 		"TMPDIR=" + os.TempDir(),
 		"OCLUSO_NO_SYSLOG=1",
+		"OCLUSO_TEST_IGNORE_PARENTS=1", // the tests may be run by an agent
 	}
 	return append(e, extra...)
 }
@@ -295,6 +297,7 @@ func TestWorkedScenario(t *testing.T) {
 	os.WriteFile(filepath.Join(s.home, ".claude", "settings.json"), []byte(userSettings), 0o644)
 	userBashrc := "export EDITOR=vim\nalias ll='ls -l'\n"
 	os.WriteFile(filepath.Join(s.home, ".bashrc"), []byte(userBashrc), 0o644)
+	os.WriteFile(filepath.Join(s.home, ".bash_profile"), []byte(". ~/.bashrc\n"), 0o644) // so setup needs no file of its own for login shells
 	repoA, repoB := filepath.Join(s.root, "repo-a"), filepath.Join(s.root, "repo-b")
 	os.MkdirAll(repoA, 0o755)
 	os.MkdirAll(repoB, 0o755)

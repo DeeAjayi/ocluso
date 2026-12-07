@@ -51,6 +51,10 @@ type Token struct {
 	Commands        []string            `json:"commands,omitempty"`       // shimmed commands it is injected into
 	Store           string              `json:"store,omitempty"`          // where the value lives: macos-keychain|secret-service|1password ("" = platform keychain)
 	AWSProfile      string              `json:"aws_profile,omitempty"`    // no stored value: temporary credentials for this AWS profile
+	From            string              `json:"from,omitempty"`           // value kept in another secret manager: the reference (Store is its scheme)
+	Repo            string              `json:"repo,omitempty"`           // with From: the repository's file whose approval made this entry; "" = the user's own
+	LastPrint       string              `json:"last_print,omitempty"`     // with From: fingerprint of the value when the user last added or re-checked it
+	StandIn         bool                `json:"stand_in,omitempty"`       // commands never get the value, only a stand-in (see package standin)
 	AgentDenied     bool                `json:"agent_denied,omitempty"`   // off-limits to every agent not in AgentsAllowed
 	AgentsAllowed   []string            `json:"agents_allowed,omitempty"` // set together with AgentDenied, so an ocluso that predates it refuses too
 	Note            string              `json:"note,omitempty"`
@@ -210,6 +214,8 @@ type Settings struct {
 	Repos    map[string]map[string]string `json:"repos,omitempty"`
 	MCP      []MCPLaunch                  `json:"mcp,omitempty"`       // servers `mcp-run` may start
 	PrintKey string                       `json:"print_key,omitempty"` // random key for the fingerprints of replaced values
+	// CommitHooks: git hooks that run `ocluso commit-check` -> the folder they belong to.
+	CommitHooks map[string]string `json:"commit_hooks,omitempty"`
 }
 
 // MCPLaunch is an approved MCP server start, with {{ocluso:NAME}} in place of keys.

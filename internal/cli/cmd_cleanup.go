@@ -59,7 +59,13 @@ func (a *App) cmdCleanup(in []string) error {
 		return err
 	}
 	plan := cleanupPlan{RC: []rcLine{}, History: []rcscan.HistoryHit{}, Running: []procscan.Proc{}, Skipped: []string{}, Checked: []string{}}
-	stored, err := a.storedValues(f, &plan)
+	// In a terminal, or for lines picked in the app, a person is waiting. Then
+	// values that may need an approval count too.
+	person := a.stdinTTY() || len(p.pos) > 0
+	if !person {
+		defer a.background()()
+	}
+	stored, err := a.storedValues(f, &plan, func(string) bool { return person })
 	if err != nil {
 		return err
 	}
@@ -188,7 +194,9 @@ func sortedTokens(m map[string]string) []string {
 }
 
 // storedValues reads every stored value, to compare with what is on disk.
-func (a *App) storedValues(f *store.File, plan *cleanupPlan) (map[string]string, error) {
+// Tokens kept in another secret manager are read only if ask allows it,
+// because that can prompt the user.
+func (a *App) storedValues(f *store.File, plan *cleanupPlan, ask func(name string) bool) (map[string]string, error) {
 	kr, err := a.keyring()
 	if err != nil {
 		return nil, err
@@ -198,7 +206,15 @@ func (a *App) storedValues(f *store.File, plan *cleanupPlan) (map[string]string,
 		if t.AWSProfile != "" {
 			continue // stands for an AWS profile: there is no stored value
 		}
-		v, err := kr.Get(t.Name)
+		read := kr.Get
+		if t.From != "" && ask != nil && ask(t.Name) {
+			read = kr.Fetch
+		}
+		v, err := read(t.Name)
+		if err != nil && (t.From != "" || notNow(err)) {
+			plan.Skipped = append(plan.Skipped, t.Name+": "+kept(t, err))
+			continue
+		}
 		if err != nil {
 			plan.Skipped = append(plan.Skipped, t.Name+": its stored value could not be read")
 			continue

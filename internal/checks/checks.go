@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DeeAjayi/ocluso/internal/dotenv"
 	"github.com/DeeAjayi/ocluso/internal/redact"
 	"github.com/DeeAjayi/ocluso/internal/runner"
 	"github.com/DeeAjayi/ocluso/internal/store"
@@ -33,6 +34,9 @@ type Result struct {
 	Unsure bool `json:"-"`
 }
 
+// BackgroundEnv marks a process nobody is waiting for.
+const BackgroundEnv = "OCLUSO_BACKGROUND"
+
 // Env provides what a check needs besides the value.
 type Env struct {
 	HTTP *http.Client
@@ -46,10 +50,16 @@ type Env struct {
 	// Agent is the agent that asked for the check, passed on to check commands
 	// so an ocluso they start knows about it too.
 	Agent string
+	// Background keeps an ocluso started by a check command from reading
+	// another secret manager, which could prompt the user.
+	Background bool
 }
 
 // Detect guesses the provider from a value's well-known prefix.
 func Detect(value string, envs ...string) string {
+	if dotenv.IsRef(value) { // ocluso://NAME stands for a key; it isn't one
+		return ""
+	}
 	for _, p := range table {
 		if hasAny(value, p.Prefixes...) {
 			return p.Name
@@ -353,6 +363,9 @@ func custom(ctx context.Context, t *store.Token, value string, e Env) Result {
 		}
 		if e.Agent != "" {
 			env["OCLUSO_AGENT"] = e.Agent
+		}
+		if e.Background {
+			env[BackgroundEnv] = "1"
 		}
 		if e.SkipPathDir != "" {
 			var dirs []string
