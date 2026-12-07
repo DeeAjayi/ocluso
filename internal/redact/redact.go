@@ -1,0 +1,286 @@
+// Package redact masks secret values in a byte stream.
+//
+// The Writer is designed for interactive output:
+//
+//   - A secret split across any number of Write calls is still masked: the
+//     writer holds back only the shortest tail of the stream that could be the
+//     beginning of a secret, and emits everything else immediately.
+//   - Because only a possible secret prefix is held, prompts such as
+//     "Enter a value: " are emitted at once (their tail is not a secret prefix).
+//   - If the producer goes quiet while a possible prefix is held, the held bytes
+//     are released after a short idle timeout so the terminal never stalls. A
+//     released prefix longer than RawFlushLimit is masked instead of shown, and
+//     if the rest of the secret arrives later it is masked too.
+//
+// Besides the raw value, common encodings are masked: base64 (std and URL,
+// at all three alignments, so "Basic base64(user:token)" headers are caught),
+// JSON "\/" escaping and URL query escaping.
+package redact
+
+import (
+	"bytes"
+	"encoding/base64"
+	"io"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Secret is a value to mask and the name shown in its place.
+type Secret struct {
+	Name  string
+	Value string
+}
+
+// MinSecretLen: shorter values are not masked (they would mangle output).
+const MinSecretLen = 6
+
+// RawFlushLimit is the longest possible-secret prefix released unmasked on an
+// idle flush (public token prefixes like "ghp_" or "glpat-" fit within it).
+const RawFlushLimit = 6
+
+// DefaultIdle is how long a possible prefix is held while the producer is quiet.
+const DefaultIdle = 100 * time.Millisecond
+
+type pattern struct {
+	b     []byte
+	label []byte
+}
+
+// Label is the text that replaces a secret.
+func Label(name string) string { return "[REDACTED:" + name + "]" }
+
+func buildPatterns(secrets []Secret) (byFirst [256][]pattern, maxLen int) {
+	seen := map[string]bool{}
+	add := func(v, name string) {
+		if len(v) < MinSecretLen || seen[v] {
+			return
+		}
+		seen[v] = true
+		p := pattern{b: []byte(v), label: []byte(Label(name))}
+		byFirst[v[0]] = append(byFirst[v[0]], p)
+		if len(v) > maxLen {
+			maxLen = len(v)
+		}
+	}
+	for _, s := range secrets {
+		v := s.Value
+		if len(v) < MinSecretLen {
+			continue
+		}
+		add(v, s.Name)
+		if strings.Contains(v, "/") {
+			add(strings.ReplaceAll(v, "/", `\/`), s.Name)
+		}
+		if q := url.QueryEscape(v); q != v {
+			add(q, s.Name)
+		}
+		// base64: the encoding of the bytes that fill complete 3-byte groups is
+		// identical wherever the value sits in a larger encoded string, for
+		// each of the 3 possible alignments.
+		for k := 0; k < 3 && k < len(v); k++ {
+			sub := v[k:]
+			n := len(sub) / 3 * 3
+			if n < 9 {
+				continue
+			}
+			add(base64.StdEncoding.EncodeToString([]byte(sub[:n])), s.Name)
+			add(base64.URLEncoding.EncodeToString([]byte(sub[:n])), s.Name)
+		}
+	}
+	for i := range byFirst {
+		ps := byFirst[i]
+		sort.SliceStable(ps, func(a, b int) bool { return len(ps[a].b) > len(ps[b].b) })
+	}
+	return byFirst, maxLen
+}
+
+// Writer masks secrets in everything written to it before passing it on.
+type Writer struct {
+	mu      sync.Mutex
+	out     io.Writer
+	byFirst [256][]pattern
+	maxLen  int
+	pending []byte // not yet emitted
+	carry   []byte // emitted by an idle flush; may be the start of a secret
+	idle    time.Duration
+	timer   *time.Timer
+	err     error
+	closed  bool
+}
+
+// NewWriter returns a masking writer. idle<=0 uses DefaultIdle.
+func NewWriter(out io.Writer, secrets []Secret, idle time.Duration) *Writer {
+	if idle <= 0 {
+		idle = DefaultIdle
+	}
+	w := &Writer{out: out, idle: idle}
+	w.byFirst, w.maxLen = buildPatterns(secrets)
+	return w
+}
+
+// Write implements io.Writer. It always reports len(p) unless the
+// underlying writer failed.
+func (w *Writer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err != nil {
+		return 0, w.err
+	}
+	if w.maxLen == 0 { // nothing to mask
+		w.emit(p)
+		return len(p), w.err
+	}
+	w.pending = append(w.pending, p...)
+	w.process()
+	if len(w.pending) > 0 && !w.closed {
+		if w.timer == nil {
+			w.timer = time.AfterFunc(w.idle, w.idleFlush)
+		} else {
+			w.timer.Reset(w.idle)
+		}
+	}
+	return len(p), w.err
+}
+
+func (w *Writer) emit(b []byte) {
+	if w.err != nil || len(b) == 0 {
+		return
+	}
+	_, w.err = w.out.Write(b)
+}
+
+func (w *Writer) matchAt(data []byte, i int) *pattern {
+	for k := range w.byFirst[data[i]] {
+		p := &w.byFirst[data[i]][k]
+		if bytes.HasPrefix(data[i:], p.b) {
+			return p
+		}
+	}
+	return nil
+}
+
+// properPrefix reports whether rest is a strict prefix of some pattern.
+func (w *Writer) properPrefix(rest []byte) *pattern {
+	if len(rest) == 0 || len(rest) >= w.maxLen {
+		return nil
+	}
+	for k := range w.byFirst[rest[0]] {
+		p := &w.byFirst[rest[0]][k]
+		if len(rest) < len(p.b) && bytes.HasPrefix(p.b, rest) {
+			return p
+		}
+	}
+	return nil
+}
+
+// process emits everything that is decidable and holds the rest.
+func (w *Writer) process() {
+	off := len(w.carry)
+	data := w.pending
+	if off > 0 {
+		data = append(append([]byte{}, w.carry...), w.pending...)
+	}
+	var out bytes.Buffer
+	i, last := 0, off
+	// Matches that started inside already-released bytes (idle flush).
+	for i < off {
+		if p := w.matchAt(data, i); p != nil && i+len(p.b) > off {
+			out.Write(p.label)
+			i += len(p.b)
+			last = i
+			break
+		}
+		if w.properPrefix(data[i:]) != nil {
+			return // still ambiguous; keep holding everything
+		}
+		i++
+	}
+	if i < off {
+		i = off
+	}
+	held := len(data)
+	for i < len(data) {
+		if p := w.matchAt(data, i); p != nil {
+			out.Write(data[last:i])
+			out.Write(p.label)
+			i += len(p.b)
+			last = i
+			continue
+		}
+		if w.properPrefix(data[i:]) != nil {
+			held = i
+			break
+		}
+		i++
+	}
+	if held < last {
+		held = last
+	}
+	out.Write(data[last:held])
+	w.emit(out.Bytes())
+	w.pending = append([]byte{}, data[held:]...)
+	w.carry = nil
+}
+
+// flushHeld releases held bytes (called on idle and close).
+func (w *Writer) flushHeld() {
+	if len(w.pending) == 0 {
+		return
+	}
+	total := append(append([]byte{}, w.carry...), w.pending...)
+	if len(total) > RawFlushLimit {
+		label := []byte("[REDACTED]")
+		if p := w.properPrefix(total); p != nil {
+			label = p.label
+		}
+		if len(w.carry) > 0 && len(w.carry) > RawFlushLimit {
+			label = nil // the label was already shown for the earlier part
+		}
+		w.emit(label)
+	} else {
+		w.emit(w.pending)
+	}
+	w.carry = total
+	w.pending = nil
+}
+
+func (w *Writer) idleFlush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
+	w.flushHeld()
+}
+
+// Flush releases held bytes now (as an idle timeout would).
+func (w *Writer) Flush() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.flushHeld()
+	return w.err
+}
+
+// Close flushes and stops the idle timer. It does not close the underlying writer.
+func (w *Writer) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+	w.flushHeld()
+	w.closed = true
+	return w.err
+}
+
+// String masks a complete string (non-streaming convenience).
+func String(s string, secrets []Secret) string {
+	var b bytes.Buffer
+	w := NewWriter(&b, secrets, time.Hour)
+	w.Write([]byte(s))
+	w.Close()
+	return b.String()
+}

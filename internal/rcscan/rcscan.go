@@ -1,0 +1,225 @@
+// Package rcscan finds tokens exported in shell startup files. Such exports
+// leak into every process the shell starts - including every AI agent
+// session. Scanning only reports. Lines are removed only by an explicit
+// `tokenward cleanup` (see remove.go), and only when a line still holds
+// exactly the value tokenward has stored.
+package rcscan
+
+import (
+	"bufio"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Finding is one suspicious assignment. It never includes the value.
+type Finding struct {
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`   // literal | command-substitution | reference
+	Reason string `json:"reason"` // why it was flagged
+	// Value is used internally to compare with stored tokens; never serialised.
+	Value string `json:"-"`
+	// Trailing is true when more text follows the closing quote, as in
+	// "abc"$X, so Value is not the whole value.
+	Trailing bool `json:"-"`
+}
+
+// DefaultFiles are the startup files checked, relative to home.
+var DefaultFiles = []string{
+	".zshenv", ".zprofile", ".zshrc", ".zlogin",
+	".bashrc", ".bash_profile", ".bash_login", ".profile",
+	".config/fish/config.fish",
+}
+
+var (
+	assignRe     = regexp.MustCompile(`^\s*(?:export\s+|declare\s+-x\s+|typeset\s+-x\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
+	fishRe       = regexp.MustCompile(`^\s*set\s+(?:-[a-zA-Z]+\s+)*([A-Za-z_][A-Za-z0-9_]*)\s+(.+)$`)
+	fishExportRe = regexp.MustCompile(`\s-[a-zA-Z]*x`) // -x, -gx, -Ux…
+	sourceRe     = regexp.MustCompile(`^\s*(?:source|\.)\s+["']?([^"'\s;]+)`)
+	nameRe       = regexp.MustCompile(`(?i)(TOKEN|SECRET|API_?KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD|CREDENTIAL|_PAT$|^PAT_|AUTH)`)
+	valueRe      = regexp.MustCompile(`^(ghp_|github_pat_|gho_|ghs_|glpat-|sk-ant-|sk-proj-|sk-|xox[abpr]-|AKIA|ASIA|AIza|eyJ[A-Za-z0-9_-]+\.)`)
+	benignRe     = regexp.MustCompile(`(?i)^(SSH_AUTH_SOCK|GPG_TTY|.*_TOKEN_PATH|.*_KEY_PATH|.*_FILE)$`)
+)
+
+// Scan checks the default files under home (following `source` one level).
+func Scan(home string) []Finding {
+	var files []string
+	for _, f := range DefaultFiles {
+		files = append(files, filepath.Join(home, f))
+	}
+	return ScanFiles(home, files)
+}
+
+// ScanFiles checks the given files.
+func ScanFiles(home string, files []string) []Finding {
+	out, _ := scanFiles(home, files)
+	return out
+}
+
+// Files lists the startup files Scan reads, including sourced ones.
+func Files(home string) []string {
+	var files []string
+	for _, f := range DefaultFiles {
+		files = append(files, filepath.Join(home, f))
+	}
+	_, read := scanFiles(home, files)
+	return read
+}
+
+func scanFiles(home string, files []string) (out []Finding, read []string) {
+	seen := map[string]bool{}
+	var scan func(path string, depth int)
+	scan = func(path string, depth int) {
+		// One file reached by two names (.bash_profile -> .bashrc) counts once.
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || seen[real] || depth > 1 {
+			return
+		}
+		seen[real] = true
+		f, err := os.Open(path)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		read = append(read, path)
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 64*1024), 1<<20)
+		ln := 0
+		inBlock := false
+		for sc.Scan() {
+			ln++
+			line := sc.Text()
+			// Our own shell integration block contains no secrets.
+			if strings.Contains(line, ">>> tokenward >>>") {
+				inBlock = true
+			}
+			if inBlock {
+				if strings.Contains(line, "<<< tokenward <<<") {
+					inBlock = false
+				}
+				continue
+			}
+			trim := strings.TrimSpace(line)
+			if trim == "" || strings.HasPrefix(trim, "#") {
+				continue
+			}
+			if m := sourceRe.FindStringSubmatch(trim); m != nil {
+				p := strings.Replace(m[1], "~", home, 1)
+				p = strings.Replace(p, "$HOME", home, 1)
+				p = strings.Replace(p, "${HOME}", home, 1)
+				if !strings.Contains(p, "$") {
+					if !filepath.IsAbs(p) {
+						p = filepath.Join(home, p)
+					}
+					scan(p, depth+1)
+				}
+				continue
+			}
+			var name, val string
+			if m := assignRe.FindStringSubmatch(trim); m != nil {
+				name, val = m[1], m[2]
+			} else if strings.HasSuffix(path, ".fish") {
+				if m := fishRe.FindStringSubmatch(trim); m != nil && fishExportRe.MatchString(trim) {
+					name, val = m[1], m[2]
+				}
+			}
+			if name == "" {
+				continue
+			}
+			if f, ok := classify(name, val); ok {
+				f.File, f.Line = path, ln
+				out = append(out, f)
+			}
+		}
+	}
+	for _, f := range files {
+		scan(f, 0)
+	}
+	return out, read
+}
+
+func unquote(v string) string {
+	v = strings.TrimSpace(v)
+	// drop trailing comment for unquoted values
+	if len(v) > 0 && v[0] != '"' && v[0] != '\'' {
+		if i := strings.Index(v, " #"); i >= 0 {
+			v = v[:i]
+		}
+		v = strings.TrimSpace(strings.TrimSuffix(v, ";"))
+		return v
+	}
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') {
+		if j := strings.LastIndexByte(v, v[0]); j > 0 {
+			return v[1:j]
+		}
+	}
+	return v
+}
+
+func hasTrailing(v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" || (v[0] != '"' && v[0] != '\'') {
+		return false
+	}
+	rest := v[strings.LastIndexByte(v, v[0])+1:]
+	return rest != "" && rest != ";" && !strings.HasPrefix(strings.TrimLeft(rest, " \t"), "#")
+}
+
+func classify(name, raw string) (Finding, bool) {
+	if benignRe.MatchString(name) {
+		return Finding{}, false
+	}
+	val := unquote(raw)
+	if val == "" {
+		return Finding{}, false
+	}
+	f := Finding{Name: name, Trailing: hasTrailing(raw)}
+	switch {
+	case strings.Contains(val, "$(") || strings.Contains(val, "`"):
+		if !nameRe.MatchString(name) && !strings.Contains(val, "security") && !strings.Contains(val, "secret-tool") && !strings.Contains(val, " op ") {
+			return Finding{}, false
+		}
+		f.Kind = "command-substitution"
+		f.Reason = "value fetched at shell start and exported: every process (and agent) inherits it"
+	case strings.HasPrefix(val, "$") && !strings.ContainsAny(val[1:], " $"):
+		return Finding{}, false // plain reference to another variable
+	case valueRe.MatchString(val):
+		f.Kind, f.Value = "literal", val
+		f.Reason = "value has a known token format"
+	case nameRe.MatchString(name) && len(val) >= 8 && !strings.ContainsAny(val, " /$"):
+		f.Kind, f.Value = "literal", val
+		f.Reason = "variable name suggests a secret"
+	default:
+		return Finding{}, false
+	}
+	return f, true
+}
+
+// FilesWithFindings returns the distinct files containing findings.
+func FilesWithFindings(fs []Finding) []string {
+	set := map[string]bool{}
+	var out []string
+	for _, f := range fs {
+		if !set[f.File] {
+			set[f.File] = true
+			out = append(out, f.File)
+		}
+	}
+	return out
+}
+
+// Names returns the distinct variable names found.
+func Names(fs []Finding) []string {
+	set := map[string]bool{}
+	var out []string
+	for _, f := range fs {
+		if !set[f.Name] {
+			set[f.Name] = true
+			out = append(out, f.Name)
+		}
+	}
+	return out
+}

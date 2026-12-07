@@ -1,0 +1,137 @@
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/creack/pty"
+)
+
+func TestCleanup(t *testing.T) {
+	s := newSandbox(t)
+	v1, v2, hist := randomToken("sk-ant-", 40), randomToken("ts_", 32), filepath.Join(s.home, ".zsh_history")
+	rc := filepath.Join(s.home, ".bashrc")
+	os.WriteFile(rc, []byte("alias ll='ls -l'\nexport TW_E2E_ANT_KEY="+v1+"\nexport TW_E2E_OTHER_API_KEY="+v2+"\nexport EDITOR=vim\n"), 0o644)
+	os.WriteFile(hist, []byte(": 1:0;ls\n: 2:0;export TW_E2E_ANT_KEY="+v1+"\n"), 0o600)
+	s.tw(v1, nil, "add", "TW_E2E_ANT_KEY")
+	s.tw("a-different-value", nil, "add", "TW_E2E_OTHER_API_KEY")
+	_, errb, code := s.tw("", nil, "setup", "--yes", "--only", "shell") // keeps a copy of .bashrc
+	must(t, code == 0, "setup: %s", errb)
+	before, _ := os.ReadFile(rc)
+
+	// Agents are refused, dry-run changes nothing, no terminal needs --yes.
+	_, errb, code = s.tw("", []string{"CLAUDECODE=1"}, "cleanup", "--yes")
+	must(t, code != 0 && strings.Contains(errb, "not available to AI agents"), "agent: %s", errb)
+	out, errb, code := s.tw("", nil, "cleanup", "--dry-run")
+	must(t, code == 0 && strings.Contains(out, "remove  ~/.bashrc:2  TW_E2E_ANT_KEY=••••") && strings.Contains(out, "different value") &&
+		strings.Contains(out, "delete  1 entry from ~/.zsh_history") && strings.Contains(out, "will stop getting it"), "dry run: %s %s", out, errb)
+	_, errb, code = s.tw("", nil, "cleanup")
+	must(t, code != 0 && strings.Contains(errb, "--yes"), "no tty: %s", errb)
+	now, _ := os.ReadFile(rc)
+	must(t, bytes.Equal(before, now), "nothing may change before approval")
+
+	// One named line: a mismatch is refused, a match is removed, history is left alone.
+	_, errb, code = s.tw("", nil, "cleanup", rc+":3", "--yes")
+	must(t, code != 0 && strings.Contains(errb, "different value"), "mismatch: %s", errb)
+	out, errb, code = s.tw("", nil, "cleanup", rc+":2", "--yes", "--json")
+	var res struct {
+		Applied bool             `json:"applied"`
+		RC      []map[string]any `json:"rc"`
+	}
+	must(t, code == 0 && json.Unmarshal([]byte(out), &res) == nil && res.Applied && len(res.RC) == 1, "one line: %s %s", out, errb)
+	now, _ = os.ReadFile(rc)
+	must(t, string(now) == strings.Replace(string(before), "export TW_E2E_ANT_KEY="+v1+"\n", ": # TW_E2E_ANT_KEY is now in tokenward\n", 1), "only that line may go:\n%d vs %d bytes", len(before), len(now))
+	h, _ := os.ReadFile(hist)
+	must(t, strings.Contains(string(h), v1), "a named line must not touch history")
+
+	out, errb, code = s.tw("", nil, "cleanup", "--yes")
+	must(t, code == 0 && strings.Contains(out, "Deleted 1 entry"), "history: %s %s", out, errb)
+	s.assertNoLeak(v1) // also proves setup's own backup no longer holds it
+	out, _, _ = s.tw("", nil, "log", "--event", "cleanup")
+	must(t, strings.Contains(out, "TW_E2E_ANT_KEY"), "audit: %s", out)
+
+	// Even if the old file comes back (an editor undo), teardown never restores the blanked copy.
+	os.WriteFile(rc, before, 0o644)
+	s.tw("", nil, "teardown", "--yes", "--only", "shell")
+	b, _ := os.ReadFile(rc)
+	must(t, !strings.Contains(string(b), "value removed by tokenward") && strings.Contains(string(b), v1) && !strings.Contains(string(b), ">>> tokenward"), "teardown restored a blanked copy")
+	os.WriteFile(rc, now, 0o644)
+
+	// Teardown works on the cleaned file.
+	_, errb, code = s.tw("", nil, "teardown", "--yes")
+	now, _ = os.ReadFile(rc)
+	must(t, code == 0 && string(now) == "alias ll='ls -l'\n: # TW_E2E_ANT_KEY is now in tokenward\nexport TW_E2E_OTHER_API_KEY="+v2+"\nexport EDITOR=vim\n", "teardown: %s", errb)
+}
+
+// A terminal that is already open drops the variable at its next prompt, keeps
+// $? intact, and leaves a value set by hand afterwards alone.
+func TestCleanupUnsetsInOpenTerminals(t *testing.T) {
+	for _, sh := range []struct{ bin, rc string }{{"zsh", ".zshrc"}, {"bash", ".bashrc"}} {
+		t.Run(sh.bin, func(t *testing.T) {
+			bin, err := exec.LookPath(sh.bin)
+			if err != nil {
+				t.Skip(sh.bin + " not installed")
+			}
+			s := newSandbox(t)
+			v := randomToken("ts_", 32)
+			env := s.env("SHELL="+bin, "TERM=dumb", "PS1=$ ")
+			os.WriteFile(filepath.Join(s.home, sh.rc), []byte("export TW_E2E_OPEN_API_KEY="+v+"\nset -u\nexport PROMPT_COMMAND='true;'\n"), 0o644)
+			s.run(s.home, v, env, twBin, "add", "TW_E2E_OPEN_API_KEY")
+			_, errb, code := s.run(s.home, "", env, twBin, "setup", "--yes", "--only", "shell")
+			must(t, code == 0, "setup: %s", errb)
+
+			cmd := exec.Command(bin, "-i")
+			cmd.Dir, cmd.Env = s.home, env
+			tty, err := pty.Start(cmd)
+			must(t, err == nil, "pty: %v", err)
+			defer func() { tty.Close(); cmd.Process.Kill(); cmd.Wait() }()
+			lines := make(chan string, 64)
+			go func() {
+				var buf strings.Builder
+				b := make([]byte, 4096)
+				for {
+					n, err := tty.Read(b)
+					buf.Write(b[:n])
+					lines <- buf.String()
+					if err != nil {
+						close(lines)
+						return
+					}
+				}
+			}()
+			seen := ""
+			ask := func(in, want string) {
+				t.Helper()
+				io.WriteString(tty, in+"\n")
+				deadline := time.After(10 * time.Second)
+				for !strings.Contains(seen, want) {
+					select {
+					case l, ok := <-lines:
+						if !ok {
+							t.Fatalf("%s exited waiting for %q: %q", sh.bin, want, strings.ReplaceAll(seen, v, "<value>"))
+						}
+						seen = l
+					case <-deadline:
+						t.Fatalf("no %q from %s: %q", want, sh.bin, strings.ReplaceAll(seen, v, "<value>"))
+					}
+				}
+			}
+			ask(`echo "one:${TW_E2E_OPEN_API_KEY:+set}:"`, "one:set:")
+			_, errb, code = s.run(s.home, "", env, twBin, "cleanup", "--yes")
+			must(t, code == 0, "cleanup: %s", errb)
+			ask(`(exit 7)`, "unset TW_E2E_OPEN_API_KEY in this terminal")
+			ask(`echo "rc=$? two:${TW_E2E_OPEN_API_KEY:+set}:"`, "rc=7 two::")
+			ask(`. ~/`+sh.rc+`; echo "again:$?"`, "again:0") // loading the file again must not stack hooks
+			ask(`bash --norc -i -c 'echo "child:${TW_E2E_OPEN_API_KEY:-none}"'`, "child:none")
+			ask(`export TW_E2E_OPEN_API_KEY=mine`, "mine")
+			ask(`echo "three:${TW_E2E_OPEN_API_KEY}:"`, "three:mine:")
+		})
+	}
+}

@@ -1,0 +1,680 @@
+// Package setup integrates tokenward with the user's shell and AI agents, and
+// undoes that integration.
+//
+// Guarantees:
+//   - Every change is computed first and can be shown as a diff (plan), and
+//     is applied only after confirmation.
+//   - Existing settings are kept: JSON files are edited structurally with key
+//     order preserved; text files get a clearly marked block.
+//   - Idempotent: planning again after applying yields no changes.
+//   - Reversible with one command (teardown). If a file is unchanged since
+//     tokenward wrote it, the original bytes are restored exactly; otherwise
+//     only tokenward's block/keys are removed, keeping the user's later edits.
+package setup
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/oladipupo/tokenward/internal/rcscan"
+)
+
+// Components that can be set up.
+var Components = []string{"shell", "claude", "codex", "cursor"}
+
+// Options for planning.
+type Options struct {
+	Home      string
+	ConfigDir string // tokenward config dir (holds manifest, init script, backups)
+	Bin       string // absolute path of the tokenward binary to reference
+	Shell     string // $SHELL
+	Only      []string
+	Now       time.Time
+}
+
+func (o Options) manifestPath() string { return filepath.Join(o.ConfigDir, "setup-manifest.json") }
+func (o Options) initPath() string     { return filepath.Join(o.ConfigDir, "shell", "init.sh") }
+func (o Options) shimDir() string      { return filepath.Join(o.ConfigDir, "shims") }
+
+// FileRecord is what the manifest remembers about one file.
+type FileRecord struct {
+	Component   string   `json:"component"`
+	Kind        string   `json:"kind"`
+	Created     bool     `json:"created"`
+	Sep         string   `json:"sep,omitempty"`
+	AfterSHA    string   `json:"after_sha"`
+	Backup      string   `json:"backup,omitempty"`
+	CreatedKeys []string `json:"created_keys,omitempty"`
+	CreatedDirs []string `json:"created_dirs,omitempty"`
+}
+
+// Manifest records applied changes.
+type Manifest struct {
+	Version int                    `json:"version"`
+	Bin     string                 `json:"bin"`
+	Updated time.Time              `json:"updated"`
+	Files   map[string]*FileRecord `json:"files"`
+}
+
+// Change is one planned file modification.
+type Change struct {
+	Path      string `json:"path"`
+	Component string `json:"component"`
+	Action    string `json:"action"` // create | modify | delete | restore
+	Diff      string `json:"diff"`
+	Note      string `json:"note,omitempty"`
+	// For the one-line summary: the path as the user knows it (~/…), what
+	// tokenward keeps in this file, and how many lines the change adds/removes.
+	Display string `json:"display_path"`
+	What    string `json:"what"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	before  string
+	after   string
+	existed bool
+	rec     *FileRecord
+}
+
+// describe fills the summary fields of a change to target t.
+func (o Options) describe(ch *Change, t target) {
+	ch.Display, ch.What = o.rel(ch.Path), t.what()
+	ch.Added, ch.Removed = 0, 0
+	for _, op := range lcsOps(splitLines(ch.before), splitLines(ch.after)) {
+		switch op[0] {
+		case '+':
+			ch.Added++
+		case '-':
+			ch.Removed++
+		}
+	}
+}
+
+// what says, in a few words, what tokenward keeps in the file.
+func (t target) what() string {
+	base := filepath.Base(t.path)
+	switch t.kind {
+	case "owned":
+		if base == "SKILL.md" {
+			return "tokenward skill for Claude Code"
+		}
+		return "shell integration script (shims on PATH, agent guards)"
+	case "block-sh":
+		if base == "config.toml" {
+			return "MCP server entry"
+		}
+		return "one line that loads the shell integration"
+	case "block-md":
+		return "instructions for the agent"
+	case "json-claude-settings", "json-codex-hooks":
+		return "guard and session-start hooks"
+	case "json-mcp":
+		return "MCP server entry"
+	case "json-cursor-hooks":
+		return "guard hook"
+	}
+	return "tokenward configuration"
+}
+
+func sha(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+func readFile(p string) (string, bool, error) {
+	b, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	return string(b), err == nil, err
+}
+
+// LoadManifest reads the manifest (nil if absent).
+func LoadManifest(o Options) (*Manifest, error) {
+	b, err := os.ReadFile(o.manifestPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m Manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m.Files == nil {
+		m.Files = map[string]*FileRecord{}
+	}
+	return &m, nil
+}
+
+// Detected returns which agents appear to be installed.
+func Detected(o Options) map[string]bool {
+	has := func(dir, bin string) bool {
+		if fi, err := os.Stat(filepath.Join(o.Home, dir)); err == nil && fi.IsDir() {
+			return true
+		}
+		_, err := exec.LookPath(bin)
+		return err == nil
+	}
+	return map[string]bool{
+		"shell":  true,
+		"claude": has(".claude", "claude"),
+		"codex":  has(".codex", "codex"),
+		"cursor": has(".cursor", "cursor"),
+	}
+}
+
+func (o Options) wanted() map[string]bool {
+	if len(o.Only) > 0 {
+		w := map[string]bool{}
+		for _, c := range o.Only {
+			w[c] = true
+		}
+		return w
+	}
+	return Detected(o)
+}
+
+// target is one file tokenward manages.
+type target struct {
+	component string
+	path      string
+	kind      string // owned | block-sh | block-md | json-claude-settings | json-codex-hooks | json-mcp | json-cursor-hooks
+	owned     string // content for owned files
+	body      string // block body
+	mcpEnv    string // agent name for MCP env
+}
+
+func (o Options) rcFiles() []string {
+	sh := filepath.Base(o.Shell)
+	switch sh {
+	case "bash":
+		files := []string{filepath.Join(o.Home, ".bashrc")}
+		bp := filepath.Join(o.Home, ".bash_profile")
+		if c, ok, _ := readFile(bp); ok && !strings.Contains(c, ".bashrc") {
+			files = append(files, bp)
+		}
+		return files
+	case "fish":
+		return nil
+	default: // zsh is the macOS default
+		return []string{filepath.Join(o.Home, ".zshrc")}
+	}
+}
+
+func (o Options) targets(component string) []target {
+	H := func(p ...string) string { return filepath.Join(append([]string{o.Home}, p...)...) }
+	switch component {
+	case "shell":
+		ts := []target{{component, o.initPath(), "owned", shellInit(o.shimDir()), "", ""}}
+		for _, rc := range o.rcFiles() {
+			ts = append(ts, target{component, rc, "block-sh", "", rcBlock(o.initPath()), ""})
+		}
+		if filepath.Base(o.Shell) == "fish" {
+			ts = append(ts, target{component, H(".config", "fish", "conf.d", "tokenward.fish"), "owned", fishInit(o.shimDir()), "", ""})
+		}
+		return ts
+	case "claude":
+		ts := []target{
+			{component, H(".claude", "CLAUDE.md"), "block-md", "", agentInstructions, ""},
+			{component, H(".claude", "settings.json"), "json-claude-settings", "", "", ""},
+			{component, H(".claude", "skills", "tokenward", "SKILL.md"), "owned", skillMD, "", ""},
+		}
+		if _, ok, _ := readFile(H(".claude.json")); ok {
+			ts = append(ts, target{component, H(".claude.json"), "json-mcp", "", "", "claude-code"})
+		}
+		return ts
+	case "codex":
+		return []target{
+			{component, H(".codex", "AGENTS.md"), "block-md", "", agentInstructions, ""},
+			{component, H(".codex", "config.toml"), "block-sh", "", codexTOML(o.Bin), ""},
+			{component, H(".codex", "hooks.json"), "json-codex-hooks", "", "", ""},
+		}
+	case "cursor":
+		return []target{
+			{component, H(".cursor", "mcp.json"), "json-mcp", "", "", "cursor"},
+			{component, H(".cursor", "hooks.json"), "json-cursor-hooks", "", "", ""},
+		}
+	}
+	return nil
+}
+
+func codexTOML(bin string) string {
+	b, _ := json.Marshal(bin)
+	return "[mcp_servers.tokenward]\ncommand = " + string(b) + "\nargs = [\"mcp\"]\nenv = { TOKENWARD_AGENT = \"codex\" }"
+}
+
+// PlanSetup computes the changes `tokenward setup` would make.
+func PlanSetup(o Options) ([]Change, error) {
+	man, err := LoadManifest(o)
+	if err != nil {
+		return nil, err
+	}
+	want := o.wanted()
+	var changes []Change
+	for _, comp := range Components {
+		if !want[comp] {
+			continue
+		}
+		for _, t := range o.targets(comp) {
+			before, existed, err := readFile(t.path)
+			if err != nil {
+				return nil, err
+			}
+			var prev *FileRecord
+			if man != nil {
+				prev = man.Files[t.path]
+			}
+			rec := &FileRecord{Component: comp, Kind: t.kind, Created: !existed}
+			if prev != nil {
+				rec.Created, rec.Sep, rec.CreatedKeys, rec.CreatedDirs = prev.Created, prev.Sep, prev.CreatedKeys, prev.CreatedDirs
+				// The original backup stays valid only if the file is exactly as we left it.
+				if sha(before) == prev.AfterSHA {
+					rec.Backup = prev.Backup
+				}
+			}
+			after, note, err := o.applyTarget(t, before, existed, rec)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", t.path, err)
+			}
+			if after == before && existed {
+				continue
+			}
+			action := "modify"
+			if !existed {
+				action = "create"
+				rec.CreatedDirs = missingDirs(filepath.Dir(t.path), o.Home)
+			}
+			ch := Change{Path: t.path, Component: comp, Action: action,
+				Diff: unifiedDiff(o.rel(t.path), before, after, existed), Note: note,
+				before: before, after: after, existed: existed, rec: rec}
+			o.describe(&ch, t)
+			changes = append(changes, ch)
+		}
+	}
+	return changes, nil
+}
+
+func (o Options) rel(p string) string {
+	if r, err := filepath.Rel(o.Home, p); err == nil && !strings.HasPrefix(r, "..") {
+		return "~/" + r
+	}
+	return p
+}
+
+func missingDirs(dir, home string) []string {
+	var out []string
+	for dir != home && dir != "/" && dir != "." {
+		if _, err := os.Stat(dir); err == nil {
+			break
+		}
+		out = append(out, dir)
+		dir = filepath.Dir(dir)
+	}
+	return out
+}
+
+func (o Options) applyTarget(t target, before string, existed bool, rec *FileRecord) (string, string, error) {
+	switch t.kind {
+	case "owned":
+		return t.owned, "", nil
+	case "block-sh", "block-md":
+		m := shMarkers
+		if t.kind == "block-md" {
+			m = mdMarkers
+		}
+		if t.component == "codex" && strings.Contains(before, "[mcp_servers.tokenward]") {
+			if s, _ := findBlock(before, m); s < 0 {
+				return before, "an [mcp_servers.tokenward] entry already exists; left unchanged", nil
+			}
+		}
+		after, sep := upsertBlock(before, m, t.body)
+		if sep != "" || rec.Sep == "" && !strings.Contains(before, "tokenward >>>") {
+			rec.Sep = sep
+		}
+		return after, "", nil
+	}
+	// JSON kinds: byte-exact splicing, the rest of the file is untouched.
+	d, err := newJdoc(before)
+	if err != nil {
+		return "", "", fmt.Errorf("not valid JSON (%v); fix it or run setup with --only to skip this agent", err)
+	}
+	ck := newKeySet(rec.CreatedKeys)
+	var note string
+	switch t.kind {
+	case "json-claude-settings":
+		err = claudeSettingsAdd(d, o.Bin, ck)
+	case "json-codex-hooks":
+		if err = codexHooksAdd(d, o.Bin, ck); err == nil && d.src != before {
+			note = "Codex skips new hooks until you approve them: run /hooks in Codex"
+		}
+	case "json-mcp":
+		note, err = mcpAdd(d, o.Bin, t.mcpEnv, ck)
+	case "json-cursor-hooks":
+		err = cursorHooksAdd(d, o.Bin, ck)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	rec.CreatedKeys = ck.list()
+	return d.src, note, nil
+}
+
+// PlanTeardown computes the changes `tokenward teardown` would make.
+func PlanTeardown(o Options) ([]Change, error) {
+	man, err := LoadManifest(o)
+	if err != nil {
+		return nil, err
+	}
+	// Candidate files: manifest entries plus every file we could have touched
+	// (so teardown works even if the manifest was lost).
+	type cand struct {
+		t   target
+		rec *FileRecord
+	}
+	cands := map[string]*cand{}
+	var order []string
+	for _, comp := range Components {
+		for _, t := range o.targets(comp) {
+			if _, ok := cands[t.path]; !ok {
+				cands[t.path] = &cand{t: t}
+				order = append(order, t.path)
+			}
+		}
+	}
+	// Also every rc file we might have written for any shell.
+	for _, sh := range []string{"zsh", "bash"} {
+		oo := o
+		oo.Shell = sh
+		for _, rc := range oo.rcFiles() {
+			if _, ok := cands[rc]; !ok {
+				cands[rc] = &cand{t: target{"shell", rc, "block-sh", "", "", ""}}
+				order = append(order, rc)
+			}
+		}
+	}
+	if man != nil {
+		for p, r := range man.Files {
+			if c, ok := cands[p]; ok {
+				c.rec = r
+			} else {
+				cands[p] = &cand{t: target{r.Component, p, r.Kind, "", "", ""}, rec: r}
+				order = append(order, p)
+			}
+		}
+	}
+	var changes []Change
+	for _, p := range order {
+		c := cands[p]
+		before, existed, err := readFile(p)
+		if err != nil {
+			return nil, err
+		}
+		if !existed {
+			continue
+		}
+		after, del, action, err := o.revertTarget(c.t, c.rec, before)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		if !del && after == before {
+			continue
+		}
+		ch := Change{Path: p, Component: c.t.component, Action: action, before: before, after: after, existed: true, rec: c.rec}
+		if del {
+			ch.Action = "delete"
+			ch.Diff = unifiedDiff(o.rel(p), before, "", true)
+			ch.after = ""
+		} else {
+			ch.Diff = unifiedDiff(o.rel(p), before, after, true)
+		}
+		o.describe(&ch, c.t)
+		changes = append(changes, ch)
+	}
+	return changes, nil
+}
+
+// revertTarget returns the content after removing tokenward's changes.
+func (o Options) revertTarget(t target, rec *FileRecord, before string) (after string, del bool, action string, err error) {
+	if rec != nil && sha(before) == rec.AfterSHA {
+		if rec.Created {
+			return "", true, "delete", nil
+		}
+		if rec.Backup != "" {
+			if b, err := os.ReadFile(rec.Backup); err == nil && !strings.Contains(string(b), rcscan.Blank) {
+				return string(b), false, "restore", nil
+			}
+		}
+	}
+	created := rec != nil && rec.Created
+	switch t.kind {
+	case "owned":
+		// only delete owned files that are recognisably ours
+		if strings.Contains(before, "tokenward") {
+			return "", true, "delete", nil
+		}
+		return before, false, "", nil
+	case "block-sh", "block-md":
+		m := shMarkers
+		if t.kind == "block-md" {
+			m = mdMarkers
+		}
+		sep := ""
+		if rec != nil {
+			sep = rec.Sep
+		}
+		out, found := removeBlock(before, m, sep)
+		if !found {
+			return before, false, "", nil
+		}
+		if created && strings.TrimSpace(out) == "" {
+			return "", true, "delete", nil
+		}
+		return out, false, "modify", nil
+	}
+	d, perr := newJdoc(before)
+	if perr != nil {
+		return before, false, "", nil // not ours to fix
+	}
+	var ck *keySet
+	if rec != nil {
+		ck = newKeySet(rec.CreatedKeys)
+	}
+	changed := false
+	switch t.kind {
+	case "json-claude-settings":
+		changed = claudeSettingsRemove(d, ck)
+	case "json-codex-hooks":
+		changed = codexHooksRemove(d, ck)
+	case "json-mcp":
+		changed = mcpRemove(d, ck)
+	case "json-cursor-hooks":
+		changed = cursorHooksRemove(d, ck)
+	}
+	if !changed {
+		return before, false, "", nil
+	}
+	if created && d.isEmptyObj() {
+		return "", true, "delete", nil
+	}
+	return d.src, false, "modify", nil
+}
+
+// Apply writes planned changes. For setup it backs up originals and records
+// a manifest; for teardown it removes manifest entries.
+func Apply(o Options, changes []Change, isSetup bool) error {
+	man, err := LoadManifest(o)
+	if err != nil {
+		return err
+	}
+	if man == nil {
+		man = &Manifest{Version: 1, Files: map[string]*FileRecord{}}
+	}
+	stamp := o.Now.UTC().Format("20060102T150405Z")
+	var createdDirs []string
+	for _, c := range changes {
+		if isSetup {
+			if c.existed && c.rec.Backup == "" && !c.rec.Created {
+				// Back up the pre-tokenward content (only if it has none of our changes).
+				if !strings.Contains(c.before, "tokenward >>>") && !strings.Contains(c.before, " hook claude-") &&
+					!strings.Contains(c.before, " hook codex-") && !strings.Contains(c.before, " hook cursor-") && !strings.Contains(c.before, `"tokenward"`) {
+					bp := filepath.Join(o.ConfigDir, "backups", stamp, strings.TrimPrefix(strings.ReplaceAll(o.rel(c.Path), "/", "__"), "~__"))
+					if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
+						return err
+					}
+					if err := os.WriteFile(bp, []byte(c.before), 0o600); err != nil {
+						return err
+					}
+					c.rec.Backup = bp
+				}
+			}
+			if err := writeAtomic(c.Path, c.after, c.existed); err != nil {
+				return err
+			}
+			c.rec.AfterSHA = sha(c.after)
+			man.Files[c.Path] = c.rec
+			continue
+		}
+		if c.Action == "delete" {
+			if err := os.Remove(c.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if c.rec != nil {
+				for _, d := range c.rec.CreatedDirs { // deepest first
+					os.Remove(d) // only succeeds if empty
+				}
+				createdDirs = append(createdDirs, c.rec.CreatedDirs...)
+			} else if strings.HasSuffix(c.Path, filepath.Join("skills", "tokenward", "SKILL.md")) {
+				os.Remove(filepath.Dir(c.Path))
+			}
+		} else if err := writeAtomic(c.Path, c.after, true); err != nil {
+			return err
+		}
+		delete(man.Files, c.Path)
+	}
+	if !isSetup {
+		os.Remove(filepath.Join(o.ConfigDir, "shell", "scrub"))
+		// Everything tokenward added is gone; the manifest goes too (backups stay).
+		if err := os.Remove(o.manifestPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		// Directories setup created that are now empty (e.g. the config dir on
+		// a fresh machine once the manifest is gone).
+		for _, d := range createdDirs {
+			os.Remove(d)
+		}
+		return nil
+	}
+	man.Bin = o.Bin
+	man.Updated = o.Now.UTC()
+	b, _ := json.MarshalIndent(man, "", "  ")
+	if err := os.MkdirAll(o.ConfigDir, 0o700); err != nil {
+		return err
+	}
+	return writeAtomic(o.manifestPath(), string(b)+"\n", false)
+}
+
+func writeAtomic(path, content string, existed bool) error {
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tokenward-tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(content); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// Follow symlinks (dotfile managers): write through to the real file.
+	if real, err := filepath.EvalSymlinks(path); err == nil && real != path {
+		path = real
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// Status reports, per component, whether tokenward's integration is present.
+func Status(o Options) map[string]string {
+	out := map[string]string{}
+	for _, comp := range Components {
+		installed, total := 0, 0
+		for _, t := range o.targets(comp) {
+			total++
+			c, ok, _ := readFile(t.path)
+			if !ok {
+				continue
+			}
+			switch t.kind {
+			case "owned":
+				installed++
+			case "block-sh", "block-md":
+				if strings.Contains(c, "tokenward >>>") {
+					installed++
+				}
+			default:
+				if strings.Contains(c, "tokenward") {
+					installed++
+				}
+			}
+		}
+		switch {
+		case total == 0:
+			out[comp] = "n/a"
+		case installed == 0:
+			out[comp] = "not set up"
+		case installed == total:
+			out[comp] = "set up"
+		default:
+			out[comp] = fmt.Sprintf("partial (%d/%d files)", installed, total)
+		}
+	}
+	return out
+}
+
+// keySet tracks JSON key paths tokenward created.
+type keySet struct{ m map[string]bool }
+
+func newKeySet(l []string) *keySet {
+	k := &keySet{m: map[string]bool{}}
+	for _, s := range l {
+		k.m[s] = true
+	}
+	return k
+}
+func (k *keySet) add(s string) {
+	if k != nil {
+		k.m[s] = true
+	}
+}
+
+// has: with no manifest (nil set) we assume tokenward created empty containers.
+func (k *keySet) has(s string) bool { return k == nil || k.m[s] }
+func (k *keySet) list() []string {
+	var out []string
+	for s := range k.m {
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out
+}

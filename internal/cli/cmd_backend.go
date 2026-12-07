@@ -1,0 +1,227 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/oladipupo/tokenward/internal/audit"
+	"github.com/oladipupo/tokenward/internal/keyring"
+	"github.com/oladipupo/tokenward/internal/store"
+)
+
+// normalizeStore maps user-friendly names to backend names ("" if unknown).
+func normalizeStore(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1password", "op", "onepassword":
+		return keyring.OnePasswordName
+	case "keychain", "macos-keychain", "secret-service", "os", "system":
+		return keyring.PlatformDefault()
+	}
+	for _, n := range keyring.Available() {
+		if n == s {
+			return s
+		}
+	}
+	return ""
+}
+
+func storeLabel(name string) string {
+	switch name {
+	case keyring.OnePasswordName:
+		return "1Password"
+	case store.AWSProfileStore:
+		return "AWS profile (nothing stored)"
+	case "macos-keychain":
+		return "macOS Keychain"
+	case "secret-service":
+		return "Secret Service"
+	}
+	return name
+}
+
+// cmdBackend shows or sets where values are stored.
+//
+//	tokenward backend                         # show stores and per-token placement
+//	tokenward backend set 1password [--vault Private]
+//	tokenward backend set keychain
+func (a *App) cmdBackend(in []string) error {
+	p, err := parse(in, []spec{{"vault", "", kString}, {"json", "", kBool}}, false)
+	if err != nil {
+		return err
+	}
+	f, err := a.load()
+	if err != nil {
+		return err
+	}
+	if len(p.pos) >= 1 && p.pos[0] == "set" {
+		if err := a.refuseAgent("changing the storage backend"); err != nil {
+			return err
+		}
+		if len(p.pos) != 2 {
+			return usagef("usage: tokenward backend set keychain|1password [--vault NAME]")
+		}
+		name := normalizeStore(p.pos[1])
+		if name == "" {
+			return usagef("unknown store %q (use keychain or 1password)", p.pos[1])
+		}
+		if name == keyring.OnePasswordName {
+			if _, err := keyring.OnePasswordBinary(); err != nil {
+				return err
+			}
+		}
+		err := a.update(func(f *store.File) error {
+			f.Settings.Backend = name
+			if name == keyring.PlatformDefault() {
+				f.Settings.Backend = ""
+			}
+			if p.has("vault") {
+				f.Settings.OPVault = p.str("vault")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		a.audit(audit.Entry{Event: "edit", Via: "cli", Command: cmdline(), Result: "new tokens go to " + storeLabel(name)})
+		a.printf("New tokens will be stored in %s.\n", storeLabel(name))
+		var others []string
+		for _, t := range f.Tokens {
+			if s := t.Store; (s == "" && keyring.PlatformDefault() != name) || (s != "" && s != name) {
+				others = append(others, t.Name)
+			}
+		}
+		if len(others) > 0 {
+			a.printf("Existing tokens stay where they are (%s). Move them with:\n  tokenward migrate --to %s\n", strings.Join(others, ", "), p.pos[1])
+		}
+		return nil
+	}
+	if len(p.pos) > 0 {
+		return usagef("usage: tokenward backend [set keychain|1password [--vault NAME]]")
+	}
+	def := f.Settings.Backend
+	if def == "" {
+		def = keyring.PlatformDefault()
+	}
+	if p.has("json") { // settings only: does not call op
+		return json.NewEncoder(a.Stdout).Encode(map[string]string{"default": def, "label": storeLabel(def), "vault": f.Settings.OPVault})
+	}
+	a.printf("New tokens go to: %s", storeLabel(def))
+	if def == keyring.OnePasswordName {
+		v := f.Settings.OPVault
+		if v == "" {
+			v = "default vault"
+		}
+		a.printf(" (%s)", v)
+	}
+	a.printf("\n")
+	status, ok := keyring.OnePasswordStatus()
+	mark := "not available"
+	if ok {
+		mark = "available"
+	}
+	a.printf("1Password CLI: %s: %s\n", mark, status)
+	if len(f.Tokens) > 0 {
+		a.printf("\n")
+		for _, t := range f.Tokens {
+			s := t.Store
+			if s == "" {
+				s = keyring.PlatformDefault()
+			}
+			a.printf("  %-24s %s\n", t.Name, storeLabel(s))
+		}
+	}
+	return nil
+}
+
+// cmdMigrate moves token values between stores (verified copy, then removal).
+//
+//	tokenward migrate --to 1password [NAME...] [--keep-old]
+func (a *App) cmdMigrate(in []string) error {
+	if err := a.refuseAgent("migrating tokens"); err != nil {
+		return err
+	}
+	p, err := parse(in, []spec{{"to", "", kString}, {"keep-old", "", kBool}}, false)
+	if err != nil {
+		return err
+	}
+	to := normalizeStore(p.str("to"))
+	if to == "" {
+		return usagef("usage: tokenward migrate --to keychain|1password [NAME...] [--keep-old]")
+	}
+	f, err := a.load()
+	if err != nil {
+		return err
+	}
+	names := p.pos
+	if len(names) == 0 {
+		for _, t := range f.Tokens {
+			names = append(names, t.Name)
+		}
+	}
+	kr, err := a.keyring()
+	if err != nil {
+		return err
+	}
+	dst, err := kr.Backend(to)
+	if err != nil {
+		return err
+	}
+	moved := 0
+	var failed []string
+	for _, n := range names {
+		t := f.Get(n)
+		if t == nil {
+			return fmt.Errorf("unknown token %s", n)
+		}
+		if t.AWSProfile != "" {
+			continue // nothing stored
+		}
+		from := kr.StoreName(n)
+		if from == to {
+			a.printf("  %-24s already in %s\n", n, storeLabel(to))
+			continue
+		}
+		src, err := kr.Backend(from)
+		if err != nil {
+			return err
+		}
+		v, err := src.Get(n)
+		if err != nil {
+			failed = append(failed, n)
+			a.eprintf("  %-24s cannot read from %s: %v\n", n, storeLabel(from), err)
+			continue
+		}
+		if err := dst.Set(n, v); err != nil { // Set verifies by reading back
+			failed = append(failed, n)
+			a.eprintf("  %-24s cannot write to %s: %v\n", n, storeLabel(to), err)
+			continue
+		}
+		if err := a.update(func(f *store.File) error {
+			if t := f.Get(n); t != nil {
+				t.Store = to
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		kr.Assign(n, to)
+		note := ""
+		if !p.has("keep-old") {
+			if err := src.Delete(n); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+				note = fmt.Sprintf(" (old copy NOT removed from %s: %v)", storeLabel(from), err)
+			} else {
+				note = fmt.Sprintf(" (removed from %s)", storeLabel(from))
+			}
+		}
+		a.audit(audit.Entry{Event: "edit", Via: "cli", Tokens: []string{n}, Result: "moved " + storeLabel(from) + " -> " + storeLabel(to)})
+		a.printf("  %-24s moved to %s%s\n", n, storeLabel(to), note)
+		moved++
+	}
+	a.printf("Migrated %d token(s).\n", moved)
+	if len(failed) > 0 {
+		return fmt.Errorf("could not migrate: %s", strings.Join(failed, ", "))
+	}
+	return nil
+}

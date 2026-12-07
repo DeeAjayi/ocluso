@@ -1,0 +1,145 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/oladipupo/tokenward/internal/audit"
+	"github.com/oladipupo/tokenward/internal/config"
+)
+
+// cmdLog shows the audit trail: who used which token, when, for what.
+func (a *App) cmdLog(in []string) error {
+	p, err := parse(in, []spec{{"since", "", kString}, {"token", "t", kString}, {"agents", "", kBool},
+		{"event", "", kString}, {"limit", "n", kString}, {"json", "", kBool}, {"follow", "f", kBool}}, false)
+	if err != nil {
+		return err
+	}
+	f := audit.Filter{Token: p.str("token"), AgentOnly: p.has("agents"), Event: p.str("event"), Limit: 50}
+	if len(p.pos) == 1 && f.Token == "" {
+		f.Token = p.pos[0]
+	}
+	if s := p.str("since"); s != "" {
+		d, err := parseSince(s)
+		if err != nil {
+			return usagef("%v", err)
+		}
+		f.Since = a.Now().Add(-d)
+	}
+	if l := p.str("limit"); l != "" {
+		if _, err := fmt.Sscanf(l, "%d", &f.Limit); err != nil {
+			return usagef("--limit must be a number")
+		}
+	}
+	entries, err := audit.Read(f)
+	if err != nil {
+		return err
+	}
+	if p.has("json") {
+		if entries == nil {
+			entries = []audit.Entry{}
+		}
+		enc := json.NewEncoder(a.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"entries": entries, "path": audit.Path()})
+	}
+	if len(entries) == 0 && !p.has("follow") {
+		a.printf("No matching activity in %s\n", audit.Path())
+		return nil
+	}
+	a.printEntries(entries)
+	if !p.has("follow") {
+		return nil
+	}
+	all, _ := audit.Read(audit.Filter{})
+	seen := len(all)
+	for {
+		time.Sleep(time.Second)
+		all, err := audit.Read(audit.Filter{})
+		if err != nil || len(all) <= seen {
+			if len(all) < seen { // rotated
+				seen = 0
+			}
+			continue
+		}
+		f.Limit = 0
+		var fresh []audit.Entry
+		for _, e := range all[seen:] {
+			if matched, _ := matchOne(f, e); matched {
+				fresh = append(fresh, e)
+			}
+		}
+		seen = len(all)
+		a.printEntries(fresh)
+	}
+}
+
+func matchOne(f audit.Filter, e audit.Entry) (bool, error) {
+	if !f.Since.IsZero() && e.Time.Before(f.Since) {
+		return false, nil
+	}
+	if f.AgentOnly && (e.Actor == "" || e.Actor == "human") {
+		return false, nil
+	}
+	if f.Event != "" && e.Event != f.Event {
+		return false, nil
+	}
+	if f.Token != "" {
+		for _, t := range e.Tokens {
+			if t == f.Token {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
+func (a *App) printEntries(es []audit.Entry) {
+	if len(es) == 0 {
+		return
+	}
+	home := config.Home()
+	tw := tabwriter.NewWriter(a.Stdout, 0, 0, 2, ' ', 0)
+	for _, e := range es {
+		cwd := e.Cwd
+		if home != "" && strings.HasPrefix(cwd, home) {
+			cwd = "~" + strings.TrimPrefix(cwd, home)
+		}
+		what := e.Command
+		if what == "" {
+			what = "-"
+		}
+		if len(what) > 70 {
+			what = what[:69] + "…"
+		}
+		res := e.Result
+		if e.DurationMS > 0 {
+			res += fmt.Sprintf(" (%s)", (time.Duration(e.DurationMS) * time.Millisecond).Round(time.Millisecond))
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			e.Time.Local().Format("Jan 02 15:04:05"), e.Actor, eventLabel(e), firstNonEmpty(strings.Join(e.Tokens, ","), "-"),
+			what, firstNonEmpty(res, "-"), firstNonEmpty(cwd, "-"), e.Parent)
+	}
+	tw.Flush()
+}
+
+func eventLabel(e audit.Entry) string {
+	if e.Via != "" && e.Via != "cli" {
+		return e.Event + "/" + e.Via
+	}
+	return e.Event
+}
+
+// parseSince accepts Go durations plus d/w suffixes (e.g. 30m, 24h, 7d, 2w).
+func parseSince(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if strings.HasSuffix(s, "d") || strings.HasSuffix(s, "w") {
+		n, err := parseDays(s)
+		return time.Duration(n) * 24 * time.Hour, err
+	}
+	return time.ParseDuration(s)
+}

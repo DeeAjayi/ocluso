@@ -1,0 +1,673 @@
+package cli
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/oladipupo/tokenward/internal/agent"
+	"github.com/oladipupo/tokenward/internal/audit"
+	"github.com/oladipupo/tokenward/internal/clip"
+	"github.com/oladipupo/tokenward/internal/config"
+	"github.com/oladipupo/tokenward/internal/health"
+	"github.com/oladipupo/tokenward/internal/project"
+	"github.com/oladipupo/tokenward/internal/rcscan"
+	"github.com/oladipupo/tokenward/internal/setup"
+	"github.com/oladipupo/tokenward/internal/shims"
+	"github.com/oladipupo/tokenward/internal/store"
+)
+
+// --- setup / teardown --------------------------------------------------------
+
+func (a *App) setupOptions(p *args) (setup.Options, error) {
+	bin := p.str("bin")
+	if bin == "" {
+		var err error
+		if bin, err = selfPath(); err != nil {
+			return setup.Options{}, err
+		}
+	}
+	for _, c := range p.multi("only") {
+		ok := false
+		for _, k := range setup.Components {
+			ok = ok || k == c
+		}
+		if !ok {
+			return setup.Options{}, usagef("unknown component %q (use %s)", c, strings.Join(setup.Components, ", "))
+		}
+	}
+	return setup.Options{Home: config.Home(), ConfigDir: config.Dir(), Bin: bin, Shell: os.Getenv("SHELL"),
+		Only: p.multi("only"), Now: a.Now()}, nil
+}
+
+var setupSpecs = []spec{{"yes", "y", kBool}, {"dry-run", "n", kBool}, {"diff", "d", kBool}, {"json", "", kBool}, {"only", "", kMulti}, {"bin", "", kString}, {"status", "", kBool}}
+
+func (a *App) cmdSetup(in []string, isSetup bool) error {
+	p, err := parse(in, setupSpecs, false)
+	if err != nil {
+		return err
+	}
+	o, err := a.setupOptions(p)
+	if err != nil {
+		return err
+	}
+	if p.has("status") {
+		st := setup.Status(o)
+		if p.has("json") {
+			return json.NewEncoder(a.Stdout).Encode(st)
+		}
+		for _, c := range setup.Components {
+			a.printf("%-8s %s\n", c, st[c])
+		}
+		return nil
+	}
+	if !p.has("dry-run") {
+		if err := a.refuseAgent("changing shell/agent configuration"); err != nil {
+			return err
+		}
+	}
+	var changes []setup.Change
+	if isSetup {
+		if f, err := a.load(); err == nil && !p.has("dry-run") {
+			if _, _, err := shims.Sync(config.ShimDir(), o.Bin, f.Commands()); err != nil {
+				return err
+			}
+		}
+		changes, err = setup.PlanSetup(o)
+	} else {
+		changes, err = setup.PlanTeardown(o)
+	}
+	if err != nil {
+		return err
+	}
+	verb := map[bool]string{true: "setup", false: "teardown"}[isSetup]
+	if p.has("json") {
+		if err := json.NewEncoder(a.Stdout).Encode(map[string]any{"changes": changes, "dry_run": p.has("dry-run")}); err != nil {
+			return err
+		}
+	} else {
+		if len(changes) == 0 {
+			if isSetup {
+				a.printf("Nothing to change: tokenward is already set up for %s.\n", strings.Join(a.wantedNames(o), ", "))
+			} else {
+				a.printf("Nothing to remove: no tokenward changes found.\n")
+			}
+			return nil
+		}
+		a.printSetupSummary(changes, isSetup)
+		if p.has("diff") {
+			a.printSetupDiff(changes)
+		}
+		if p.has("dry-run") {
+			a.printf("\nDry run: nothing was changed.")
+			if !p.has("diff") {
+				a.printf(" To see every line: tokenward %s --dry-run --diff", verb)
+			}
+			a.printf("\n")
+		}
+	}
+	if p.has("dry-run") || len(changes) == 0 {
+		return nil
+	}
+	if !p.has("yes") {
+		if !a.stdinTTY() {
+			return fmt.Errorf("not applied: review it (tokenward %s --dry-run, add --diff for every line) and re-run with --yes", verb)
+		}
+		for asked := false; ; asked = true {
+			options := "[y] yes   [d] show every changed line   [N] no"
+			if asked || p.has("diff") {
+				options = "[y] yes   [N] no"
+			}
+			ans := a.choose("\nApply?  " + options + ": ")
+			if ans == "d" || ans == "diff" {
+				a.printSetupDiff(changes)
+				continue
+			}
+			if ans != "y" && ans != "yes" {
+				return errors.New("aborted; nothing changed")
+			}
+			break
+		}
+	}
+	if err := setup.Apply(o, changes, isSetup); err != nil {
+		return err
+	}
+	a.audit(audit.Entry{Event: verb, Via: "cli", Result: fmt.Sprintf("%d file(s) changed", len(changes))})
+	if p.has("json") {
+		return nil
+	}
+	if isSetup {
+		a.printf("Done. Backups of modified files: %s\n", filepath.Join(config.Dir(), "backups"))
+		a.printf("Open a new terminal (or `exec $SHELL`) and restart agents to pick it up. Undo everything: tokenward teardown\n")
+	} else {
+		a.printf("Removed tokenward's shell/agent integration. Your tokens are still in the keychain.\n")
+	}
+	return nil
+}
+
+func (a *App) wantedNames(o setup.Options) []string {
+	var out []string
+	det := setup.Detected(o)
+	for _, c := range setup.Components {
+		if len(o.Only) > 0 {
+			for _, x := range o.Only {
+				if x == c {
+					out = append(out, c)
+				}
+			}
+		} else if det[c] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// --- guard & hooks -----------------------------------------------------------
+
+func (a *App) guardContext() agent.GuardContext {
+	gc := agent.GuardContext{}
+	if f, err := a.load(); err == nil {
+		gc.ManagedEnv = f.AllEnvNames()
+	}
+	fs := rcscan.Scan(config.Home())
+	gc.RCExported = rcscan.Names(fs)
+	gc.RCFiles = rcscan.FilesWithFindings(fs)
+	gc.ClipboardHot = clip.Hot(config.ClipboardMarker(), a.Now())
+	return gc
+}
+
+func (a *App) cmdGuard(in []string) error {
+	p, err := parse(in, []spec{{"path", "", kString}, {"json", "", kBool}}, true)
+	if err != nil {
+		return err
+	}
+	gc := a.guardContext()
+	var d agent.Decision
+	if p.has("path") {
+		d = agent.EvaluatePath(p.str("path"), gc)
+	} else {
+		cmd := strings.Join(append(p.pos, p.after...), " ")
+		if cmd == "" {
+			return usagef("usage: tokenward guard -- 'shell command'  |  tokenward guard --path FILE")
+		}
+		d = agent.Evaluate(cmd, gc)
+	}
+	if p.has("json") {
+		json.NewEncoder(a.Stdout).Encode(d)
+	} else if d.Deny {
+		a.printf("DENY (%s)\n%s\n", d.Rule, d.Reason)
+	} else {
+		a.printf("allow\n")
+	}
+	if d.Deny {
+		return exitError{exitErr, ""}
+	}
+	return nil
+}
+
+func (a *App) cmdHook(in []string) error {
+	if len(in) != 1 {
+		return usagef("usage: tokenward hook claude-pre-tool-use|claude-session-start|codex-pre-tool-use|codex-session-start|cursor-before-shell")
+	}
+	// Only agents run hooks, whatever the environment says.
+	for prefix, name := range map[string]string{"claude-": "claude-code", "codex-": "codex", "cursor-": "cursor"} {
+		if strings.HasPrefix(in[0], prefix) && !a.Agent {
+			a.Agent, a.AgentName = true, name
+		}
+	}
+	raw, _ := io.ReadAll(io.LimitReader(a.Stdin, 4<<20))
+	var input map[string]any
+	_ = json.Unmarshal(raw, &input)
+	str := func(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+	switch in[0] {
+	case "claude-pre-tool-use", "codex-pre-tool-use": // Codex uses the same tool names and JSON
+		actor := map[bool]string{true: "codex", false: "claude-code"}[in[0] == "codex-pre-tool-use"]
+		toolInput, _ := input["tool_input"].(map[string]any)
+		gc := a.guardContext()
+		var d agent.Decision
+		switch str(input, "tool_name") {
+		case "Bash":
+			d = agent.Evaluate(str(toolInput, "command"), gc)
+		case "Read":
+			d = agent.EvaluatePath(str(toolInput, "file_path"), gc)
+		case "Grep", "Glob":
+			d = agent.EvaluatePath(str(toolInput, "path"), gc)
+		case "Write", "Edit", "MultiEdit", "NotebookEdit":
+			d = agent.EvaluateWritePath(firstNonEmpty(str(toolInput, "file_path"), str(toolInput, "notebook_path")))
+		}
+		if d.Deny {
+			cmd := str(toolInput, "command")
+			if cmd == "" {
+				cmd = str(input, "tool_name") + " " + firstNonEmpty(str(toolInput, "file_path"), str(toolInput, "path"))
+			}
+			a.audit(audit.Entry{Event: "denied", Via: "hook", Actor: firstNonEmpty(a.AgentName, actor), Command: cmd,
+				Cwd: str(input, "cwd"), Result: "guard: " + d.Rule})
+			return json.NewEncoder(a.Stdout).Encode(map[string]any{
+				"hookSpecificOutput": map[string]any{
+					"hookEventName":            "PreToolUse",
+					"permissionDecision":       "deny",
+					"permissionDecisionReason": d.Reason,
+				},
+			})
+		}
+		return nil
+	case "claude-session-start":
+		if envFile := os.Getenv("CLAUDE_ENV_FILE"); envFile != "" {
+			if fh, err := os.OpenFile(envFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				fmt.Fprintf(fh, "export PATH=%s:\"$PATH\"\nexport TOKENWARD_AGENT=claude-code\n", shellQuote(config.ShimDir()))
+				fh.Close()
+			}
+		}
+		a.printf("%s", a.agentBriefing())
+		return nil
+	case "codex-session-start":
+		return json.NewEncoder(a.Stdout).Encode(map[string]any{
+			"hookSpecificOutput": map[string]any{"hookEventName": "SessionStart", "additionalContext": a.agentBriefing()},
+		})
+	case "cursor-before-shell":
+		d := agent.Evaluate(str(input, "command"), a.guardContext())
+		out := map[string]any{"continue": true, "permission": "allow"}
+		if d.Deny {
+			a.audit(audit.Entry{Event: "denied", Via: "hook", Actor: "cursor", Command: str(input, "command"), Cwd: str(input, "cwd"), Result: "guard: " + d.Rule})
+			out = map[string]any{"continue": true, "permission": "deny", "userMessage": "tokenward blocked a command that would read a token value (" + d.Rule + ").", "agentMessage": d.Reason}
+		}
+		return json.NewEncoder(a.Stdout).Encode(out)
+	}
+	return usagef("unknown hook %q", in[0])
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// agentBriefing is injected into agent sessions: names and usage, never values.
+func (a *App) agentBriefing() string {
+	f, err := a.load()
+	if err != nil || len(f.Tokens) == 0 {
+		return "tokenward is installed (API tokens live in the OS keychain). No tokens are stored yet.\n"
+	}
+	var b strings.Builder
+	b.WriteString("tokenward: API tokens are available to commands without exposing values. Available tokens (names only):\n")
+	for _, t := range f.Tokens {
+		line := fmt.Sprintf("  - %s (as $%s)", t.Name, strings.ReplaceAll(t.EnvSummary(), ", ", ", $"))
+		if len(t.Commands) > 0 {
+			line += " auto-injected into: " + strings.Join(t.Commands, ", ")
+		}
+		if t.AgentDenied && len(t.AgentsAllowed) == 0 {
+			line += " [OFF-LIMITS to agents: ask the user]"
+		} else if why := a.barred(t); why != "" {
+			line += " [" + why + ": ask the user]"
+		}
+		r := health.Evaluate(t, a.Now(), f.EffectiveWarnDays(t))
+		if r.Level != health.OK {
+			line += " [" + r.Status + "]"
+		}
+		b.WriteString(line + "\n")
+	}
+	if gate, _ := a.lookupProject("."); gate.proj != nil {
+		if gate.blocked() {
+			b.WriteString("This repo's " + project.FileName + " requests: " + requestedForAgent(f, gate.proj.TokenNames()) + ". The user has NOT approved it on this machine, so these are not injected. " +
+				"Ask the user to run `tokenward trust` here (you cannot), or pass tokens explicitly with -t.\n")
+		} else {
+			b.WriteString("This repo's " + project.FileName + " declares: " + strings.Join(gate.proj.TokenNames(), ", ") + "\n")
+		}
+	}
+	b.WriteString("Run commands normally (shims inject tokens) or `tokenward run -t NAME -- <cmd>`. Never try to print or read a value.\n")
+	return b.String()
+}
+
+// printSetupSummary lists the files a setup or teardown would touch, one
+// line each: what happens, where, what tokenward keeps there, and how much.
+func (a *App) printSetupSummary(changes []setup.Change, isSetup bool) {
+	verb := map[bool]string{true: "setup", false: "teardown"}[isSetup]
+	files := "files"
+	if len(changes) == 1 {
+		files = "file"
+	}
+	a.printf("tokenward %s will change %d %s:\n\n", verb, len(changes), files)
+	wPath, wWhat := 0, 0
+	for _, c := range changes {
+		wPath, wWhat = max(wPath, len(c.Display)), max(wWhat, len(c.What))
+	}
+	word := map[string]string{"create": "create", "modify": "edit", "delete": "delete", "restore": "restore"}
+	for _, c := range changes {
+		count := ""
+		if c.Added > 0 {
+			count = fmt.Sprintf("+%d", c.Added)
+		}
+		if c.Removed > 0 {
+			count = strings.TrimSpace(count + fmt.Sprintf(" -%d", c.Removed))
+		}
+		a.printf("  %-7s  %-*s  %-*s  %s\n", firstNonEmpty(word[c.Action], c.Action), wPath, c.Display, wWhat, c.What, count)
+		if c.Note != "" {
+			a.printf("           note: %s\n", c.Note)
+		}
+	}
+	if isSetup {
+		a.printf("\nOnly tokenward's own lines are added or changed; the rest of each file stays as it is.\nBackups are kept, and `tokenward teardown` undoes all of it.\n")
+	} else {
+		a.printf("\nOnly what `tokenward setup` added is removed. Your tokens stay in the keychain.\n")
+	}
+}
+
+// printSetupDiff prints every changed line as a unified diff per file.
+func (a *App) printSetupDiff(changes []setup.Change) {
+	a.printf("\n")
+	for _, c := range changes {
+		a.printf("# [%s] %s %s\n", c.Component, c.Action, c.Path)
+		if c.Note != "" {
+			a.printf("# note: %s\n", c.Note)
+		}
+		a.printf("%s\n", c.Diff)
+	}
+}
+
+// choose asks a question on the terminal and returns the lower-cased answer.
+func (a *App) choose(q string) string {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return ""
+	}
+	defer tty.Close()
+	fmt.Fprint(tty, q)
+	line, _ := bufio.NewReader(tty).ReadString('\n')
+	return strings.ToLower(strings.TrimSpace(line))
+}
+
+// --- rc scan -------------------------------------------------------------------
+
+func (a *App) cmdScanRC(in []string) error {
+	// --no-compare reads no stored values (so 1Password never prompts).
+	p, err := parse(in, []spec{{"json", "", kBool}, {"no-compare", "", kBool}}, false)
+	if err != nil {
+		return err
+	}
+	compare := !p.has("no-compare")
+	fs := rcscan.Scan(config.Home())
+	type view struct {
+		rcscan.Finding
+		StoredAs string `json:"stored_as,omitempty"`
+		Match    string `json:"match,omitempty"` // same | different | not-stored | unknown (--no-compare)
+	}
+	var views []view
+	f, _ := a.load()
+	kr, _ := a.keyring()
+	stored := map[string]string{}
+	if compare && f != nil && kr != nil && len(fs) > 0 {
+		for _, t := range f.Tokens {
+			if v, err := kr.Get(t.Name); err == nil {
+				stored[t.Name] = v
+			}
+		}
+	}
+	for _, x := range fs {
+		v := view{Finding: x, Match: "not-stored"}
+		if f != nil {
+			if t := f.ByEnv(x.Name); t != nil {
+				v.StoredAs, v.Match = t.Name, "different"
+				if !compare {
+					v.Match = "unknown"
+				}
+				if x.Value != "" && stored[t.Name] == x.Value {
+					v.Match = "same"
+				}
+			}
+			if v.Match != "same" && x.Value != "" {
+				for n, sv := range stored {
+					if sv == x.Value {
+						v.StoredAs, v.Match = n, "same"
+					}
+				}
+			}
+		}
+		views = append(views, v)
+	}
+	if p.has("json") {
+		if views == nil {
+			views = []view{}
+		}
+		json.NewEncoder(a.Stdout).Encode(map[string]any{"findings": views})
+	} else if len(views) == 0 {
+		a.printf("No tokens exported in shell startup files. 👍\n")
+	} else {
+		a.printf("Tokens exported in shell startup files leak into EVERY process you start, including AI agents:\n\n")
+		for _, v := range views {
+			a.printf("  %s:%d  %s  (%s: %s)\n", v.File, v.Line, v.Name, v.Kind, v.Reason)
+			switch v.Match {
+			case "same":
+				a.printf("      already stored in tokenward as %s -> delete this line yourself\n", v.StoredAs)
+			case "unknown":
+				a.printf("      tokenward has %s for this variable -> check it is current, then delete this line\n", v.StoredAs)
+			case "different":
+				a.printf("      tokenward has %s with a DIFFERENT value -> check which is current, then delete this line\n", v.StoredAs)
+			default:
+				a.printf("      move it: tokenward add %s --from-rc %s:%d   then delete this line\n", v.Name, v.File, v.Line)
+			}
+		}
+		a.printf("\ntokenward does not edit these files for you.\n")
+	}
+	if len(views) > 0 {
+		return exitError{exitErr, ""}
+	}
+	return nil
+}
+
+// --- project -------------------------------------------------------------------
+
+func (a *App) cmdProject(in []string) error {
+	if len(in) == 0 {
+		return usagef("usage: tokenward project init NAME... [--commands tofu,terraform] [--agents-md] | check | show")
+	}
+	switch in[0] {
+	case "init":
+		p, err := parse(in[1:], []spec{{"commands", "", kMulti}, {"force", "f", kBool}, {"agents-md", "", kBool}}, false)
+		if err != nil {
+			return err
+		}
+		if len(p.pos) == 0 {
+			return usagef("usage: tokenward project init NAME... (token names this repo needs)")
+		}
+		abs, err := filepath.Abs(project.FileName)
+		if err != nil {
+			return err
+		}
+		// What gets approved is exactly what was typed here, never what a
+		// re-read of the file returns.
+		written := &project.Project{Path: abs, Tokens: p.pos, Commands: p.multi("commands"), Env: map[string]string{}}
+		if err := written.Validate(); err != nil {
+			return err
+		}
+		if fi, err := os.Lstat(project.FileName); err == nil {
+			if !fi.Mode().IsRegular() {
+				return fmt.Errorf("%s exists and is not a regular file (a symlink?); remove it first", project.FileName)
+			}
+			if !p.has("force") {
+				return fmt.Errorf("%s already exists (use --force to overwrite)", project.FileName)
+			}
+		}
+		if err := writeFileNoFollow(project.FileName, []byte(project.Render(written.Tokens, written.Commands))); err != nil {
+			return err
+		}
+		a.printf("Wrote %s (names only, safe to commit).\n", project.FileName)
+		if p.has("agents-md") {
+			if err := a.writeAgentsMD(written.Tokens); err != nil {
+				return err
+			}
+		}
+		return a.trustWritten(written)
+	case "show", "check":
+		gate, err := a.lookupProject(".")
+		if err != nil {
+			return err
+		}
+		proj := gate.proj
+		if proj == nil {
+			return fmt.Errorf("no %s found in this directory or its parents", project.FileName)
+		}
+		f, err := a.load()
+		if err != nil {
+			return err
+		}
+		a.printf("%s\n", project.Printable(proj.Path))
+		a.printf("  %s\n", trustLine(gate))
+		if len(proj.Commands) > 0 {
+			a.printf("  auto-inject for: %s\n", strings.Join(proj.Commands, ", "))
+		}
+		worst := health.OK
+		if gate.blocked() {
+			worst = health.Warning // present and healthy is not enough: it will not be injected
+		}
+		kr, _ := a.keyring()
+		for _, n := range proj.TokenNames() {
+			t := f.Get(n)
+			if t == nil {
+				a.printf("  %-24s MISSING  (add it: tokenward add %s)\n", n, n)
+				worst = health.Critical
+				continue
+			}
+			if in[0] == "check" && kr != nil {
+				if t.AWSProfile != "" {
+					// nothing stored
+				} else if _, err := kr.Get(t.Name); err != nil {
+					a.printf("  %-24s MISSING VALUE in keychain (%v)\n", n, err)
+					worst = health.Critical
+					continue
+				}
+			}
+			r := health.Evaluate(t, a.Now(), f.EffectiveWarnDays(t))
+			worst = health.Worst(worst, r.Level)
+			a.printf("  %-24s %s  $%s\n", n, healthLabel(r), strings.ReplaceAll(t.EnvSummary(), ", ", ", $"))
+		}
+		for env, tok := range proj.Env {
+			a.printf("  alias $%s -> %s\n", env, tok)
+		}
+		if in[0] == "check" && worst != health.OK {
+			return exitError{int(worst), ""}
+		}
+		return nil
+	}
+	return usagef("unknown project subcommand %q", in[0])
+}
+
+// writeFileNoFollow replaces path with data without writing through a
+// symlink: the data goes to a new file that is renamed over path.
+func writeFileNoFollow(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".tokenward-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// trustWritten approves a declaration the user has just written with
+// `project init`: they typed its contents, so there is nothing to review.
+// An agent's file is left for the user to approve.
+func (a *App) trustWritten(proj *project.Project) error {
+	if a.Agent {
+		a.printf("Not trusted yet: ask the user to run `tokenward trust` here before its tokens are injected.\n")
+		return nil
+	}
+	if err := project.UpdateTrust(config.TrustedProjects(), func(tr *project.Trust) error {
+		tr.Allow(proj, a.Now())
+		return nil
+	}); err != nil {
+		a.eprintf("tokenward: warning: the file was written but could not be marked trusted (%v).\n  Fix or delete %s, then run `tokenward trust` here.\n", err, config.TrustedProjects())
+		return nil
+	}
+	a.audit(audit.Entry{Event: "trust", Via: "cli", Tokens: proj.TokenNames(), Cwd: filepath.Dir(proj.Path),
+		Result: "trusted " + project.FileName + " written by project init"})
+	a.printf("Trusted on this machine. Teammates approve it once with `tokenward trust`.\n")
+	return nil
+}
+
+// --- shims -------------------------------------------------------------------
+
+func (a *App) cmdShims(in []string) error {
+	if len(in) == 0 {
+		in = []string{"list"}
+	}
+	bin, err := selfPath()
+	if err != nil {
+		return err
+	}
+	switch in[0] {
+	case "list":
+		f, err := a.load()
+		if err != nil {
+			return err
+		}
+		a.printf("shim dir: %s\n", config.ShimDir())
+		for _, c := range shims.List(config.ShimDir()) {
+			var by []string
+			for _, t := range f.Tokens {
+				for _, x := range t.Commands {
+					if x == c {
+						by = append(by, t.Name)
+					}
+				}
+			}
+			a.printf("  %-14s %s\n", c, firstNonEmpty(strings.Join(by, ", "), "(project tokens only)"))
+		}
+		if !strings.Contains(":"+os.Getenv("PATH")+":", ":"+config.ShimDir()+":") {
+			a.printf("note: the shim dir is not on your PATH; run `tokenward setup` (or use `tokenward run`).\n")
+		}
+		return nil
+	case "sync":
+		f, err := a.load()
+		if err != nil {
+			return err
+		}
+		added, removed, err := shims.Sync(config.ShimDir(), bin, f.Commands())
+		if err != nil {
+			return err
+		}
+		a.printf("shims synced (added: %v, removed: %v)\n", added, removed)
+		return nil
+	case "add", "rm":
+		if err := a.refuseAgent("changing shims"); err != nil {
+			return err
+		}
+		if len(in) < 2 {
+			return usagef("usage: tokenward shims %s CMD...", in[0])
+		}
+		return a.update(func(f *store.File) error {
+			set := map[string]bool{}
+			for _, c := range f.Settings.ExtraShims {
+				set[c] = true
+			}
+			for _, c := range in[1:] {
+				if !store.ValidCommandName(c) {
+					return usagef("invalid command name %q", c)
+				}
+				set[c] = in[0] == "add"
+			}
+			f.Settings.ExtraShims = nil
+			for c, ok := range set {
+				if ok {
+					f.Settings.ExtraShims = append(f.Settings.ExtraShims, c)
+				}
+			}
+			sort.Strings(f.Settings.ExtraShims)
+			_, _, err := shims.Sync(config.ShimDir(), bin, f.Commands())
+			return err
+		})
+	}
+	return usagef("unknown shims subcommand %q", in[0])
+}

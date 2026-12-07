@@ -1,0 +1,125 @@
+/* tokenward docs page. Loaded after styles.css; reuses its variables and components. */
+
+.nav-links a[aria-current="page"] { color: var(--text); }
+
+.doc-wrap {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 56px;
+  align-items: start;
+  padding-top: 48px;
+  padding-bottom: 96px;
+}
+
+/* ---------- sidebar ---------- */
+.toc {
+  position: sticky;
+  top: 88px;
+  max-height: calc(100vh - 112px);
+  overflow-y: auto;
+  padding-right: 8px;
+  font-size: 0.88rem;
+  scrollbar-width: thin;
+}
+.toc summary { display: none; }
+.toc h2 {
+  font: 600 0.72rem/1 var(--sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 22px 0 8px;
+}
+.toc h2:first-of-type { margin-top: 0; }
+.toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border); }
+.toc a {
+  display: block;
+  padding: 5px 12px;
+  margin-left: -1px;
+  border-left: 1px solid transparent;
+  color: var(--text-2);
+}
+.toc a:hover { color: var(--text); text-decoration: none; }
+.toc a.on { color: var(--a1); border-left-color: var(--a1); }
+
+/* ---------- content ---------- */
+.doc { min-width: 0; max-width: 800px; }
+/* html already has scroll-padding-top for the sticky header; no scroll-margin here. */
+.doc section { padding: 0; margin-top: 64px; }
+.doc section:first-of-type { margin-top: 40px; }
+.doc-title { font-size: clamp(2rem, 4vw, 2.7rem); font-weight: 700; letter-spacing: -0.03em; }
+.doc-lede { color: var(--text-2); font-size: 1.08rem; margin-top: 14px; max-width: 44em; }
+.doc h2 {
+  font-size: 1.55rem;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 18px;
+}
+.doc h3 { font-size: 1.08rem; margin: 30px 0 10px; }
+.doc p { color: var(--text-2); margin: 12px 0; }
+.doc ul, .doc ol { color: var(--text-2); padding-left: 1.25em; margin: 12px 0; }
+.doc li { margin: 6px 0; }
+.doc li::marker { color: var(--muted); }
+.doc strong { color: var(--text); font-weight: 600; }
+.doc .code { margin: 16px 0; }
+.doc .table-wrap { margin: 16px 0; }
+.doc th, .doc td { padding: 11px 14px; }
+.doc td:first-child { white-space: normal; }
+.doc td.nw, .doc td.nw code { white-space: nowrap; }
+.doc td code { white-space: normal; overflow-wrap: anywhere; }
+.doc h2 a.anchor, .doc h3 a.anchor {
+  color: var(--muted); margin-left: 8px; opacity: 0; font-weight: 400;
+}
+.doc h2:hover a.anchor, .doc h3:hover a.anchor, .doc a.anchor:focus { opacity: 1; text-decoration: none; }
+
+.note {
+  margin: 18px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--a2);
+  border-radius: var(--radius-sm);
+  background: rgba(96, 165, 250, 0.05);
+}
+.note.warn { border-left-color: var(--warn); background: rgba(251, 191, 36, 0.05); }
+.note p { margin: 0; }
+.note p + p { margin-top: 8px; }
+
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; margin: 16px 0; }
+.kv dt { font-family: var(--mono); font-size: 0.84rem; color: var(--text); }
+.kv dd { margin: 0; color: var(--text-2); font-size: 0.94rem; }
+
+.next { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 24px; }
+.next a {
+  display: block; padding: 16px 18px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: rgba(255, 255, 255, 0.02); color: var(--text);
+}
+.next a:hover { border-color: var(--border-strong); text-decoration: none; }
+.next span { display: block; color: var(--muted); font-size: 0.86rem; margin-top: 4px; }
+
+@media (max-width: 960px) {
+  .doc-wrap { grid-template-columns: minmax(0, 1fr); gap: 0; padding-top: 24px; }
+  .toc {
+    position: static; max-height: none; overflow: visible; padding: 0;
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface);
+  }
+  .toc summary {
+    display: block; cursor: pointer; padding: 12px 16px; font-weight: 600; color: var(--text);
+  }
+  .toc { margin-bottom: 28px; }
+  .toc .toc-body { padding: 4px 16px 16px; }
+  .toc h2 { margin-top: 16px; }
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .kv dd { margin-bottom: 10px; }
+  .next { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Narrow screens: let wide tables scroll sideways instead of breaking code mid-word. */
+@media (max-width: 640px) {
+  .doc table { min-width: 540px; }
+  .doc td code { overflow-wrap: normal; }
+  .doc .exit-codes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media print {
+  .toc, .nav { display: none; }
+  .doc-wrap { display: block; }
+}

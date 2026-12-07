@@ -1,0 +1,45 @@
+name: Release
+
+# Push a tag like v0.1.0 to build CLI binaries and publish a GitHub release.
+# The macOS app is not built here: it isn't signed or notarized yet (see README).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: test
+        run: go test ./...
+      - name: build
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -eu
+          mkdir -p dist
+          for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            name="tokenward_${VERSION#v}_${os}_${arch}"
+            mkdir -p "dist/$name"
+            GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
+              -ldflags "-s -w -X github.com/oladipupo/tokenward/internal/cli.Version=$VERSION" \
+              -o "dist/$name/tokenward" ./cmd/tokenward
+            cp LICENSE NOTICE README.md SECURITY.md "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          done
+          cd dist && sha256sum ./*.tar.gz > checksums.txt
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/checksums.txt \
+            --title "$GITHUB_REF_NAME" --generate-notes \
+            $(case "$GITHUB_REF_NAME" in v0.*|*-*) echo --prerelease;; esac)

@@ -1,0 +1,142 @@
+// Package keyring stores token values in the operating system's secure
+// storage. It is the ONLY place in tokenward that persists a value.
+//
+//   - macOS: the login Keychain, via /usr/bin/security. Values are passed on
+//     stdin (hex-encoded, using `security -i`), never on argv, so they are not
+//     visible in `ps`.
+//   - Linux: the Secret Service (GNOME Keyring, KWallet, KeePassXC) via
+//     `secret-tool`, which also reads the value from stdin.
+package keyring
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"runtime"
+	"sort"
+	"sync"
+)
+
+// ErrNotFound is returned when no value is stored under a name.
+var ErrNotFound = errors.New("not found in keychain")
+
+// Backend is a secure value store.
+type Backend interface {
+	Set(name, value string) error
+	Get(name string) (string, error)
+	Delete(name string) error
+	Description() string
+}
+
+var validName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$`)
+
+// ValidateName rejects names that could be confused with options or need quoting.
+func ValidateName(name string) error {
+	if !validName.MatchString(name) {
+		return fmt.Errorf("invalid token name %q: use letters, digits, '_', '.', '-' (max 128)", name)
+	}
+	return nil
+}
+
+var (
+	extraMu       sync.Mutex
+	extraBackends = map[string]func(service string) (Backend, error){}
+)
+
+// register lets build-tagged files (tests) add backends.
+func register(name string, f func(service string) (Backend, error)) {
+	extraMu.Lock()
+	defer extraMu.Unlock()
+	extraBackends[name] = f
+}
+
+// Available lists backend names usable via $TOKENWARD_KEYRING.
+func Available() []string {
+	names := []string{"macos-keychain", "secret-service", OnePasswordName}
+	extraMu.Lock()
+	for n := range extraBackends {
+		names = append(names, n)
+	}
+	extraMu.Unlock()
+	sort.Strings(names)
+	return names
+}
+
+// OnePasswordName is the backend name for 1Password.
+const OnePasswordName = "1password"
+
+// PlatformDefault is the OS store name ($TOKENWARD_KEYRING overrides).
+func PlatformDefault() string {
+	if n := os.Getenv("TOKENWARD_KEYRING"); n != "" {
+		return n
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		return "macos-keychain"
+	case "linux", "freebsd", "openbsd", "netbsd":
+		return "secret-service"
+	}
+	return ""
+}
+
+// Open returns the platform's default backend.
+func Open(service string) (Backend, error) { return OpenNamed(PlatformDefault(), service, "") }
+
+// OpenNamed returns the backend called name. opVault applies to 1Password.
+func OpenNamed(name, service, opVault string) (Backend, error) {
+	switch name {
+	case "":
+		return nil, fmt.Errorf("no secure storage backend for %s", runtime.GOOS)
+	case "macos-keychain":
+		return newMacOS(service), nil
+	case "secret-service":
+		return newSecretService(service), nil
+	case OnePasswordName:
+		return NewOnePassword(opVault), nil
+	}
+	extraMu.Lock()
+	f, ok := extraBackends[name]
+	extraMu.Unlock()
+	if ok {
+		return f(service)
+	}
+	return nil, fmt.Errorf("unknown keyring backend %q (available: %v)", name, Available())
+}
+
+// Memory is an in-process backend for unit tests.
+type Memory struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+func NewMemory() *Memory { return &Memory{m: map[string]string{}} }
+
+func (b *Memory) Set(name, value string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.m[name] = value
+	return nil
+}
+
+func (b *Memory) Get(name string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v, ok := b.m[name]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return v, nil
+}
+
+func (b *Memory) Delete(name string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.m[name]; !ok {
+		return ErrNotFound
+	}
+	delete(b.m, name)
+	return nil
+}
+
+func (b *Memory) Description() string { return "in-memory (tests)" }

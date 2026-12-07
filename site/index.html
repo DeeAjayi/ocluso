@@ -1,0 +1,640 @@
+<!doctype html>
+<!--
+  tokenward landing page. Static: index.html + styles.css + script.js, no build step.
+
+  Repository links point to https://github.com/oladipupo/tokenward.
+  BEFORE PUBLISHING, replace this placeholder everywhere in site/ (index.html, 404.html, robots.txt):
+    https://tokenward.example.com        -> the site's public URL (used by og:url / og:image / canonical)
+  e.g.  grep -rl 'tokenward.example.com' site | xargs sed -i '' 's#tokenward.example.com#tokenward.dev#g'
+
+  "?v=dev" on asset URLs is replaced with a content hash by site/deploy.sh for cache busting.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tokenward: your agents can use your tokens, not read them</title>
+  <meta name="description" content="tokenward keeps API tokens in the OS keychain and injects them into the one command that needs them. tofu plan and gh just work, output is masked, expiry is tracked, and Claude Code, Codex and Cursor can use tokens without reading them.">
+  <meta name="theme-color" content="#08090d">
+  <meta name="color-scheme" content="dark">
+  <link rel="canonical" href="https://tokenward.example.com/">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="tokenward">
+  <meta property="og:title" content="tokenward: your agents can use your tokens. They just can't read them.">
+  <meta property="og:description" content="API tokens in the OS keychain, injected into one process, masked in output, checked for expiry. Works with Claude Code, Codex, Cursor, OpenTofu and gh.">
+  <meta property="og:url" content="https://tokenward.example.com/">
+  <meta property="og:image" content="https://tokenward.example.com/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="tokenward: Your agents can use your tokens. They just can't read them.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="tokenward">
+  <meta name="twitter:description" content="Your agents can use your tokens. They just can't read them.">
+  <meta name="twitter:image" content="https://tokenward.example.com/og.png">
+
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <script>document.documentElement.classList.add('js')</script>
+  <script src="script.js?v=dev" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<!-- Icon sprite (stroke icons, currentColor) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="g-brand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5eead4"/><stop offset=".5" stop-color="#60a5fa"/><stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+  </defs>
+  <symbol id="i-logo" viewBox="0 0 32 32"><path d="M16 2.5 4.5 6.8v8.4c0 7 4.9 12.6 11.5 14.3 6.6-1.7 11.5-7.3 11.5-14.3V6.8L16 2.5z" fill="url(#g-brand)"/><circle cx="16" cy="13.2" r="3.6" fill="#08090d"/><path d="M14.4 15.6h3.2l1 6.2h-5.2z" fill="#08090d"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4m-3 3 3 3m-5-1 2 2"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6L12 3z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7.5 9.5 3 2.5-3 2.5M13 15h4"/></symbol>
+  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7-.4 1-1.2 2.3-2.4 3.5M6.6 6.6C4.4 8 2.8 10.2 2 12c1 2.5 5 7 10 7 1.8 0 3.4-.6 4.8-1.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.9-3M4 13a8 8 0 0 0 14.9 3"/><path d="M4 4v4h4M20 20v-4h-4"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4.5V8M9 13v1.5M15 13v1.5"/><circle cx="12" cy="3.5" r="1"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2.5v4.5M15 2.5v4.5M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v4.5"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6.5A2.5 2.5 0 0 0 4 5.5v13A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V9l-6-6z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19.5 7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="M21 16V8l-9-5-9 5v8l9 5 9-5z"/><path d="M3.3 7.6 12 12.5l8.7-4.9M12 22V12.5"/></symbol>
+  <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M4 4l6.5 16 2.3-6.7L19.5 11 4 4z"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top" aria-label="tokenward home"><svg aria-hidden="true"><use href="#i-logo"/></svg>tokenward</a>
+    <nav aria-label="Primary">
+      <ul class="nav-links">
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#agents">Agents</a></li>
+        <li><a href="#limits">Threat model</a></li>
+        <li><a href="#install">Install</a></li>
+        <li><a href="docs.html">Docs</a></li>
+      </ul>
+    </nav>
+    <a class="btn btn-sm" href="https://github.com/oladipupo/tokenward"><svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg>GitHub</a>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ============ HERO ============ -->
+<section class="hero" id="top" aria-labelledby="hero-title">
+  <div class="wrap hero-grid">
+    <div>
+      <span class="eyebrow"><b>Open source</b> CLI + macOS menu-bar app · macOS &amp; Linux</span>
+      <h1 id="hero-title">Your agents can use your tokens. <span class="grad-text">They just can't read them.</span></h1>
+      <p class="lede">tokenward keeps API tokens in the OS keychain and hands them to the one process that needs them. <code>tofu plan</code> and <code>gh pr list</code> just work, in your terminal and in Claude Code, Codex or Cursor. Output is masked, expiry is tracked, and nothing is ever exported to your shell.</p>
+
+      <div class="cmd" role="group" aria-label="Install command">
+        <code><span class="p" aria-hidden="true">$ </span>git clone https://github.com/oladipupo/tokenward &amp;&amp; cd tokenward &amp;&amp; ./install.sh</code>
+        <button class="copy" type="button" data-copy="git clone https://github.com/oladipupo/tokenward &amp;&amp; cd tokenward &amp;&amp; ./install.sh" aria-label="Copy install command">
+          <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy
+        </button>
+      </div>
+
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="#install">Get started<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="btn" href="#how">How it works</a>
+      </div>
+      <p class="hero-meta">Single Go binary · values never on disk, in argv or in your environment · one-command <code>tokenward teardown</code></p>
+    </div>
+
+    <figure class="term" data-animate>
+      <figcaption class="sr-only">Demo: running tofu plan with debug logging shows the GitHub token as [REDACTED:GITHUB_TOKEN]; echo $GITHUB_TOKEN prints nothing because the token was never exported; when Claude Code tries echo $GITHUB_TOKEN the tokenward guard blocks it with guidance, and the agent's tofu plan still works.</figcaption>
+      <div class="term-bar" aria-hidden="true">
+        <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+        <span class="term-title">zsh · ~/infra</span>
+      </div>
+      <button class="replay" type="button" aria-label="Replay terminal animation"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>Replay</button>
+      <div class="term-body" aria-hidden="true">
+<div class="ln" data-type="cmd"><span class="p">~/infra ❯ </span><span class="c">TF_LOG=DEBUG tofu plan</span></div>
+<div class="ln dim">[DEBUG] GET https://api.github.com/user</div>
+<div class="ln dim">[DEBUG] Authorization: Bearer <span class="red">[REDACTED:GITHUB_TOKEN]</span></div>
+<div class="ln">github_repository.infra: Refreshing state... [id=infra]</div>
+<div class="ln"><span class="okc">No changes.</span> Your infrastructure matches the configuration.</div>
+<div class="ln" data-type="cmd"><span class="p">~/infra ❯ </span><span class="c">echo $GITHUB_TOKEN</span></div>
+<div class="ln dim"># (empty: tokens are never exported to your shell)</div>
+<div class="ln sep"></div>
+<div class="ln"><span class="agent-tag">Claude Code</span> <span class="dim">agent session, same repo</span></div>
+<div class="ln" data-type="cmd"><span class="pa">● Bash</span><span class="dim">(</span><span class="c">echo $GITHUB_TOKEN</span><span class="dim">)</span></div>
+<div class="ln i1"><span class="critc">⎿ Denied by tokenward guard</span></div>
+<div class="ln i2 dim">$GITHUB_TOKEN is not set in your shell (tokenward injects tokens only into the command that needs them).</div>
+<div class="ln i2 dim">Just run the command, or: tokenward run -t NAME -- &lt;cmd&gt;</div>
+<div class="ln" data-type="cmd"><span class="pa">● Bash</span><span class="dim">(</span><span class="c">tofu plan</span><span class="dim">)</span></div>
+<div class="ln i1"><span class="okc">⎿ No changes.</span> Your infrastructure matches the configuration. <span class="cursor"></span></div>
+      </div>
+    </figure>
+  </div>
+
+  <div class="wrap works">
+    <p>Works with the tools you already run</p>
+    <ul class="chips" aria-label="Works with">
+      <li><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg>Claude Code</li>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg>Codex</li>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-cursor"/></svg>Cursor</li>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>OpenTofu</li>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>Terraform</li>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg>gh</li>
+      <li><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>any command on PATH</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ PROBLEM ============ -->
+<section class="section-alt" aria-labelledby="problem-title">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">The problem</span>
+      <h2 id="problem-title">Tokens leak through the cracks of a normal workday.</h2>
+      <p>Nobody means to paste a PAT into a chat log. It just happens when the token lives in an <code>export</code>, nobody tracks when it dies, and an agent runs <code>env</code> to debug a failing command.</p>
+    </div>
+    <div class="cards cards-3 problem">
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></span>
+        <h3>Exports that never die</h3>
+        <p><code>export GITHUB_TOKEN=…</code> in <code>.zshrc</code> puts the value in every process you start: build scripts, npm postinstall hooks, and every agent shell. Copies linger in history, <code>.env</code> files and old terminals.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg></span>
+        <h3>Expiry is a surprise</h3>
+        <p>The fine-grained PAT you made 90 days ago expires mid-deploy. "Bad credentials", a 401, and a scramble to find which token, where it was set, and who can rotate it.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-eyeoff"/></svg></span>
+        <h3>Values in agent transcripts</h3>
+        <p>A <code>TF_LOG=DEBUG</code> run, an env dump or a verbose <code>curl</code> prints the token, and the agent's context now holds it: in transcripts, logs and screenshots you'll never audit.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HOW IT WORKS ============ -->
+<section id="how" aria-labelledby="how-title">
+  <div class="wrap">
+    <div class="section-head center">
+      <span class="kicker">How it works</span>
+      <h2 id="how-title">Use, don't read.</h2>
+      <p>The value goes from the keychain straight into the environment of one child process, and everything that process prints passes through a streaming masker on the way out.</p>
+    </div>
+
+    <ol class="flow" aria-label="Token flow">
+      <li>
+        <span class="node"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span>
+        <h3>OS keychain</h3>
+        <p>macOS Keychain or Linux Secret Service. Metadata holds names and dates only.</p>
+      </li>
+      <li>
+        <span class="node"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></span>
+        <h3>PATH shim</h3>
+        <p><code>tofu</code> resolves to <code>~/.config/tokenward/shims/tofu</code>.</p>
+      </li>
+      <li>
+        <span class="node"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg></span>
+        <h3>One child process</h3>
+        <p>The real <code>tofu</code> starts with <code>GITHUB_TOKEN</code> in its env, and nothing else does.</p>
+      </li>
+      <li>
+        <span class="node"><svg class="icon" aria-hidden="true"><use href="#i-eyeoff"/></svg></span>
+        <h3>Streaming masker</h3>
+        <p>Through a PTY, so colours and <code>Enter a value:</code> prompts still work.</p>
+      </li>
+      <li>
+        <span class="node"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg></span>
+        <h3>You or your agent</h3>
+        <p>Sees <code>[REDACTED:GITHUB_TOKEN]</code>, never the value.</p>
+      </li>
+    </ol>
+
+    <div class="steps">
+      <div class="step">
+        <span class="step-n">01 · Store once</span>
+        <h3>Hidden prompt, straight to the keychain</h3>
+        <p><code>tokenward add GITHUB_TOKEN --for tofu,gh</code>. The value is never on a command line, so it never reaches shell history or <code>ps</code>.</p>
+      </div>
+      <div class="step">
+        <span class="step-n">02 · Run as usual</span>
+        <h3>Shims inject per command</h3>
+        <p>Open a terminal and run <code>tofu plan</code>. Commands with no binding <code>exec</code> the real binary at zero cost. Need a one-off? <code>tokenward run -t NAME -- cmd</code>.</p>
+      </div>
+      <div class="step">
+        <span class="step-n">03 · Read nothing</span>
+        <h3>Agents learn the right path</h3>
+        <p>Claude Code is told which token <em>names</em> exist. If it tries <code>echo $GITHUB_TOKEN</code>, the guard denies it and explains what to run instead.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FEATURES ============ -->
+<section id="features" class="section-alt" aria-labelledby="features-title">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">Features</span>
+      <h2 id="features-title">Everything a token needs, except a <code style="font-size:.8em">get</code> command.</h2>
+      <p>There is deliberately no command that prints a value. <code>run</code>, shims, a human-only <code>copy</code> and the app cover what people actually need.</p>
+    </div>
+    <div class="cards features">
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></span>
+        <h3>Keychain-only storage</h3>
+        <p>Values live in the macOS Keychain or Secret Service and are written over stdin, never argv. <code>tokens.json</code> holds names, dates and policy, with no value field.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></span>
+        <h3>PATH shims</h3>
+        <p>Bind tokens to commands with <code>--for tofu,terraform,gh</code>. Works for anything that searches PATH: <code>make</code>, scripts, <code>xargs</code>, non-interactive agent shells.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-eyeoff"/></svg></span>
+        <h3>Streaming output masking</h3>
+        <p>Catches values split across output chunks, plus base64 (every alignment), JSON-escaped and URL-escaped forms, such as a <code>Basic</code> auth header in a debug log.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg></span>
+        <h3>Still interactive</h3>
+        <p>A PTY when you're at a terminal, pipes in CI and agents. Prompts like <code>tofu apply</code>'s <code>Enter a value:</code> appear immediately, and Ctrl-C stops gracefully.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg></span>
+        <h3>Validity checks &amp; real expiry</h3>
+        <p><code>tokenward check</code> tests GitHub, GitLab, OpenAI, Anthropic, Gemini, JWTs, or your own command or URL, and records the real expiry when the provider reports it.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg></span>
+        <h3>Rotation policy &amp; cron</h3>
+        <p><code>--rotate-every 90d</code>, <code>--warn 14d</code>, and Nagios-style exit codes from <code>check</code> and <code>list --exit-code</code>, ready for cron or your monitoring.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></span>
+        <h3>Agent guard</h3>
+        <p>Hooks deny <code>echo $TOKEN</code>, <code>printenv</code>, <code>security … -w</code>, <code>ps eww</code> and friends with guidance, so the agent learns the right command on its first mistake.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg></span>
+        <h3>Per-repo <code>.tokenward.toml</code></h3>
+        <p>Declare which token <em>names</em> a repo needs. Safe to commit. Nothing is injected until you approve the file with <code>tokenward trust</code>, and <code>tokenward project check</code> tells a new teammate exactly what's missing.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-ban"/></svg></span>
+        <h3>Off-limits tokens</h3>
+        <p>Mark prod or billing tokens <code>--no-agents</code>: they're never injected into agent processes, and explicit use from an agent is refused.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></span>
+        <h3><code>scan-rc</code></h3>
+        <p>Reports tokens exported in your shell rc files (file, line, and whether tokenward already stores it). It never edits them, and the guard protects those files until you do.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg></span>
+        <h3>MCP server &amp; skill</h3>
+        <p><code>list_tokens</code>, <code>check_tokens</code> and <code>run_command</code> for agents without a shell, plus a Claude Code skill and short global instructions.</p>
+      </article>
+      <article class="card">
+        <span class="badge-icon"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></span>
+        <h3>Reversible setup</h3>
+        <p><code>tokenward setup</code> shows a unified diff first and backs up originals. <code>tokenward teardown</code> restores untouched files byte-for-byte and keeps your later edits.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============ AGENTS ============ -->
+<section id="agents" aria-labelledby="agents-title">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">Agent integration</span>
+      <h2 id="agents-title">Claude Code, Codex and Cursor pick it up automatically.</h2>
+      <p>One command wires up your shell and every agent it finds. You see exactly what changes before anything is written, and running it again is a no-op.</p>
+    </div>
+
+    <div class="split">
+      <div class="stack">
+        <figure class="code">
+          <figcaption class="code-head"><span>tokenward setup</span>
+            <button class="copy" type="button" data-copy="tokenward setup" aria-label="Copy tokenward setup command"><svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy</button>
+          </figcaption>
+<pre><code><span class="p">$ </span>tokenward setup
+tokenward setup will change 10 files:
+
+  create  ~/.config/tokenward/shell/init.sh  shell integration script   <span class="add">+31</span>
+  edit    ~/.zshrc                           one line that loads it     <span class="add">+4</span>
+  edit    ~/.claude/settings.json            guard and session hooks    <span class="add">+27</span>
+  create  ~/.claude/CLAUDE.md                instructions for the agent <span class="add">+19</span>
+<span class="cm">  … plus the Claude skill, Codex AGENTS.md + MCP + hooks, Cursor hooks + MCP</span>
+
+Only tokenward's own lines are added or changed.
+Backups are kept, and `tokenward teardown` undoes all of it.
+
+Apply?  [y] yes   [d] show every changed line   [N] no:</code></pre>
+        </figure>
+        <p class="dim" style="font-size:.84rem">Output abbreviated for illustration. Press <code>d</code> at the prompt, or pass <code>--diff</code>, to read every changed line before anything is written.</p>
+      </div>
+
+      <div class="stack">
+        <div class="panel">
+          <h3><svg class="icon" aria-hidden="true" style="color:var(--ok)"><use href="#i-check"/></svg>What agents can do</h3>
+          <ul class="checklist yes">
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Run <code>tofu plan</code>, <code>gh pr list</code> and other bound commands as usual</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Run <code>tokenward run -t NAME -- cmd</code></span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Use MCP tools <code>list_tokens</code>, <code>check_tokens</code>, <code>run_command</code></span></li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3><svg class="icon" aria-hidden="true" style="color:var(--crit)"><use href="#i-x"/></svg>What fails, with a pointer to the right command</h3>
+          <ul class="checklist no">
+            <li><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span><code>echo $TOKEN</code>, <code>printenv TOKEN</code>, <code>env | grep …</code></span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span><code>security find-generic-password -w</code>, <code>secret-tool lookup</code></span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span><code>ps eww</code>, <code>/proc/*/environ</code>, reading rc files that export secrets</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span>Piping a token into <code>base64</code>, <code>rev</code> or <code>xxd</code></span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg><span><code>tokenward copy</code>, <code>--no-mask</code>, <code>rotate</code>, <code>edit</code>, <code>rm</code>, <code>setup</code> from an agent</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="table-wrap" style="margin-top:44px">
+      <table>
+        <caption class="sr-only">What tokenward setup adds for each tool</caption>
+        <thead><tr><th scope="col">Where</th><th scope="col">What setup adds</th></tr></thead>
+        <tbody>
+          <tr><td>Shell (<code>~/.zshrc</code> / <code>~/.bashrc</code>)</td><td>One marked line. Puts the shim dir first on PATH and, only in agent shells, wraps <code>security</code>/<code>secret-tool</code> so they refuse to print passwords.</td></tr>
+          <tr><td>Claude Code</td><td><code>PreToolUse</code> guard on Bash, Read, Grep, Glob, Write and Edit; <code>SessionStart</code> hook that puts shims on PATH and lists token <em>names</em>; a skill, short <code>CLAUDE.md</code> instructions, and the MCP server.</td></tr>
+          <tr><td>Codex</td><td>Instructions in <code>~/.codex/AGENTS.md</code>, <code>[mcp_servers.tokenward]</code> in <code>config.toml</code>, and guard and session-start hooks in <code>hooks.json</code> (approve them with <code>/hooks</code> in Codex).</td></tr>
+          <tr><td>Cursor</td><td>MCP server and a <code>beforeShellExecution</code> guard.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PROVIDERS ============ -->
+<section id="checks" class="section-alt" aria-labelledby="checks-title">
+  <div class="wrap">
+    <div class="section-head" style="margin-bottom:36px">
+          <span class="kicker">Providers &amp; checks</span>
+          <h2 id="checks-title">Know a token is dead before your deploy does.</h2>
+          <p><code>tokenward list</code> is offline and instant. <code>tokenward check</code> goes online, tests each token against its own provider, and records the real expiry. The provider is auto-detected from the token format (<code>ghp_</code>, <code>glpat-</code>, <code>sk-ant-</code>, JWT…).</p>
+        </div>
+    <div class="table-wrap">
+        <table>
+          <caption class="sr-only">Supported providers, how each is checked, and where expiry comes from</caption>
+          <thead><tr><th scope="col">Provider</th><th scope="col">Check</th><th scope="col">Expiry</th></tr></thead>
+          <tbody>
+            <tr><td>GitHub <span class="dim">(+ GHE)</span></td><td><code>GET /user</code></td><td>Real expiry header</td></tr>
+            <tr><td>GitLab <span class="dim">(+ self-hosted)</span></td><td><code>GET …/personal_access_tokens/self</code></td><td><code>expires_at</code>; revoked → invalid</td></tr>
+            <tr><td>OpenAI</td><td><code>GET …/models</code></td><td>none</td></tr>
+            <tr><td>Anthropic</td><td><code>GET …/models</code></td><td>none</td></tr>
+            <tr><td>Gemini</td><td><code>GET …/models</code></td><td>none</td></tr>
+            <tr><td>JWT</td><td>decodes <code>exp</code>/<code>nbf</code> locally</td><td><code>exp</code></td></tr>
+            <tr><td>Custom command</td><td><code>--check-cmd 'aws sts get-caller-identity'</code></td><td>manual <code>--expires</code></td></tr>
+            <tr><td>Custom HTTP</td><td><code>--check-url</code> + <code>--check-header</code></td><td>manual <code>--expires</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    <div class="split split-tight checks-foot">
+      <div>
+        <h3 class="mini-h">Cron-friendly exit codes</h3>
+        <div class="exit-codes two" role="group" aria-label="Exit codes">
+          <div class="exit e0"><b>0</b><span>ok</span></div>
+          <div class="exit e1"><b>1</b><span>expiring soon or rotation due</span></div>
+          <div class="exit e2"><b>2</b><span>expired, invalid or overdue</span></div>
+          <div class="exit e3"><b>3</b><span>provider unreachable</span></div>
+        </div>
+      </div>
+      <div>
+        <h3 class="mini-h">Example: weekday morning check</h3>
+        <figure class="code">
+          <figcaption class="code-head"><span>crontab</span>
+            <button class="copy" type="button" data-copy="0 8 * * 1-5  ~/.local/bin/tokenward check --quiet || osascript -e 'display notification &quot;tokens need attention&quot; with title &quot;tokenward&quot;'" aria-label="Copy cron line"><svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy</button>
+          </figcaption>
+<pre><code><span class="cm"># weekdays at 08:00: notify if anything needs attention</span>
+0 8 * * 1-5  ~/.local/bin/tokenward check --quiet || osascript -e 'display notification "tokens need attention" with title "tokenward"'</code></pre>
+        </figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MENU BAR APP ============ -->
+<section id="app" aria-labelledby="app-title">
+  <div class="wrap split">
+    <div>
+      <span class="kicker">macOS menu-bar app</span>
+      <h2 id="app-title">A key in your menu bar that counts what needs attention.</h2>
+      <p style="color:var(--text-2);margin-top:16px;font-size:1.04rem">TokenWard.app is a small native SwiftUI app (macOS 14+) that drives the CLI. It never displays a stored value; new values pass to the CLI on stdin.</p>
+      <ul class="checklist yes" style="margin-top:26px">
+        <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Token table with expiry and health; add, edit, rotate, check and delete</span></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg><span>Notifications when a token is expiring, expired, failing or due for rotation</span></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>Background checks every N hours (on by default, 12h)</span></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy for humans: auto-cleared after 30s and marked concealed so clipboard managers skip it</span></li>
+        <li><svg class="icon" aria-hidden="true"><use href="#i-sparkle"/></svg><span><b>Set up agents</b>: shows the exact diff, then applies or removes it</span></li>
+      </ul>
+    </div>
+
+    <div class="mac" role="img" aria-label="Illustration of the TokenWard menu-bar app: a key icon with a count of 2 opens a menu listing GITLAB_TOKEN as expired and GITHUB_TOKEN as expiring in 9 days; behind it, the main window lists tokens with provider, commands, expiry and health.">
+      <div class="menubar" aria-hidden="true">
+        <span class="left"><b>Terminal</b><span>Shell</span><span>Edit</span><span class="hide-sm">View</span></span>
+        <span class="mb-key"><svg class="icon" aria-hidden="true"><use href="#i-key"/></svg>2</span>
+        <svg class="icon mb-icon" aria-hidden="true"><use href="#i-search"/></svg>
+        <span>Fri 9:41</span>
+      </div>
+      <div class="window" aria-hidden="true">
+        <div class="wbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span>TokenWard</span></div>
+        <div class="wtools"><span>+ Add</span><span>Edit</span><span>Rotate</span><span>Check all</span><span>Copy</span><span class="accent">Set up agents</span></div>
+        <table class="wtable">
+          <thead><tr><th>Name</th><th class="hide-sm">Provider</th><th class="hide-sm">For</th><th>Expires</th><th>Health</th></tr></thead>
+          <tbody>
+            <tr><td>GITHUB_TOKEN</td><td class="hide-sm">github</td><td class="hide-sm">tofu, gh</td><td>in 9d</td><td><span class="pill warn">warn</span></td></tr>
+            <tr class="sel"><td>GITLAB_TOKEN</td><td class="hide-sm">gitlab</td><td class="hide-sm">tofu</td><td>expired</td><td><span class="pill crit">crit</span></td></tr>
+            <tr><td>OPENAI_API_KEY</td><td class="hide-sm">openai</td><td class="hide-sm">python</td><td>—</td><td><span class="pill ok">ok</span></td></tr>
+            <tr><td>ANTHROPIC_API_KEY</td><td class="hide-sm">anthropic</td><td class="hide-sm">—</td><td>—</td><td><span class="pill ok">ok</span></td></tr>
+            <tr><td>CF_API_TOKEN</td><td class="hide-sm">—</td><td class="hide-sm">tofu</td><td>in 61d</td><td><span class="pill ok">ok</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="menu" aria-hidden="true">
+        <div class="mi head">2 token(s) need attention</div>
+        <div class="mi"><span class="sym critc">●</span><span><span class="mono">GITLAB_TOKEN</span>: expired 3 days ago</span></div>
+        <div class="mi"><span class="sym warnc">●</span><span><span class="mono">GITHUB_TOKEN</span>: expires in 9 days</span></div>
+        <hr>
+        <div class="mi hl">Open TokenWard…</div>
+        <div class="mi">Check all now</div>
+        <hr>
+        <div class="mi">Quit</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ WHY NOT TF_VAR ============ -->
+<section id="tfvar" class="section-alt" aria-labelledby="tfvar-title">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="kicker">For Terraform &amp; OpenTofu users</span>
+      <h2 id="tfvar-title">Why not just <code style="font-size:.78em">TF_VAR_github_token</code>?</h2>
+      <p>Because once a secret is a Terraform variable, masking can't save you. tokenward injects the provider-native variable instead, so the provider reads it inside its own process and the value never enters the graph.</p>
+    </div>
+    <div class="versus">
+      <div class="vs-col bad">
+        <h3><svg class="icon" aria-hidden="true" style="color:var(--crit)"><use href="#i-x"/></svg><code>TF_VAR_github_token</code></h3>
+        <dl>
+          <div><dt>It is persisted</dt><dd>Written in plaintext into saved plan files (<code>tofu plan -out</code>) and, if wired into a resource or output, into state, which ends up in CI artifacts and S3.</dd></div>
+          <div><dt>It is displayed</dt><dd>Without <code>sensitive = true</code> everywhere, it shows in plan diffs, <code>tofu console</code> and some errors. <code>TF_LOG=DEBUG</code> logs it too.</dd></div>
+          <div><dt>It spreads</dt><dd>Every repo declares <code>variable "github_token"</code> and threads it through modules, so the secret becomes part of each codebase's interface.</dd></div>
+        </dl>
+      </div>
+      <div class="vs-col good">
+        <h3><svg class="icon" aria-hidden="true" style="color:var(--a1)"><use href="#i-check"/></svg><code>GITHUB_TOKEN</code> via tokenward</h3>
+        <dl>
+          <div><dt>Never in plan or state</dt><dd>The provider reads its own environment variable, so nothing lands in Terraform's graph, plan files or state.</dd></div>
+          <div><dt>Masked where it can be</dt><dd>Anything the process prints, debug logs included, shows <code>[REDACTED:GITHUB_TOKEN]</code>.</dd></div>
+          <div><dt>Zero code changes</dt><dd>No variable declarations, no module plumbing. <code>tokenward add GITHUB_TOKEN --for tofu</code> and you're done.</dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HONEST THREAT MODEL ============ -->
+<section id="limits" aria-labelledby="limits-title">
+  <div class="wrap">
+    <div class="honest">
+      <span class="kicker">Honest about limits</span>
+      <h2 id="limits-title">A seatbelt, not a sandbox.</h2>
+      <p>An agent with a shell running as you can do anything you can, including reading a token if it really tries: an unrecognised script, a transformed dump, a debugger, or just using a token to send itself somewhere. tokenward stops accidental and naive or prompt-injected exposure and keeps values out of transcripts. It does not stop a determined agent, and we'd rather tell you than pretend.</p>
+
+      <div class="split">
+        <div>
+          <h3 style="margin-bottom:14px">What it protects against</h3>
+          <ul class="checklist yes">
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Tokens in rc files, <code>.env</code> files and shell history</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>A token in <em>every</em> process's environment</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Accidental exposure in debug logs, env dumps and errors</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Naive reads like <code>echo $X</code> or <code>security … -w</code></span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Silent expiry and forgotten rotation</span></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><code>TF_VAR_*</code> copies in plan files and state</span></li>
+          </ul>
+        </div>
+        <div>
+          <h3 style="margin-bottom:14px">Want more? Stronger setups, in order</h3>
+          <ol class="ladder">
+            <li><span><b>Per-read user presence.</b> Touch ID or a click for each keychain read.</span></li>
+            <li><span><b>A broker as another user</b> that attaches credentials to allowlisted requests.</span></li>
+            <li><span><b>Sandbox the agent</b> in a container, VM or separate OS user.</span></li>
+            <li><span><b>Short-lived, least-privilege credentials</b>, which tokenward's expiry tracking makes bearable.</span></li>
+          </ol>
+        </div>
+      </div>
+      <p style="margin-top:32px"><a href="https://github.com/oladipupo/tokenward/blob/main/docs/THREAT_MODEL.md">Read the full threat model <span aria-hidden="true">→</span></a></p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ INSTALL ============ -->
+<section id="install" class="section-alt" aria-labelledby="install-title">
+  <div class="wrap">
+    <div class="section-head center">
+      <span class="kicker">Install</span>
+      <h2 id="install-title">Two minutes from clone to masked.</h2>
+      <p>Builds a single Go binary to <code>~/.local/bin</code> and, on macOS, the menu-bar app to <code>~/Applications</code>.</p>
+    </div>
+    <ol class="install-steps">
+      <li>
+        <div>
+          <h3>Clone and install</h3>
+          <p>Use <code>./install.sh --no-gui</code> for the CLI only.</p>
+          <figure class="code">
+            <figcaption class="code-head"><span>shell</span>
+              <button class="copy" type="button" data-copy="git clone https://github.com/oladipupo/tokenward &amp;&amp; cd tokenward &amp;&amp; ./install.sh" aria-label="Copy clone and install commands"><svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy</button>
+            </figcaption>
+<pre><code><span class="p">$ </span>git clone https://github.com/oladipupo/tokenward &amp;&amp; cd tokenward &amp;&amp; ./install.sh</code></pre>
+          </figure>
+        </div>
+      </li>
+      <li>
+        <div>
+          <h3>Store a token</h3>
+          <p>Paste at the hidden prompt. Bind it to the commands that need it.</p>
+          <figure class="code">
+            <figcaption class="code-head"><span>shell</span>
+              <button class="copy" type="button" data-copy="tokenward add GITHUB_TOKEN --for gh,tofu" aria-label="Copy tokenward add command"><svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy</button>
+            </figcaption>
+<pre><code><span class="p">$ </span>tokenward add GITHUB_TOKEN --for gh,tofu
+<span class="cm"># more ways in:</span>
+<span class="p">$ </span>tokenward add OPENAI_API_KEY --from-env       <span class="cm"># then `unset` it</span>
+<span class="p">$ </span>pbpaste | tokenward add GITLAB_TOKEN --rotate-every 90d</code></pre>
+          </figure>
+        </div>
+      </li>
+      <li>
+        <div>
+          <h3>Wire up your shell and agents</h3>
+          <p>Review the diff, confirm, open a new terminal. Undo any time with <code>tokenward teardown</code>.</p>
+          <figure class="code">
+            <figcaption class="code-head"><span>shell</span>
+              <button class="copy" type="button" data-copy="tokenward setup" aria-label="Copy tokenward setup command"><svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy</button>
+            </figcaption>
+<pre><code><span class="p">$ </span>tokenward setup
+<span class="cm"># new terminal:</span>
+<span class="p">$ </span>tofu plan          <span class="cm"># token injected, output masked</span>
+<span class="p">$ </span>tokenward list     <span class="cm"># expiry, rotation, health (offline)</span>
+<span class="p">$ </span>tokenward check    <span class="cm"># live validity check</span></code></pre>
+          </figure>
+        </div>
+      </li>
+    </ol>
+    <p class="req">Requires Go 1.26.3 or later (Go 1.21 and later download the right toolchain automatically). The macOS app also needs the Xcode Command Line Tools. Linux installs the CLI only and needs <code>secret-tool</code> (<code>apt install libsecret-tools</code>).</p>
+  </div>
+</section>
+
+<!-- ============ CTA ============ -->
+<section class="cta" aria-labelledby="cta-title">
+  <div class="wrap">
+    <h2 id="cta-title">Stop exporting tokens. <span class="grad-text">Start using them.</span></h2>
+    <p>Open source, a single binary, and fully reversible with one command.</p>
+    <div class="hero-cta">
+      <a class="btn btn-primary" href="https://github.com/oladipupo/tokenward"><svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg>View on GitHub</a>
+      <a class="btn" href="#install">Install</a>
+      <a class="btn" href="docs.html">Read the docs</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <a class="brand" href="#top" aria-label="tokenward, back to top"><svg aria-hidden="true"><use href="#i-logo"/></svg>tokenward</a>
+    <nav aria-label="Footer">
+      <ul>
+        <li><a href="https://github.com/oladipupo/tokenward">GitHub</a></li>
+        <li><a href="docs.html">Docs</a></li>
+        <li><a href="https://github.com/oladipupo/tokenward/blob/main/docs/THREAT_MODEL.md">Threat model</a></li>
+        <li><a href="https://github.com/oladipupo/tokenward/blob/main/docs/DESIGN.md">Design decisions</a></li>
+        <li><a href="https://github.com/oladipupo/tokenward/issues">Issues</a></li>
+      </ul>
+    </nav>
+    <p>Keychain in, redacted out.</p>
+  </div>
+</footer>
+
+<div id="copy-status" class="sr-only" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,196 @@
+package agent
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// GuardContext is what the guard knows about the user's tokens (names only).
+type GuardContext struct {
+	ManagedEnv   []string // env var names tokenward injects
+	RCExported   []string // env var names exported in shell rc files
+	RCFiles      []string // rc files that contain exported secrets
+	ClipboardHot bool     // a token was copied to the clipboard recently
+}
+
+// Decision is the guard's verdict.
+type Decision struct {
+	Deny   bool
+	Rule   string
+	Reason string
+}
+
+// HowTo is appended to every denial so the agent learns the right path.
+const HowTo = `How to use tokens with tokenward (values are never readable, only usable):
+  • Just run the command that needs the token (e.g. ` + "`tofu plan`, `gh pr list`" + `): tokenward shims inject
+    tokens bound to that command, or declared in a .tokenward.toml the user has trusted, and mask them in output.
+  • Otherwise: tokenward run -t NAME -- <command>   (inside sh -c '...' you may reference $NAME as an argument)
+  • tokenward list   shows token names, expiry and health (never values).
+  • If a token is missing or off-limits, ask the user; do not try to obtain the value.`
+
+type rule struct {
+	id  string
+	re  *regexp.Regexp
+	msg string
+}
+
+// cmdPos matches the start of a command word (start of line, after a shell
+// operator, quote, $( or backtick, sudo/exec, or an absolute path prefix).
+const cmdPos = `(?:^|[;&|({'"` + "`" + `]\s*|\$\(\s*|\bsudo\s+|\bexec\s+|\bxargs\s+|/)`
+
+// runPos is cmdPos without bare quotes, so that text which merely mentions
+// a command (a commit message, a search pattern) does not match. A quote
+// counts only as the start of a shell's -c argument.
+const runPos = `(?:^|[;&|(]\s*|\$\(\s*|` + "`" + `\s*|\b(?:sudo|exec|xargs|command|nohup|time)\s+|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']\s*|\benv\s[^|;&\n]*\s)`
+
+// markerNames matches any of the variables that identify an agent session.
+var markerNames = func() string {
+	names := make([]string, len(Markers))
+	for i, m := range Markers {
+		names[i] = m.Env
+	}
+	return "(?:" + strings.Join(names, "|") + ")"
+}()
+
+// trustListCmd is the read-only form of `tokenward trust`, which agents may run.
+var trustListCmd = regexp.MustCompile(`\btokenward\s+trust\s+(?:--list|-l)\b`)
+
+var staticRules = []rule{
+	{"keychain-cli", regexp.MustCompile(cmdPos + `security\s+[^|;&\n]*\b(find-generic-password|find-internet-password)\b[^|;&\n]*(\s-[a-zA-Z]*[wg][a-zA-Z]*\b|tokenward)`),
+		"Reading passwords from the macOS keychain is blocked for agents."},
+	{"keychain-dump", regexp.MustCompile(cmdPos + `security\s+(dump-keychain|export|find-key|unlock-keychain)\b`),
+		"Dumping/exporting keychain contents is blocked for agents."},
+	{"1password-cli", regexp.MustCompile(cmdPos + `op\s+(read|inject)\b|` + cmdPos + `op\s+item\s+(get|show)\b[^|;&\n]*(--reveal|--fields|--format|--otp)|` + cmdPos + `op\s+run\b[^|;&\n]*--no-masking|` + cmdPos + `op\s+document\s+get\b`),
+		"Reading secrets with the 1Password CLI is blocked for agents."},
+	{"secret-tool", regexp.MustCompile(cmdPos + `secret-tool\s+(lookup|search)\b`),
+		"Reading secrets from the Secret Service is blocked for agents."},
+	{"keyring-lib", regexp.MustCompile(`(` + cmdPos + `keyring\s+get\b|keyring\.get_password|SecItemCopyMatching|kSecReturnData|(?i:osascript[^\n]*keychain))`),
+		"Reading the OS keychain programmatically is blocked for agents."},
+	{"tokenward-reveal", regexp.MustCompile(`\btokenward\s+(copy|get|show|reveal|export|print|cat|value)\b`),
+		"tokenward never reveals values to agents."},
+	{"tokenward-nomask", regexp.MustCompile(`\btokenward\b[^|;&\n]*\s--(no-mask|unmasked)\b`),
+		"Disabling output masking is not allowed for agents."},
+	{"audit-tamper", regexp.MustCompile(`(\b(rm|mv|cp|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*tokenward/audit\.log|\blog\s+erase\b`),
+		"Modifying or deleting tokenward's audit log is blocked for agents."},
+	{"project-trust", regexp.MustCompile(runPos + `(?:\S*/)?tokenward["']?\s+(?:trust|untrust)\b|(\b(rm|mv|cp|ln|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*trusted-projects\.json`),
+		"Approving a repository's .tokenward.toml is the user's decision. Ask them to run `tokenward trust` in the repository."},
+	{"hide-agent", regexp.MustCompile(`\s-u\s*` + markerNames + `\b|\s--unset[= ]` + markerNames + `\b|\bunset\s[^|;&\n]*\b` + markerNames + `\b|\b` + markerNames + `=(?:0|""|'')?(?:\s|$)|\benv\s+(?:-i|--ignore-environment|-)\s[^|;&\n]*\btokenward\b`),
+		"Removing the variables that tell tokenward an agent is running is blocked."},
+	{"proc-environ", regexp.MustCompile(`/proc/[^/\s]+/environ`),
+		"Reading another process's environment is blocked (it may contain injected tokens)."},
+	{"ps-env", regexp.MustCompile(`(?:^|[;&|({'"]\s*|\bsudo\s+|/)ps\b[^|;&\n]*\s(-[a-zA-Z]*E[a-zA-Z]*|[auxwjlmvrcdfhkSTZ]*e[auxwjlmvrcdfhkSTZ]*)(\s|$)`),
+		"Listing process environments (ps e / ps -E) is blocked: it would show injected tokens."},
+}
+
+// envDump matches commands that print the whole environment.
+var envDump = regexp.MustCompile(`(?:^|[;&|(]\s*|\bsudo\s+)(printenv|env|export\s+-p|declare\s+-[a-zA-Z]*[px]|typeset\s+-[a-zA-Z]*x|set)\s*($|[|;&>)])`)
+
+var encoders = `(base64|xxd|od|hexdump|rev|tr|cut|fold|sed|awk|openssl|gzip|bzip2|xz|python3?|perl|ruby|node|jq|tee|nc|curl)`
+
+// Evaluate inspects a shell command an agent wants to run.
+func Evaluate(command string, gc GuardContext) Decision {
+	for _, r := range staticRules {
+		c := command
+		if r.id == "project-trust" {
+			c = trustListCmd.ReplaceAllString(c, "tokenward list")
+		}
+		if r.re.MatchString(c) {
+			return deny(r.id, r.msg)
+		}
+	}
+	if d := evaluateSecretStores(command); d.Deny {
+		return d
+	}
+	if gc.ClipboardHot && regexp.MustCompile(`\b(pbpaste|xclip\s[^|;&\n]*-o|xsel\s[^|;&\n]*-o|wl-paste)\b`).MatchString(command) {
+		return deny("clipboard", "A token is on the clipboard right now (copied by the user); reading the clipboard is blocked until it auto-clears.")
+	}
+	for _, f := range gc.RCFiles {
+		base := regexp.QuoteMeta(shortRC(f))
+		re := regexp.MustCompile(`\b(cat|less|more|head|tail|grep|rg|ag|bat|sed|awk|strings|cut|xxd|od|base64|cp|nl|tac|open|vim?|nano)\b[^|;&\n]*` + base + `\b`)
+		if re.MatchString(command) {
+			return deny("rc-file", fmt.Sprintf("%s contains exported token values; reading it is blocked for agents. (The user should move them into tokenward: `tokenward scan-rc`.)", f))
+		}
+	}
+	if len(gc.RCExported) > 0 && envDump.MatchString(command) {
+		return deny("env-dump", "Dumping the environment is blocked: your shell rc files export token values ("+strings.Join(gc.RCExported, ", ")+").")
+	}
+	usesRun := regexp.MustCompile(`\btokenward\s+(run|shim-exec)\b`).MatchString(command)
+	check := func(names []string, inShell bool) *Decision {
+		for _, n := range names {
+			if n == "" {
+				continue
+			}
+			q := regexp.QuoteMeta(n)
+			ref := `\$(\{` + q + `([}:#%/^,@-][^}]*)?\}|` + q + `\b)`
+			printRe := regexp.MustCompile(`\b(echo|printf|print|say|cat\s*<<<|write-output)\b[^;&|\n]*` + ref)
+			pipeRe := regexp.MustCompile(ref + `["']?\s*\|\s*` + encoders + `\b`)
+			hereRe := regexp.MustCompile(`<<<\s*["']?` + ref)
+			fileRe := regexp.MustCompile(ref + `["']?\s*>{1,2}\s*\S`)
+			langRe := regexp.MustCompile(`(os\.environ(\.get)?\s*[\[(]\s*['"]` + q + `|getenv\s*\(\s*['"]` + q + `|process\.env\.` + q + `\b|process\.env\[['"]` + q + `|ENV\[['"]` + q + `|\$env:` + q + `\b)`)
+			printenvRe := regexp.MustCompile(`\bprintenv\s+` + q + `\b|\benv\b[^;&|\n]*\|\s*(grep|rg|awk|sed)[^;&\n]*` + q)
+			anyRef := regexp.MustCompile(ref)
+			switch {
+			case printenvRe.MatchString(command), printRe.MatchString(command), pipeRe.MatchString(command),
+				hereRe.MatchString(command), fileRe.MatchString(command), langRe.MatchString(command):
+				d := deny("print-token", fmt.Sprintf("Printing, encoding or saving $%s would expose a token value.", n))
+				return &d
+			case inShell && anyRef.MatchString(command):
+				d := deny("rc-token", fmt.Sprintf("$%s is exported in your shell rc file; agents must not use it directly. Use `tokenward run -t <NAME> -- <command>` once it is stored in tokenward.", n))
+				return &d
+			case !inShell && !usesRun && anyRef.MatchString(command):
+				d := deny("unset-token", fmt.Sprintf("$%s is not set in your shell (tokenward injects tokens only into the command that needs them), so this would not work.", n))
+				return &d
+			}
+		}
+		return nil
+	}
+	if d := check(gc.ManagedEnv, false); d != nil {
+		return *d
+	}
+	if d := check(gc.RCExported, true); d != nil {
+		return *d
+	}
+	return Decision{}
+}
+
+// EvaluatePath inspects a file path an agent wants to read (Read/Grep tools).
+func EvaluatePath(path string, gc GuardContext) Decision {
+	p := strings.TrimSpace(path)
+	if strings.Contains(p, "/Library/Keychains") || strings.HasSuffix(p, ".keychain-db") || strings.HasSuffix(p, ".keychain") {
+		return deny("keychain-file", "Reading keychain files is blocked for agents.")
+	}
+	if strings.Contains(p, "/.local/share/keyrings") {
+		return deny("keyring-file", "Reading keyring files is blocked for agents.")
+	}
+	for _, f := range gc.RCFiles {
+		if p == f || strings.HasSuffix(p, "/"+shortRC(f)) {
+			return deny("rc-file", fmt.Sprintf("%s contains exported token values; reading it is blocked for agents.", f))
+		}
+	}
+	return Decision{}
+}
+
+// EvaluateWritePath inspects a file an agent wants to create or change
+// (Write/Edit tools): tokenward's approvals and its audit log are the user's.
+func EvaluateWritePath(path string) Decision {
+	p := strings.TrimSpace(path)
+	switch {
+	case strings.HasSuffix(p, "/trusted-projects.json") || p == "trusted-projects.json":
+		return deny("project-trust", "Approving a repository's .tokenward.toml is the user's decision. Ask them to run `tokenward trust` in the repository.")
+	case strings.HasSuffix(p, "tokenward/audit.log") || strings.HasSuffix(p, "tokenward/audit.log.1"):
+		return deny("audit-tamper", "Modifying or deleting tokenward's audit log is blocked for agents.")
+	}
+	return Decision{}
+}
+
+func shortRC(f string) string {
+	if i := strings.LastIndex(f, "/"); i >= 0 {
+		return f[i+1:]
+	}
+	return f
+}
+
+func deny(id, msg string) Decision {
+	return Decision{Deny: true, Rule: id, Reason: "tokenward: " + msg + "\n\n" + HowTo}
+}
