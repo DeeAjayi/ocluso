@@ -59,6 +59,7 @@
     <ul>
       <li><a href="#overview">Overview</a></li>
       <li><a href="#install">Install</a></li>
+      <li><a href="#update">Update</a></li>
       <li><a href="#quickstart">Quick start</a></li>
     </ul>
     <h2>Tokens</h2>
@@ -74,6 +75,8 @@
       <li><a href="#use">Run commands with tokens</a></li>
       <li><a href="#env">Variable names</a></li>
       <li><a href="#health">Health, checks and cron</a></li>
+      <li><a href="#send">Copies in GitHub and elsewhere</a></li>
+      <li><a href="#move">Move to a new computer</a></li>
     </ul>
     <h2>Repositories</h2>
     <ul>
@@ -87,9 +90,12 @@
       <li><a href="#agents">Set up agents</a></li>
       <li><a href="#guard">What agents can and can't do</a></li>
       <li><a href="#mcp">MCP server</a></li>
+      <li><a href="#cloud">Cloud agents</a></li>
     </ul>
     <h2>Operate</h2>
     <ul>
+      <li><a href="#app">The Mac app</a></li>
+      <li><a href="#companies">Company laptops</a></li>
       <li><a href="#backends">Where values are stored</a></li>
       <li><a href="#audit">Audit log</a></li>
       <li><a href="#scripting">Scripting and JSON</a></li>
@@ -125,7 +131,7 @@
   <!-- ================= INSTALL ================= -->
   <section id="install" aria-labelledby="h-install">
     <h2 id="h-install">Install</h2>
-    <p>With <a href="https://brew.sh">Homebrew</a>, on macOS or Linux. On Linux, also install <code>secret-tool</code> (<code>apt install libsecret-tools</code>).</p>
+    <p>With <a href="https://brew.sh">Homebrew</a>, on macOS or Linux. On Linux, also install <code>secret-tool</code> (<code>apt install libsecret-tools</code>). Windows is not supported yet.</p>
     <div class="cmd" role="group" aria-label="Install command">
       <code><span class="p" aria-hidden="true">$ </span>brew install deeajayi/tap/ocluso &amp;&amp; ocluso</code>
       <button class="copy" type="button" data-copy="brew install deeajayi/tap/ocluso &amp;&amp; ocluso" aria-label="Copy install command">
@@ -143,6 +149,12 @@
       <li><code>PREFIX=/some/dir ./install.sh</code> installs to <code>/some/dir/bin</code> instead of <code>~/.local/bin</code>.</li>
       <li>Prebuilt CLI binaries for macOS and Linux are attached to each <a href="https://github.com/DeeAjayi/ocluso/releases">GitHub release</a>. The app is not signed or notarized yet, so build it from source.</li>
     </ul>
+    <h3 id="update">Update</h3>
+    <figure class="code">
+<pre><code><span class="p">$ </span>brew update &amp;&amp; brew upgrade ocluso
+<span class="p">$ </span>ocluso setup     <span class="cm"># shows what changed for your shell and AI tools, if anything</span></code></pre>
+    </figure>
+    <p>Then quit and reopen your AI tools, because they keep running the old version until you do. The Mac app is updated separately: run <code>git pull &amp;&amp; ./install.sh</code> in the folder you cloned, quit Ocluso from its menu bar icon and open it again.</p>
     <h3 id="uninstall">Uninstall</h3>
     <p>Run <code>ocluso teardown</code> to remove the shell and agent integration, which also lists the <code>.env</code> files and MCP servers that rely on ocluso. Put back the keys you still need with <code>ocluso copy NAME</code>. Then <code>brew uninstall ocluso</code>, or delete <code>~/.local/bin/ocluso</code> and <code>~/Applications/Ocluso.app</code>. Delete <code>~/.config/ocluso</code> last: it holds the list of your key names. Values stay in your keychain until you remove them with <code>ocluso rm NAME</code>.</p>
   </section>
@@ -369,6 +381,12 @@ GITHUB_TOKEN  not checked  unknown   tofu, terraform, gh
     <h3 id="send">Copies in GitHub and other places</h3>
     <p>Cloud agents and CI can't reach your keychain, so they need a copy of the key. <code>ocluso send OPENAI_API_KEY github:acme/shop</code> puts it into GitHub's secrets for Actions, through GitHub's own tool, <code>gh</code>. It asks first. When you replace the key with <code>ocluso rotate</code>, the copy on GitHub is replaced too, unless somebody changed it there meanwhile.</p>
     <p>Did you paste a key into Cursor or Devin? Note it with <code>ocluso send OPENAI_API_KEY --by-hand Cursor</code>. Ocluso can't change it there, but reminds you after you replace the key. <code>ocluso send</code> lists every copy. A copy is out of ocluso's hands, so give each place its own key with as few rights as possible.</p>
+    <ul>
+      <li><code>--as NAME</code> gives it another name there. GitHub doesn't allow names that start with <code>GITHUB_</code>, so send <code>GITHUB_TOKEN</code> with <code>--as MY_TOKEN</code>, for example.</li>
+      <li><code>--env prod</code> is for one deployment environment. <code>--app dependabot</code> or <code>--app codespaces</code> is for those instead of Actions.</li>
+      <li><code>ocluso rotate NAME --no-send</code> leaves the copies alone. <code>ocluso send NAME</code> updates them later.</li>
+      <li><code>ocluso send NAME --forget Cursor</code> stops tracking a copy. Delete the key there yourself.</li>
+    </ul>
     <h3 id="move">Move to a new computer</h3>
     <p>On the old one, <code>ocluso move --save</code> writes a file with the names and settings of your keys, never a key itself. On the new one, <code>ocluso move ocluso-keys.json</code> sets them up. Keys in 1Password or another secret manager work again once you are signed in; for the rest, ocluso asks you to paste a new key.</p>
     <h3 id="hacked">If your computer was hacked</h3>
@@ -502,7 +520,7 @@ github-work  $GH_TOKEN      gh
       <li>Create it with <code>ocluso project init GITHUB_TOKEN OPENAI_API_KEY --commands tofu,terraform</code>, or write it by hand. Add <code>--agents-md</code> to also put a short section in the repository's <code>AGENTS.md</code>.</li>
       <li>Inside the repository, the listed commands get the listed tokens through their shims. With no <code>commands</code> line, every shimmed command does.</li>
       <li><code>ocluso run -- anything</code> injects everything the file declares.</li>
-      <li>Only <code>tokens</code>, <code>commands</code> and an <code>[env]</code> table are accepted, each holding plain names. Anything else makes ocluso ignore the file and tell you which line or entry is wrong. The file must be a regular file, not a symlink.</li>
+      <li>Only <code>tokens</code>, <code>commands</code> and the tables <code>[env]</code> and <code>[from]</code> are accepted. <code>[from]</code> says <a href="#team">where your team keeps a key</a>; the rest are plain names. Anything else makes ocluso ignore the file and tell you which line or entry is wrong. The file must be a regular file, not a symlink.</li>
     </ul>
     <h3 id="onboard">Onboard a teammate</h3>
     <figure class="code">
@@ -598,7 +616,7 @@ Apply?  [y] yes   [d] show every changed line   [N] no:</code></pre>
     <p><code>ocluso integrations</code> shows your tools (added, partly added, missing) and every MCP server (protected, key in plain text, needs a look), each with its fix.</p>
     <h3 id="missing-key">When an agent needs a key you don't have</h3>
     <p>Agents are told never to ask for a key in the chat. They open a window on your screen instead; you paste the key there and it goes straight into your keychain. Over SSH they tell you the command to type.</p>
-    <p>If you paste a key into the chat anyway, Claude Code, Codex, Cursor and Gemini CLI stop the message before it is sent. It knows common key formats and the stored keys it can recognise without asking you. The text can still be saved on your computer, so replace the key. Not a key? Add <code>ocluso:allow</code> to the message.</p>
+    <p>If you paste a key into the chat anyway, Claude Code, Codex, Cursor and Gemini CLI stop the message before it is sent. It knows common key formats and the stored keys it can recognise without asking you. The text can still be saved on your computer, so replace the key. Not a key? Add <code>ocluso:allow</code> to the message. This needs the tool's hooks, which <a href="#companies">a company can switch off</a>.</p>
     <h3 id="setup-adds">What setup adds</h3>
     <div class="table-wrap">
       <table>
@@ -662,6 +680,59 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
     </div>
     <p>There is deliberately no tool that returns, copies, deletes or moves a value, or re-allows an off-limits token. A dialog you decline is not shown again for two minutes.</p>
     <p>Protocol version 2025-06-18, falling back to 2025-03-26 and 2024-11-05. Up to eight tool calls run at once. Results include <code>structuredContent</code> with an output schema, and tools carry read-only and destructive hints. On Linux the dialog uses <code>zenity</code> or <code>kdialog</code>; without a display the request fails cleanly and tells the agent to ask you to run <code>ocluso add</code>.</p>
+  </section>
+
+  <!-- ================= CLOUD ================= -->
+  <section id="cloud" aria-labelledby="h-cloud">
+    <h2 id="h-cloud">Cloud agents</h2>
+    <p>Ocluso works on the computer it is installed on. An agent that runs in the cloud can't reach your keychain, so give it a key of its own, with as few rights and as short a life as possible. These services change often; this was checked in December 2026.</p>
+    <div class="table-wrap">
+      <table>
+        <caption class="sr-only">Where to put a key for each cloud agent</caption>
+        <thead><tr><th scope="col">The agent runs in</th><th scope="col">Use</th></tr></thead>
+        <tbody>
+          <tr><td>Claude Code on the web</td><td><a href="https://code.claude.com/docs/en/cloud-environments">Network secrets</a>. Anthropic adds the key to requests after they leave the session, so the agent never has it.</td></tr>
+          <tr><td>Codex Cloud</td><td><a href="https://learn.chatgpt.com/docs/environments/cloud-environments">Network secrets</a>. Programs get a placeholder, and the real key is put in for the sites you allow.</td></tr>
+          <tr><td>Cursor</td><td>Runtime Secrets, not plain environment variables. They are hidden from the agent's output, but programs it runs can read them.</td></tr>
+          <tr><td>Devin</td><td><a href="https://docs.devin.ai/product-guides/secrets">Its own secrets</a>, with "Require approval before each use" turned on.</td></tr>
+          <tr><td>GitHub Actions</td><td>A short-lived login (OIDC) where the service supports it. Otherwise <a href="#send"><code>ocluso send</code></a>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Note each key you paste somewhere, for example <code>ocluso send OPENAI_API_KEY --by-hand Devin</code>, and ocluso reminds you to change it there after you replace it.</p>
+  </section>
+
+  <!-- ================= APP ================= -->
+  <section id="app" aria-labelledby="h-app">
+    <h2 id="h-app">The Mac app</h2>
+    <p>The app shows the same keys as the command line. It is optional, and <a href="#from-source">built on your Mac</a> for now.</p>
+    <ul>
+      <li><strong>Menu bar.</strong> The Ocluso icon lists your keys, the ones that need you first. It stays there when you close the window; quit from its menu.</li>
+      <li><strong>Notifications.</strong> It checks your keys every 12 hours, unless you change that, and tells you when one runs out, stops working or is due for replacement.</li>
+      <li><strong>Replace a key.</strong> It opens the provider's page, stores the new key, checks it and reminds you to cancel the old one.</li>
+      <li><strong>Activity.</strong> Who used which key, for which command, and what was blocked.</li>
+    </ul>
+  </section>
+
+  <!-- ================= COMPANIES ================= -->
+  <section id="companies" aria-labelledby="h-companies">
+    <h2 id="h-companies">Company laptops</h2>
+    <h3 id="company-limits">If something is blocked</h3>
+    <p>Company settings can limit what ocluso does. Don't work around them; ask your IT team.</p>
+    <ul>
+      <li><strong>Hooks switched off in Claude Code.</strong> Ocluso then can't stop a risky command or a pasted key there. Commands still get their keys, and their output is still masked. <code>ocluso doctor</code> tells you.</li>
+      <li><strong>The window for a new key is blocked.</strong> On a Mac it uses <code>osascript</code>, which some security tools stop. Use a terminal instead: <code>ocluso add NAME</code> or <code>ocluso rotate NAME</code>.</li>
+    </ul>
+    <h3 id="company-rules">For IT and security teams</h3>
+    <ul>
+      <li><strong>Numbers only.</strong> <code>ocluso report --summary --json</code> counts the keys in plain text on a laptop, without names. Your device management can collect it; ocluso sends nothing itself.</li>
+      <li><strong>Rules.</strong> A policy file that only root can write can keep agents away from some keys, require stand-ins or send the <a href="#log-to">activity log</a> to you. <code>ocluso policy</code> shows what applies. The rules bind ocluso, not the laptop.</li>
+      <li><strong>Your own AI gateway.</strong> Programs get a stand-in, and ocluso sends the key only to your address. Add <code>--ca-file FILE</code> for your own certificates and <code>--header 'Name: value'</code> for a header the gateway wants:</li>
+    </ul>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso add CORP_AI --env OPENAI_API_KEY --provider openai --base-url https://ai.example.com/v1</code></pre>
+    </figure>
+    <p>Every rule, and a script for collecting the numbers: <a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/COMPANIES.md">Ocluso for companies</a>.</p>
   </section>
 
   <!-- ================= BACKENDS ================= -->
@@ -835,6 +906,9 @@ ocluso run -- make deploy</code></pre>
           <tr><td><code>token NAME is marked off-limits to AI agents</code></td><td>The token was added with <code>--no-agents</code>. Run the command yourself, or allow agents with <code>ocluso edit NAME --agents</code>.</td></tr>
           <tr><td><code>check</code> exits 3</td><td>The provider could not be reached. The token's state is unknown, not bad. Try again when you are online.</td></tr>
           <tr><td>A 1Password prompt appears on every command</td><td>Reads go through the 1Password app. How long an approval lasts is set in 1Password's own security settings.</td></tr>
+          <tr><td>your GitHub login may not manage the secrets of …</td><td><code>ocluso send</code> uses your <code>gh</code> login, or the key you linked to <code>gh</code>. A fine-grained token needs the Secrets permission for that repository (Environments for <code>--env</code>), a classic one the <code>repo</code> scope.</td></tr>
+          <tr><td>an old value is still in …</td><td>You replaced a key, and a <a href="#send">copy elsewhere</a> still has the old one. Run <code>ocluso send NAME</code>.</td></tr>
+          <tr><td>your company's settings switch off hooks in Claude Code</td><td>Ocluso can't check commands or pasted keys there. See <a href="#companies">Company laptops</a>.</td></tr>
           <tr><td>Setup wants to change a file again</td><td>That file was edited since the last setup. Press <code>d</code> to see the exact lines before you approve.</td></tr>
         </tbody>
       </table>
