@@ -1,5 +1,4 @@
 User-agent: *
 Allow: /
 
-# Replace with your real domain once published:
-# Sitemap: https://ocluso.example.com/sitemap.xml
+Sitemap: https://ocluso.example.com/sitemap.xml

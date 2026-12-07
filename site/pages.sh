@@ -7,9 +7,9 @@ BASE_PATH=${BASE_PATH:-}
 out=${1:?usage: site/pages.sh OUT_DIR}
 src=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"
-cp "$src"/*.html "$src"/*.css "$src"/*.js "$src"/*.svg "$src"/*.png "$src"/robots.txt "$out"/
+cp "$src"/*.html "$src"/*.css "$src"/*.js "$src"/*.svg "$src"/*.png "$src"/robots.txt "$src"/sitemap.xml "$src"/llms.txt "$out"/
 v=$(cat "$out"/*.css "$out"/*.js "$out"/*.svg | cksum | cut -d' ' -f1)
-for f in "$out"/*.html "$out"/robots.txt; do
+for f in "$out"/*.html "$out"/robots.txt "$out"/sitemap.xml "$out"/llms.txt; do
   sed -e "s#https://ocluso\\.example\\.com#${BASE_URL%/}#g" -e "s#?v=dev#?v=$v#g" "$f" > "$f.tmp"
   mv "$f.tmp" "$f"
 done

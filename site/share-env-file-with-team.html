@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to share a .env file with your team (without Slack) · Ocluso</title>
+  <meta name="description" content="Sending .env files in Slack leaves keys in a searchable archive. Four better ways to get a new developer running, from a template to a shared vault.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/share-env-file-with-team.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="How to share a .env file with your team (without Slack)">
+  <meta property="og:description" content="Sending .env files in Slack leaves keys in a searchable archive. Four better ways to get a new developer running, from a template to a shared vault.">
+  <meta property="og:url" content="https://ocluso.example.com/share-env-file-with-team.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "How to share a .env file with your team (without Slack)", "description": "Sending .env files in Slack leaves keys in a searchable archive. Four better ways to get a new developer running, from a template to a shared vault.", "datePublished": "2026-12-07", "dateModified": "2026-12-07", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/share-env-file-with-team.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19.5 7"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="articles.html" aria-current="page">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<h1 class="doc-title">How to share a .env file with your team (without Slack)</h1>
+<p class="meta"><time datetime="2026-12-07">7 December 2026</time> · 2 min read</p>
+<p class="doc-lede">A new developer joins, and someone sends them the <code>.env</code> in Slack. It works, and now your keys are in a searchable archive that every future colleague and integration might read.</p>
+<h2>First, split the keys</h2>
+<p>Most teams share keys that should never be shared:</p>
+<div class="table-wrap"><table><thead><tr><th>Kind</th><th>Examples</th><th>What to do</th></tr></thead><tbody>
+<tr><td>Personal</td><td>GitHub, OpenAI, cloud logins</td><td>Everyone makes their own. When someone leaves, you cancel one</td></tr>
+<tr><td>Shared, low risk</td><td>A payment provider's test key</td><td>Share it through a vault</td></tr>
+<tr><td>Production</td><td>Live database, live payments</td><td>Not on laptops</td></tr>
+</tbody></table></div>
+<h2>Four ways to get someone running</h2>
+<h3>1. A template, always</h3>
+<p>Commit a <code>.env.example</code> with every name and no values. It's free, and it's the list a new person needs.</p>
+<h3>2. A shared vault</h3>
+<p>Put shared keys in 1Password, Bitwarden, Doppler, Infisical or your cloud's secret manager. Access follows the person, not a file. With 1Password you can commit addresses instead of values:</p><figure class="code"><div class="code-head">.env</div><pre><code>STRIPE_KEY=&quot;op://Engineering/Stripe/test key&quot;</code></pre></figure><p>Then start the app with <code>op run --env-file=.env -- npm run dev</code>.</p>
+<h3>3. An encrypted file</h3>
+<p>SOPS or dotenvx let you commit the file itself. You still have to hand out the key that opens it, and take it back when someone leaves.</p>
+<h3>4. A one-time link, if you must send one key</h3>
+<p>Password managers can make a link that works once or expires. It beats a message that stays forever.</p>
+<h2>Make it one step</h2>
+<p><a href="index.html">Ocluso</a>, our free tool, joins these up. The project says which keys it needs and where they are kept. A new developer types:</p><figure class="code"><pre><code>git clone git@github.com:acme/shop &amp;&amp; cd shop
+ocluso        # lists the keys, asks once
+npm run dev</code></pre></figure><p>Keys in the team's vault are read from there with the person's own sign-in; personal ones they paste once. The vault part is new and in beta.</p>
+<h2>Already sent one in Slack?</h2>
+<p>Delete the message, then <a href="api-key-leaked.html">replace the keys</a>. Deleting alone isn't enough: exports, notifications and integrations may have a copy.</p>
+
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>Read next</h2><ul><li><a href="claude-code-api-keys.html">How to use Claude Code without giving it your API keys</a></li><li><a href="env-files-ai-agents.html">Is your .env file safe with AI coding agents?</a></li><li><a href="find-api-keys-on-your-laptop.html">How to find API keys lying around on your laptop</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

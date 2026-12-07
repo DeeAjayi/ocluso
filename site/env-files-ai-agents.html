@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Is your .env file safe with AI coding agents? · Ocluso</title>
+  <meta name="description" content=".gitignore keeps .env out of Git, not away from programs. Who can read the file, what AI agents do with it, and safer ways to run the same app.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/env-files-ai-agents.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Is your .env file safe with AI coding agents?">
+  <meta property="og:description" content=".gitignore keeps .env out of Git, not away from programs. Who can read the file, what AI agents do with it, and safer ways to run the same app.">
+  <meta property="og:url" content="https://ocluso.example.com/env-files-ai-agents.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Is your .env file safe with AI coding agents?", "description": ".gitignore keeps .env out of Git, not away from programs. Who can read the file, what AI agents do with it, and safer ways to run the same app.", "datePublished": "2026-12-07", "dateModified": "2026-12-07", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/env-files-ai-agents.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19.5 7"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="articles.html" aria-current="page">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<h1 class="doc-title">Is your .env file safe with AI coding agents?</h1>
+<p class="meta"><time datetime="2026-12-07">7 December 2026</time> · 2 min read</p>
+<p class="doc-lede"><code>.gitignore</code> keeps your <code>.env</code> out of Git. It does nothing about the programs on your own computer, and there are more of those than there used to be.</p>
+<h2>Who can read it?</h2>
+<p>Every program you start runs as you, so it can read what you can: your editor and its extensions, every npm package with an install script, and any AI agent with a shell.</p>
+<p>This isn't theory. In August 2025 a poisoned release of the Nx build tool searched developers' computers for keys and even asked their own AI assistants to help look. <a href="https://blog.gitguardian.com/the-nx-s1ngularity-attack-inside-the-credential-leak/">GitGuardian counted 2,349 stolen secrets</a>, and half were still valid when they checked.</p>
+<h2>See what you have</h2>
+<p>List your <code>.env</code> files without printing what is in them:</p><figure class="code"><pre><code>find ~ -name &#x27;.env*&#x27; -type f -not -path &#x27;*/node_modules/*&#x27; -not -path &#x27;*/Library/*&#x27; 2&gt;/dev/null</code></pre></figure><p>Then check that none was ever committed. Run this in a project; any output means it's in the history:</p><figure class="code"><pre><code>git log --all --oneline -- .env &#x27;.env.*&#x27; &#x27;:!*.example&#x27;</code></pre></figure><h2>Safer ways to run the same app</h2>
+<div class="table-wrap"><table><thead><tr><th>Option</th><th>Good</th><th>Watch out</th></tr></thead><tbody>
+<tr><td>Separate test keys in <code>.env</code></td><td>Free, works today</td><td>Still in plain text; only worth it if the keys can do little</td></tr>
+<tr><td>Encrypted <code>.env</code> (dotenvx, SOPS)</td><td>Safe to commit</td><td>The key that unlocks it has to live somewhere</td></tr>
+<tr><td>A secret manager (<code>op run</code>, <code>doppler run</code>, <code>infisical run</code>)</td><td>One place for the whole team</td><td>An account, and a prefix before each command</td></tr>
+<tr><td>Your system's keychain (Ocluso and others)</td><td>No account</td><td>Per computer; a determined program can still ask for keys</td></tr>
+</tbody></table></div>
+<p>With <a href="index.html">Ocluso</a>, which we make, the file keeps names only:</p><figure class="code"><div class="code-head">.env after "ocluso convert"</div><pre><code>PORT=3000
+STRIPE_KEY=ocluso://MY_APP_STRIPE_KEY</code></pre></figure><p><code>npm run dev</code> works as before, because the real value is filled in when the app starts. An agent can read this file all day.</p>
+<h2>If you keep plain .env files</h2>
+<ul><li>Never put production keys in them.</li><li>Tell your agent not to read them, and know <a href="claude-code-api-keys.html">what that doesn't cover</a>.</li><li>Consider <code>npm install --ignore-scripts</code> for packages you don't know. As of npm 11, install scripts run by default.</li><li>Replace the keys when someone leaves the team.</li></ul>
+<h2>Common questions</h2><h3>Is .env safe if it is in .gitignore?</h3><p>It is safe from being committed by accident. Any program running as you can still read it.</p>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>Read next</h2><ul><li><a href="find-api-keys-on-your-laptop.html">How to find API keys lying around on your laptop</a></li><li><a href="api-key-leaked.html">Your API key leaked. What to do, in order</a></li><li><a href="terraform-secrets.html">Terraform secrets: where they leak and what to use instead</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

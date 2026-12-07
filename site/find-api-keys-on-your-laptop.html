@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to find API keys lying around on your laptop · Ocluso</title>
+  <meta name="description" content="Copy-paste commands that find API keys in shell files, history, .env files, MCP settings and Git, without printing a single key on your screen.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/find-api-keys-on-your-laptop.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="How to find API keys lying around on your laptop">
+  <meta property="og:description" content="Copy-paste commands that find API keys in shell files, history, .env files, MCP settings and Git, without printing a single key on your screen.">
+  <meta property="og:url" content="https://ocluso.example.com/find-api-keys-on-your-laptop.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "How to find API keys lying around on your laptop", "description": "Copy-paste commands that find API keys in shell files, history, .env files, MCP settings and Git, without printing a single key on your screen.", "datePublished": "2026-12-07", "dateModified": "2026-12-07", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/find-api-keys-on-your-laptop.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19.5 7"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="articles.html" aria-current="page">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<h1 class="doc-title">How to find API keys lying around on your laptop</h1>
+<p class="meta"><time datetime="2026-12-07">7 December 2026</time> · 2 min read</p>
+<p class="doc-lede">Most developers have more keys in plain text than they think. These commands find them without showing them, so you can run them while sharing your screen.</p>
+<h2>1. Shell files and history</h2>
+<p><code>-l</code> prints only the names of files that match:</p><figure class="code"><pre><code>grep -lE &#x27;gh[pousr]_[A-Za-z0-9]{36}|github_pat_|glpat-|sk_live_|sk-ant-|sk-proj-|AKIA[0-9A-Z]{16}|xox[bp]-&#x27; \
+  ~/.zshrc ~/.zprofile ~/.zshenv ~/.bashrc ~/.bash_profile ~/.profile \
+  ~/.zsh_history ~/.bash_history 2&gt;/dev/null</code></pre></figure><h2>2. Keys in your current terminal</h2>
+<p>Names only. Every program you start from this terminal gets these:</p><figure class="code"><pre><code>env | cut -d= -f1 | grep -iE &#x27;token|secret|password|api_?key&#x27;</code></pre></figure><h2>3. .env files</h2><figure class="code"><pre><code>find ~ -name &#x27;.env*&#x27; -type f -not -path &#x27;*/node_modules/*&#x27; -not -path &#x27;*/Library/*&#x27; 2&gt;/dev/null</code></pre></figure><h2>4. MCP servers</h2>
+<p>Keys for MCP servers often sit in the app's settings. This prints the names of variables that look like keys:</p><figure class="code"><pre><code>grep -ohE &#x27;&quot;[A-Z_]*(TOKEN|KEY|SECRET|PASSWORD)[A-Z_]*&quot; *:&#x27; \
+  ~/.cursor/mcp.json ~/.claude.json \
+  ~/Library/Application\ Support/Claude/claude_desktop_config.json 2&gt;/dev/null | sort -u</code></pre></figure><h2>5. Other programs' sign-ins</h2>
+<p>These files commonly hold a login in plain text. See which you have:</p><figure class="code"><pre><code>ls ~/.npmrc ~/.aws/credentials ~/.netrc ~/.git-credentials ~/.pypirc ~/.kube/config ~/.docker/config.json 2&gt;/dev/null</code></pre></figure><h2>6. Git history</h2>
+<p>A key you deleted is still in old commits. <a href="https://github.com/gitleaks/gitleaks">Gitleaks</a> searches all of them; <code>--redact</code> hides the values:</p><figure class="code"><pre><code>gitleaks git --redact</code></pre></figure><h2>Or do it in one go</h2>
+<p>We make a free tool that checks the first five, counts each key once and changes nothing:</p><figure class="code"><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></figure><h2>What to do with what you found</h2>
+<ol><li><strong>Replace the risky ones first:</strong> cloud, code hosting, payments. Anything that was in a Git repository or a chat counts as leaked. <a href="api-key-leaked.html">Here is how</a>.</li><li><strong>Delete the ones you don't use</strong> at the provider, not only in the file.</li><li><strong>Move the rest</strong> into a keychain or secret manager, so the list stays short.</li></ol>
+
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>Read next</h2><ul><li><a href="api-key-leaked.html">Your API key leaked. What to do, in order</a></li><li><a href="terraform-secrets.html">Terraform secrets: where they leak and what to use instead</a></li><li><a href="share-env-file-with-team.html">How to share a .env file with your team (without Slack)</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

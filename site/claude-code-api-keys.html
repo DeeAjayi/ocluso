@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to use Claude Code without giving it your API keys · Ocluso</title>
+  <meta name="description" content="Three layers that keep keys away from Claude Code: deny rules, the sandbox and keys that only reach the command. What each one stops, and what gets through.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/claude-code-api-keys.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="How to use Claude Code without giving it your API keys">
+  <meta property="og:description" content="Three layers that keep keys away from Claude Code: deny rules, the sandbox and keys that only reach the command. What each one stops, and what gets through.">
+  <meta property="og:url" content="https://ocluso.example.com/claude-code-api-keys.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "How to use Claude Code without giving it your API keys", "description": "Three layers that keep keys away from Claude Code: deny rules, the sandbox and keys that only reach the command. What each one stops, and what gets through.", "datePublished": "2026-12-07", "dateModified": "2026-12-07", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/claude-code-api-keys.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19.5 7"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="articles.html" aria-current="page">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<h1 class="doc-title">How to use Claude Code without giving it your API keys</h1>
+<p class="meta"><time datetime="2026-12-07">7 December 2026</time> · 3 min read</p>
+<p class="doc-lede">Claude Code needs to run <code>gh</code>, <code>npm</code> and <code>terraform</code>. It doesn't need to see the keys behind them. Here is how to separate the two, and where each method stops working.</p>
+<h2>How a key ends up in the conversation</h2>
+<p>An agent rarely goes looking for your keys. It usually meets them by accident:</p>
+<ul><li>It opens <code>.env</code> to understand how the app is configured.</li><li>It runs a command that prints its environment or a debug log.</li><li>You paste a key into the chat to get past an error.</li></ul>
+<p>Whatever the agent reads is sent to the AI provider with the next message and saved in a conversation file on your computer. If that happens, replace the key.</p>
+<h2>Layer 1: deny rules</h2>
+<p>Put this in <code>.claude/settings.json</code> in your project:</p><figure class="code"><pre><code>{
+  &quot;permissions&quot;: {
+    &quot;deny&quot;: [&quot;Read(./.env)&quot;, &quot;Read(./.env.*)&quot;]
+  }
+}</code></pre></figure><p>This stops Claude's own file tools, and commands it recognises such as <code>cat .env</code>. <a href="https://code.claude.com/docs/en/permissions">The docs are clear about the gap</a>: <code>grep -r</code> in that folder, or a Python or Node script that opens the file, can still read it.</p>
+<h2>Layer 2: the sandbox</h2>
+<p>Claude Code has a sandbox for shell commands. It is off until you type <code>/sandbox</code>, and by default it can still read most of your computer, including <code>~/.ssh</code> and <code>~/.aws/credentials</code>. Close that:</p><figure class="code"><pre><code>{
+  &quot;sandbox&quot;: {
+    &quot;enabled&quot;: true,
+    &quot;filesystem&quot;: { &quot;denyRead&quot;: [&quot;~/&quot;], &quot;allowRead&quot;: [&quot;.&quot;] }
+  }
+}</code></pre></figure><p>Now commands can read your project and not the rest of your home folder. Expect to allow a few more paths for your tools. The sandbox covers shell commands, not Claude's Read tool, so keep the deny rules too. <a href="https://code.claude.com/docs/en/sandboxing">Sandbox docs</a></p>
+<h2>Layer 3: take the keys out of reach</h2>
+<p>The first two layers guard files with keys in them. The better fix is to have no such files. Keep keys in your system's keychain or a secret manager, and give each one only to the command that needs it:</p><figure class="code"><pre><code>op run -- npm run dev            # 1Password
+aws-vault exec dev -- aws s3 ls  # AWS
+ocluso                           # sets this up for gh, npm, tofu and others</code></pre></figure><p>We make <a href="index.html">Ocluso</a>, so here is what it does and doesn't do. <code>gh pr list</code> gets your GitHub token by itself, for you and for Claude. The token isn't in your shell, so <code>echo $GITHUB_TOKEN</code> prints nothing, and if a command prints the key, it is replaced by <code>[REDACTED]</code>. It is a strong seatbelt, not a wall: a program running as you that really tries can still ask the keychain.</p>
+<h2>Which layer stops what</h2>
+<div class="table-wrap"><table><thead><tr><th>What happens</th><th>Deny rules</th><th>Sandbox</th><th>No keys in files</th></tr></thead><tbody>
+<tr><td>Claude opens <code>.env</code></td><td>Stopped</td><td>Not covered</td><td>Nothing to find</td></tr>
+<tr><td>A script opens <code>.env</code></td><td>Gets through</td><td>Only if you deny the file</td><td>Nothing to find</td></tr>
+<tr><td>A command reads <code>~/.aws/credentials</code></td><td>Gets through</td><td>Stopped, with the setting above</td><td>Nothing to find</td></tr>
+<tr><td>A tool prints its own key</td><td>Gets through</td><td>Gets through</td><td>Depends on the tool you use</td></tr>
+<tr><td>You paste a key into the chat</td><td colspan="3">Nothing stops this. Don't.</td></tr>
+</tbody></table></div>
+<h2>Two habits that help most</h2>
+<ul><li><strong>Give agents their own keys</strong>, read-only and short-lived where you can. If one leaks, you cancel that one.</li><li><strong>Keep production out of reach.</strong> An agent with your production login can do whatever you can.</li></ul>
+<h2>Common questions</h2><h3>Does Claude Code send my .env file to Anthropic?</h3><p>Only if it reads it. Anything Claude reads becomes part of the conversation, and the conversation is sent to the AI provider.</p><h3>Does .gitignore or .claudeignore protect a file from Claude Code?</h3><p>No. Use deny rules under permissions. Claude Code&#x27;s docs say .claudeignore has no effect.</p>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>Read next</h2><ul><li><a href="env-files-ai-agents.html">Is your .env file safe with AI coding agents?</a></li><li><a href="find-api-keys-on-your-laptop.html">How to find API keys lying around on your laptop</a></li><li><a href="api-key-leaked.html">Your API key leaked. What to do, in order</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

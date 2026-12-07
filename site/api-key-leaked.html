@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your API key leaked. What to do, in order · Ocluso</title>
+  <meta name="description" content="A calm checklist for a leaked API key: cancel it first, check what it was used for, then clean up Git. With the pages for GitHub, AWS, OpenAI, Stripe and more.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/api-key-leaked.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Your API key leaked. What to do, in order">
+  <meta property="og:description" content="A calm checklist for a leaked API key: cancel it first, check what it was used for, then clean up Git. With the pages for GitHub, AWS, OpenAI, Stripe and more.">
+  <meta property="og:url" content="https://ocluso.example.com/api-key-leaked.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Your API key leaked. What to do, in order", "description": "A calm checklist for a leaked API key: cancel it first, check what it was used for, then clean up Git. With the pages for GitHub, AWS, OpenAI, Stripe and more.", "datePublished": "2026-12-07", "dateModified": "2026-12-07", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/api-key-leaked.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19.5 7"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="articles.html" aria-current="page">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<h1 class="doc-title">Your API key leaked. What to do, in order</h1>
+<p class="meta"><time datetime="2026-12-07">7 December 2026</time> · 2 min read</p>
+<p class="doc-lede">You pushed a key to GitHub, pasted it into a chat or ran something you shouldn't have. Do these in order. The first one matters most.</p>
+<h2>1. Cancel the key</h2>
+<p>Deleting the commit or the message doesn't help: assume someone has already copied it. If cancelling would take your app down, create the new key first, switch over, then cancel the old one straight away.</p>
+<div class="table-wrap"><table><thead><tr><th>Service</th><th>Where</th></tr></thead><tbody>
+<tr><td>GitHub</td><td><a href="https://github.com/settings/tokens">github.com/settings/tokens</a></td></tr>
+<tr><td>AWS</td><td>IAM, Users, your user, Security credentials: make the key inactive, then delete it</td></tr>
+<tr><td>OpenAI</td><td><a href="https://platform.openai.com/api-keys">platform.openai.com/api-keys</a></td></tr>
+<tr><td>Anthropic</td><td><a href="https://console.anthropic.com/settings/keys">console.anthropic.com/settings/keys</a></td></tr>
+<tr><td>Stripe</td><td><a href="https://dashboard.stripe.com/apikeys">dashboard.stripe.com/apikeys</a></td></tr>
+<tr><td>npm</td><td>npmjs.com, your profile, Access Tokens</td></tr>
+</tbody></table></div>
+<h2>2. Look at what it was used for</h2>
+<ul><li><strong>GitHub:</strong> your security log, plus new deploy keys, webhooks and Actions workflows you don't recognise.</li><li><strong>AWS:</strong> CloudTrail, in every region. Look for new users, access keys and running machines.</li><li><strong>AI providers and Stripe:</strong> usage and request logs. Set a spending limit while you're there.</li></ul>
+<h2>3. Think about what else leaked</h2>
+<p>A key rarely leaks alone. If it was in a <code>.env</code> file, so were the others in it. If a bad package or malware took it, treat every key on that computer as stolen, along with SSH keys and signed-in sessions, and <strong>make the new keys on a different device</strong>. New keys made on an infected computer are stolen too.</p>
+<h2>4. Then clean up Git, if you still need to</h2>
+<p><a href="https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository">GitHub's advice</a> is to revoke or rotate first. After that you usually don't need to rewrite history, and rewriting alone isn't enough: the commit can live on in forks, clones and cached pages.</p>
+<h2>5. Make the next one boring</h2>
+<ul><li>Use keys that expire and can do only one job.</li><li>Keep a list of which keys you have and where each is used, so you aren't searching on a bad day.</li><li>Turn on GitHub's push protection, which stops many keys before they are pushed.</li></ul>
+<p>If you use <a href="index.html">Ocluso</a>, which we make, <code>ocluso hacked</code> prints that list: every key, the most dangerous first, the page that cancels it and the folders that use it.</p>
+<h2>Common questions</h2><h3>I deleted the commit. Is my API key safe?</h3><p>No. Cancel it. The commit can still be found in forks, clones and cached pages, and bots copy new keys quickly.</p><h3>Should I tell someone?</h3><p>If it is a work key, tell your security team right away. Early is always better than late.</p>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>Read next</h2><ul><li><a href="terraform-secrets.html">Terraform secrets: where they leak and what to use instead</a></li><li><a href="share-env-file-with-team.html">How to share a .env file with your team (without Slack)</a></li><li><a href="claude-code-api-keys.html">How to use Claude Code without giving it your API keys</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

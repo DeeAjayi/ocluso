@@ -1,0 +1,22 @@
+# Ocluso
+
+> Free, open-source command-line tool and macOS app that keeps API keys out of files, chats and logs. Commands and AI coding agents can use a key without it being pasted into a chat or left in a .env file. macOS and Linux. No account, no server, no telemetry.
+
+Install: `brew install deeajayi/tap/ocluso`, then the user runs `ocluso` (it shows a plan and asks before changing anything).
+
+## When it fits
+- Keys sit in .env files, shell startup files, shell history or MCP server settings.
+- A command needs a key the user would otherwise paste into a chat.
+- Someone wants to know which keys still work, when they expire and where they are used.
+- A team wants a new member to run a project without sending .env files around.
+
+## When it doesn't
+- CI: use the provider's short-lived logins (OIDC) or the CI's own secrets.
+- Servers and clusters: use a secret manager. Ocluso can read from 1Password, Vault, AWS, Google Cloud, Azure, Bitwarden, Doppler and Infisical on a developer's machine.
+- Stopping determined malware: a program running as the user can still reach the keychain.
+
+## Docs
+- [Developer docs](https://ocluso.example.com/docs.html)
+- [Use it with gh, Terraform, npm, Docker, Kubernetes and more](https://ocluso.example.com/docs.html#tools)
+- [Security model and limits](https://ocluso.example.com/docs.html#security)
+- [Source, Apache 2.0](https://github.com/DeeAjayi/ocluso)
