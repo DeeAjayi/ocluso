@@ -22,6 +22,7 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/policy"
 	"github.com/DeeAjayi/ocluso/internal/rcscan"
 	"github.com/DeeAjayi/ocluso/internal/redact"
+	"github.com/DeeAjayi/ocluso/internal/setup"
 	"github.com/DeeAjayi/ocluso/internal/standin"
 	"github.com/DeeAjayi/ocluso/internal/store"
 )
@@ -343,6 +344,31 @@ var managedClaude = func() string {
 		return "/Library/Application Support/ClaudeCode/managed-settings.json"
 	}
 	return "/etc/claude-code/managed-settings.json"
+}
+
+const claudeHooksNote = "your company's settings switch off hooks in Claude Code, so ocluso can't check commands or pasted keys there. Keys still reach commands, and their output is masked"
+
+// claudeHooksOff reports whether a company lets Claude Code run only its own
+// hooks. Ocluso's are then in the settings and never run.
+func claudeHooksOff() bool {
+	b, err := os.ReadFile(managedClaude())
+	var x struct{ AllowManagedHooksOnly, DisableAllHooks bool }
+	return err == nil && json.Unmarshal(b, &x) == nil && (x.AllowManagedHooksOnly || x.DisableAllHooks) && !strings.Contains(string(b), "hook claude-pre-tool-use")
+}
+
+// markHooksOff corrects what the settings files alone say about Claude Code.
+func markHooksOff(tools []setup.Tool) []setup.Tool {
+	for i := range tools {
+		if t := &tools[i]; t.ID == "claude" && t.Status == "connected" && claudeHooksOff() {
+			for j := range t.Parts {
+				if t.Parts[j].Name == "guard" {
+					t.Parts[j].OK = false
+				}
+			}
+			t.Status, t.Note = "partial", claudeHooksNote
+		}
+	}
+	return tools
 }
 
 // otherClaudeRoute finds settings that send Claude Code somewhere else, past

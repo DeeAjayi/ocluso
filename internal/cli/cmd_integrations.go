@@ -259,7 +259,7 @@ func (a *App) cmdIntegrations(in []string) error {
 	if err != nil {
 		return err
 	}
-	tools := setup.Tools(o)
+	tools := markHooksOff(setup.Tools(o))
 	servers := a.mcpServers(f)
 	if a.Agent { // a project's file can name a server anything, and this goes into an agent's context
 		for i := range servers {

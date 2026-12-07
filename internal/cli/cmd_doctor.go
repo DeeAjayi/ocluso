@@ -729,6 +729,9 @@ func (d *doctor) setup() {
 		}
 		d.ok(id, title, detail)
 	}
+	if contains(on, "claude") && claudeHooksOff() {
+		d.warn("claude-hooks", "Claude Code", claudeHooksNote, "ask the people who manage this machine to allow ocluso's hooks")
+	}
 }
 
 // --- leftovers ---------------------------------------------------------------

@@ -413,7 +413,7 @@ func (a *App) reportSummary(f *store.File, asJSON bool) error {
 		return err
 	}
 	agents, guarded := 0, 0
-	for _, t := range setup.Tools(o) {
+	for _, t := range markHooksOff(setup.Tools(o)) {
 		guard, has := false, false // Claude Desktop has no shell to guard
 		for _, p := range t.Parts {
 			if p.Name == "guard" {

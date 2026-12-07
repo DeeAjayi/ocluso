@@ -33,7 +33,7 @@ import (
 )
 
 // Version is set at build time.
-var Version = "0.4.0"
+var Version = "0.4.1"
 
 // App holds process-wide state; tests construct it directly.
 type App struct {
@@ -69,6 +69,9 @@ func NewApp() *App {
 func quietTransport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.ForceAttemptHTTP2 = false
+	// The copied settings offer HTTP/2. A server that takes it up gets HTTP/1
+	// from us, and hangs up.
+	t.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}}
 	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
 	return t
 }

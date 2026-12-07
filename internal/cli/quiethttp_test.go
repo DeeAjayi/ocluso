@@ -15,8 +15,8 @@ func TestChecksDoNotUseHTTP2(t *testing.T) {
 	s.StartTLS()
 	defer s.Close()
 	c := NewApp().HTTP
-	c.Transport.(*http.Transport).TLSClientConfig = s.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
-	c.Transport.(*http.Transport).TLSClientConfig.NextProtos = nil
+	// Only the test server's certificate: the rest must be what users get.
+	c.Transport.(*http.Transport).TLSClientConfig.RootCAs = s.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	r, err := c.Get(s.URL)
 	if err != nil {
 		t.Fatal(err)
