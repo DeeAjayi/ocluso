@@ -53,8 +53,8 @@
   </div>
   <div class="stage">
     <svg class="sun" viewBox="3 3 26 26" aria-hidden="true"><defs><linearGradient id="g1" x1="0" y1="3" x2="0" y2="29" gradientUnits="userSpaceOnUse"><stop stop-color="#fff3c4"/><stop offset=".45" stop-color="#ffc25e"/><stop offset="1" stop-color="#ff6f6f"/></linearGradient></defs><g fill="url(#g1)"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3z"/><path d="M3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16z"/><path d="M6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z"/></g></svg>
-    <img class="shot a" src="app-main.png?v=dev" width="1640" height="1050" alt="The Ocluso app: GITHUB_TOKEN runs out in 9 days, with a Replace button; six other keys work">
-    <img class="shot b" src="app-menu.png?v=dev" width="660" height="824" alt="Ocluso in the menu bar: seven keys, one of them expiring in 9 days">
+    <img class="shot win a" src="app-main.webp?v=dev" width="1840" height="1178" alt="The Ocluso app, Home page. STRIPE_KEY runs out in 3 days, with a Replace button. Two more cards: 6 keys in plain text, and 3 agents that aren't connected. On the right, what each agent did in the last 24 hours.">
+    <img class="shot menu b" src="app-menu.webp?v=dev" width="660" height="904" alt="Ocluso in the menu bar: STRIPE_KEY runs out in 3 days, with Replace and Open, above four keys that work">
   </div>
 </section>
 
@@ -172,9 +172,9 @@ OPENAI_API_KEY   <span class="bad">SEEN by Claude Code in 1 conversation,
 </section>
 
 <section id="features"><div class="wrap scenes">
-  <div class="scene s1"><h2>Which ones still work?</h2><p>Ocluso asks 45 providers, so you don't find out from a failed deploy.</p><img class="shot" src="app-menu-light.png?v=dev" width="660" height="824" loading="lazy" alt="Menu bar list of keys with a green tick or a warning"></div>
-  <div class="scene s2" id="agents"><h2>What did my AI agent do with it?</h2><p>Agents can use your keys through the commands they run. Every use is logged, and asking for the key itself is blocked. <a href="docs.html#security">How it works</a></p><img class="shot" src="app-activity.png?v=dev" width="1640" height="1050" loading="lazy" alt="Activity list showing what each agent ran"></div>
-  <div class="scene s3"><h2>What runs out next?</h2><p>Real expiry dates where there are any, reminders where there aren't. Replacing a key takes four guided steps.</p><img class="shot" src="app-replace.png?v=dev" width="1080" height="862" loading="lazy" alt="Replacing a key in four steps: make a new one at GitHub, paste it, Ocluso checks it, revoke the old one"></div>
+  <div class="scene s1"><h2>Which ones still work?</h2><p>Ocluso asks 45 providers, so you don't find out from a failed deploy.</p><img class="shot menu" src="app-menu-light.webp?v=dev" width="660" height="904" loading="lazy" alt="Menu bar list of keys: one runs out in 3 days, the others were checked 45 minutes ago and work"></div>
+  <div class="scene s2" id="agents"><h2>What did my AI agent do with it?</h2><p>Agents can use your keys through the commands they run. Every use is logged, and asking for the key itself is blocked. <a href="docs.html#security">How it works</a></p><img class="shot win" src="app-agents.webp?v=dev" width="1840" height="1178" loading="lazy" alt="The Agents page: Claude Code ran 11 commands with keys in two sessions and was stopped twice when it tried to copy a key"></div>
+  <div class="scene s3"><h2>What runs out next?</h2><p>Real expiry dates where there are any, reminders where there aren't. Replacing a key takes four guided steps.</p><img class="shot sheet" src="app-replace.webp?v=dev" width="1080" height="828" loading="lazy" alt="Replacing a key in four steps: make a new one at Stripe, paste it, Ocluso checks it, revoke the old one"></div>
   <div class="scene s4"><h2>Has an agent already seen it?</h2><p>Ocluso searches the conversations agents save on your machine.</p><pre><span class="dim">$</span> ocluso seen
 
 GITHUB_TOKEN    <span class="good">not found</span>

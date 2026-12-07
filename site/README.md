@@ -14,6 +14,7 @@ site/
 ├── docs.js         # optional: docs sidebar highlighting (page works without it)
 ├── favicon.svg
 ├── og.png          # 1200×630 social image (og.svg is its source)
+├── app-*.webp      # pictures of the Mac app, with the windows' own round corners (made-up keys)
 ├── 404.html
 ├── robots.txt
 ├── deploy.sh       # S3 sync + optional CloudFront invalidation (not uploaded)
@@ -57,7 +58,7 @@ python3 -m http.server -d site 8080   # http://localhost:8080
 
 | Files | Cache-Control | Content-Type |
 |---|---|---|
-| `*.css *.js *.svg *.png` | `public, max-age=31536000, immutable` | inferred from extension |
+| `*.css *.js *.svg *.png *.webp` | `public, max-age=31536000, immutable` | inferred from extension |
 | `*.html` | `public, max-age=0, must-revalidate` | `text/html; charset=utf-8` |
 | `*.txt` | `public, max-age=3600` | `text/plain; charset=utf-8` |
 
