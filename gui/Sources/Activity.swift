@@ -24,6 +24,11 @@ struct ActivityFilters: View {
                     }
                 }
                 .padding(.horizontal, 10)
+                if let l = store.logTo, l.on {
+                    title("Also sent to \(Outside.shorten(l.host, 40))")
+                    Text(l.text + " See exactly what: ocluso log --to --preview").font(.system(size: 12)).foregroundStyle(Theme.soft)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.horizontal, 10)
+                }
             }
             .padding(.horizontal, 10).padding(.bottom, 14)
         }

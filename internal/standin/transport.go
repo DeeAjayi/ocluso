@@ -20,6 +20,31 @@ var testUpstream func() (addr string, roots *x509.CertPool)
 // testProxyOff ignores HTTPS_PROXY in tests that set it for the child.
 var testProxyOff bool
 
+// Transport returns the connection settings of the listener, for others that
+// send something confidential: verified TLS that no variable can weaken, the
+// user's proxy, no HTTP/2.
+func Transport(ca []byte) (*http.Transport, error) { return transport(ca) }
+
+// DialTLS connects to host:port in the same way, without a proxy.
+func DialTLS(ctx context.Context, addr string, ca []byte) (*tls.Conn, error) {
+	tr, err := transport(ca)
+	if err != nil {
+		return nil, err
+	}
+	c, err := tr.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	cfg := tr.TLSClientConfig.Clone()
+	cfg.ServerName, _, _ = net.SplitHostPort(addr)
+	t := tls.Client(c, cfg)
+	if err := t.HandshakeContext(ctx); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return t, nil
+}
+
 // transport trusts the system's certificates and those in ca.
 func transport(ca []byte) (*http.Transport, error) {
 	roots, err := systemRoots()

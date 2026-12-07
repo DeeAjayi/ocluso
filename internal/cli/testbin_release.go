@@ -3,3 +3,5 @@
 package cli
 
 func testBin() string { return "" }
+
+func testEnv(string) bool { return false }

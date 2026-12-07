@@ -33,7 +33,7 @@ import (
 )
 
 // Version is set at build time.
-var Version = "0.4.1"
+var Version = "0.5.0"
 
 // App holds process-wide state; tests construct it directly.
 type App struct {
@@ -60,6 +60,7 @@ func NewApp() *App {
 	a.Agent, a.AgentName, a.parent = agent.DetectAll()
 	a.byParent = a.Agent && !marked
 	audit.SetPath(filepath.Join(config.Dir(), "audit.log"))
+	audit.Ship = ship
 	return a
 }
 

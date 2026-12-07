@@ -2,7 +2,15 @@
 
 package cli
 
-import "os"
+import (
+	"os"
+	"strings"
+)
 
 // testBin lets the tests pretend ocluso is installed elsewhere.
 func testBin() string { return os.Getenv("OCLUSO_BIN") }
+
+// testEnv says which variables the sender of the log gets besides its own.
+func testEnv(k string) bool {
+	return strings.HasPrefix(k, "OCLUSO_TEST_") || k == "OCLUSO_KEYRING" || k == "OCLUSO_SERVICE" || k == "OCLUSO_NO_SYSLOG"
+}

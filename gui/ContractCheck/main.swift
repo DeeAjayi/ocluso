@@ -16,6 +16,7 @@ do {
         case "sources": print("decoded sources:", try d.decode(SourcesResponse.self, from: data).sources.count)
         case "doctor": print("decoded doctor:", try d.decode(DoctorResponse.self, from: data).checks.count, "checks")
         case "start": print("decoded start:", try d.decode(StartPlan.self, from: data).keys.count, "keys")
+        case "log-to": print("decoded log --to:", try d.decode(LogToResponse.self, from: data).on)
         case "policy": print("decoded policy:", try d.decode(PolicyResponse.self, from: data).status)
         case "detect": _ = try d.decode(DetectResponse.self, from: data); print("decoded detect")
         default: print("unknown report \(args[1])"); exit(2)

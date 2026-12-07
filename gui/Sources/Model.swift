@@ -648,6 +648,8 @@ final class TokenStore: ObservableObject {
         return r.timedOut ? before : r.json(T.self)
     }
 
+    /// Where activity is sent, if anywhere. The Activity page always says so.
+    @Published private(set) var logTo: LogToResponse?
     private var reporting = false
     private var reportedAt = Date.distantPast
     /// Loads what newer CLIs can tell: where keys are used, what is connected,
@@ -661,6 +663,7 @@ final class TokenStore: ObservableObject {
         async let i: IntegrationsResponse? = Self.report(["integrations", "--json"], before: integrations)
         async let d: DoctorResponse? = Self.report(["doctor", "--json"], before: doctor)
         async let s: SourcesResponse? = Self.report(["sources", "--json"])
+        async let l: LogToResponse? = Self.report(["log", "--to", "--json"], before: logTo)
         async let h = CLI.run(["help"], timeout: 20)
         let help = await h
         let convert = help.timedOut ? canConvert : help.stdout.range(of: #"(?m)^ *(ocluso )?convert\b"#, options: .regularExpression) != nil
@@ -670,6 +673,8 @@ final class TokenStore: ObservableObject {
         if newIntegrations != integrations { integrations = newIntegrations }
         if newDoctor != doctor { doctor = newDoctor }
         sources = newSources?.sources ?? []
+        let newLogTo = await l
+        if newLogTo != logTo { logTo = newLogTo }
         await CLI.loadVersions()
         // Look for plain keys in the folders used most recently.
         let here = knownFolders.filter { f in f.keys.contains { $0.place.exists != false } }.map(\.folder)

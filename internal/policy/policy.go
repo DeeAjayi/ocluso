@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+
+	"github.com/DeeAjayi/ocluso/internal/shiplog"
 )
 
 // Policy is the file. Every rule only takes something away.
@@ -36,6 +38,13 @@ type Policy struct {
 	ForbidNoMask bool     `json:"forbid_no_mask,omitempty"`
 	// Extra root certificates for the company's gateway.
 	CAFile string `json:"ca_file,omitempty"`
+	// Where activity is sent (https:// or syslog+tls://), how much of it
+	// (names or full), and the receiver's write-only token.
+	LogTo    string `json:"log_to,omitempty"`
+	LogLevel string `json:"log_level,omitempty"`
+	LogToken string `json:"log_token,omitempty"`
+	// When entries were given up unsent: warn, or block (no key is used).
+	LogRequired string `json:"log_required,omitempty"`
 }
 
 // Path is where the file belongs.
@@ -121,6 +130,23 @@ func (x *Policy) check() error {
 		if v, err := url.Parse(u); err != nil || v.Scheme != "https" || v.Hostname() == "" || v.User != nil || v.RawQuery != "" || v.Fragment != "" {
 			return errors.New(`"allowed_upstreams" must hold https addresses`)
 		}
+	}
+	if x.LogTo != "" {
+		if _, err := shiplog.ParseDest(x.LogTo); err != nil { // the same rules as where it is used
+			return fmt.Errorf(`"log_to": %w`, err)
+		}
+	}
+	if x.LogTo == "" && x.LogLevel+x.LogToken+x.LogRequired != "" {
+		return errors.New(`"log_level", "log_token" and "log_required" need "log_to"`)
+	}
+	if x.LogLevel != "" && x.LogLevel != "names" && x.LogLevel != "full" {
+		return errors.New(`"log_level" must be names or full`)
+	}
+	if x.LogRequired != "" && x.LogRequired != "warn" && x.LogRequired != "block" {
+		return errors.New(`"log_required" must be warn or block`)
+	}
+	if strings.ContainsFunc(x.LogToken, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return errors.New(`"log_token" has a character that is not allowed`)
 	}
 	if x.CAFile != "" && !filepath.IsAbs(x.CAFile) {
 		return errors.New(`"ca_file" must be a full path`)

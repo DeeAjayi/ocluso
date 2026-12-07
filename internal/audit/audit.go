@@ -11,6 +11,7 @@ package audit
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -129,8 +130,14 @@ func Log(e Entry, secrets ...redact.Secret) {
 		f.Write(b)
 		f.Close()
 	}
+	if Ship != nil {
+		Ship(e)
+	}
 	mirror(e, b)
 }
+
+// Ship, if set, gets every entry after it was written. It must be quick.
+var Ship func(Entry)
 
 // mirror sends the line to the system log. macOS no longer shows what Go's
 // syslog package sends (seen on macOS 26), so the system's own tool does it
@@ -159,6 +166,9 @@ func mirror(e Entry, b []byte) {
 	})
 }
 
+// TestsOptOut keeps the tests away from the real system log.
+func TestsOptOut() bool { return optOutAlways && os.Getenv("OCLUSO_NO_SYSLOG") != "" }
+
 // mirrorWait is how long a command waits for the system log at most. It takes
 // a few milliseconds, unless the computer is in trouble.
 const mirrorWait = 150 * time.Millisecond
@@ -182,11 +192,13 @@ func mark() string {
 // System reads the lines of the system log's copy since t. They can't be
 // changed or removed without administrator rights, only added to.
 func System(t time.Time) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
 	var c *exec.Cmd
 	if runtime.GOOS == "darwin" {
-		c = exec.Command("/usr/bin/log", "show", "--start", t.Local().Format("2006-01-02 15:04:05"), "--style", "ndjson", "--predicate", `process == "logger" AND eventMessage BEGINSWITH "`+mark()+`"`)
+		c = exec.CommandContext(ctx, "/usr/bin/log", "show", "--start", t.Local().Format("2006-01-02 15:04:05"), "--style", "ndjson", "--predicate", `process == "logger" AND eventMessage BEGINSWITH "`+mark()+`"`)
 	} else {
-		c = exec.Command("journalctl", "--since", t.Local().Format("2006-01-02 15:04:05"), "-t", "ocluso", "-o", "json", "--no-pager")
+		c = exec.CommandContext(ctx, "journalctl", "--since", t.Local().Format("2006-01-02 15:04:05"), "-t", "ocluso", "-o", "json", "--no-pager")
 	}
 	out, err := c.Output()
 	if err != nil {

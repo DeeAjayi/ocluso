@@ -237,6 +237,17 @@ func (t *Token) LastRotated() time.Time {
 	return t.CreatedAt
 }
 
+// LogTo is where the activity log is sent, besides staying here.
+type LogTo struct {
+	URL    string `json:"url"`
+	Level  string `json:"level"` // names | full
+	CAFile string `json:"ca_file,omitempty"`
+	CASum  string `json:"ca_sum,omitempty"`
+	// Where the receiver's token is kept. The sender has no variables to go by.
+	Store   string `json:"store,omitempty"`
+	Service string `json:"service,omitempty"`
+}
+
 // Settings are global preferences.
 type Settings struct {
 	WarnDays   int      `json:"warn_days,omitempty"`   // default 14
@@ -255,6 +266,7 @@ type Settings struct {
 	Repos    map[string]map[string]string `json:"repos,omitempty"`
 	MCP      []MCPLaunch                  `json:"mcp,omitempty"`       // servers `mcp-run` may start
 	PrintKey string                       `json:"print_key,omitempty"` // random key for the fingerprints of replaced values
+	LogTo    *LogTo                       `json:"log_to,omitempty"`
 	// CommitHooks: git hooks that run `ocluso commit-check` -> the folder they belong to.
 	CommitHooks map[string]string `json:"commit_hooks,omitempty"`
 }

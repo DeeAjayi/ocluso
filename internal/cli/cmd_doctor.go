@@ -97,6 +97,7 @@ func (a *App) cmdDoctor(in []string) error {
 		d.variables()
 		d.tokenward()
 	}
+	d.logTo()
 	d.copies()
 	d.approvals()
 	d.policy()

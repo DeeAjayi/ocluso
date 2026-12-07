@@ -697,6 +697,15 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
 <pre><code><span class="p">$ </span>log show --last 1d --predicate 'eventMessage CONTAINS "ocluso audit"'
 <span class="p">$ </span>ocluso log --verify     <span class="cm"># was anything removed or changed?</span></code></pre>
     </figure>
+    <h3 id="log-to">Send a copy somewhere else</h3>
+    <p>New in 0.5. To keep a copy where this machine can't change it, send the log to your own collector. It is off unless you, or your company's policy, turn it on.</p>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso log --to --preview                        <span class="cm"># exactly what would be sent</span>
+<span class="p">$ </span>ocluso log --to https://logs.example.com/ocluso  <span class="cm"># or syslog+tls://logs.example.com:6514</span>
+<span class="p">$ </span>ocluso log --to                                  <span class="cm"># where it goes and what is waiting</span>
+<span class="p">$ </span>ocluso log --to off</code></pre>
+    </figure>
+    <p>Only the time, the key's name, who used it and the result are sent, never a key. <code>--level full</code> adds the program's name and the folder, not what was typed after it. Entries wait on this machine while the receiver is down. Each one is numbered, so the receiver can see when one is missing. <a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/LOGS.md">An example receiver and the details</a>.</p>
     <div class="note">
       <p>The log is evidence, not proof. It records what went through ocluso on this machine. A process running as you could edit the file, and a direct keychain read that slips past the guard will not appear in it.</p>
     </div>

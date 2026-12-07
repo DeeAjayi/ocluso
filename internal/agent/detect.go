@@ -45,3 +45,23 @@ func DetectEnv(getenv func(string) string) (bool, string) {
 	}
 	return false, ""
 }
+
+// Known reports whether name is one ocluso gives an agent itself. Others can
+// be any text: a variable, or what an MCP client calls itself.
+func Known(name string) bool {
+	switch name { // connected by `ocluso setup`, and an MCP client that gives no name
+	case "claude-desktop", "windsurf", "devin", "vscode", "copilot", "mcp-client":
+		return true
+	}
+	for _, m := range Markers {
+		if m.Agent != "" && m.Agent == name {
+			return true
+		}
+	}
+	for _, a := range cliAgents {
+		if a == name {
+			return true
+		}
+	}
+	return false
+}

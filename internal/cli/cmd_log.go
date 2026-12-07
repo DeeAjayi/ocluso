@@ -14,9 +14,18 @@ import (
 // cmdLog shows the audit trail: who used which token, when, for what.
 func (a *App) cmdLog(in []string) error {
 	p, err := parse(in, []spec{{"since", "", kString}, {"token", "t", kString}, {"agents", "", kBool},
-		{"event", "", kString}, {"limit", "n", kString}, {"json", "", kBool}, {"follow", "f", kBool}, {"verify", "", kBool}}, false)
+		{"event", "", kString}, {"limit", "n", kString}, {"json", "", kBool}, {"follow", "f", kBool}, {"verify", "", kBool},
+		{"to", "", kOpt}, {"level", "", kString}, {"preview", "", kBool}, {"send", "", kBool}, {"stdin", "", kBool}, {"ca-file", "", kString}, {"yes", "y", kBool}}, false)
 	if err != nil {
 		return err
+	}
+	if p.has("to") {
+		return a.cmdLogTo(p)
+	}
+	for _, o := range []string{"level", "preview", "send", "stdin", "ca-file", "yes"} {
+		if p.has(o) {
+			return usagef("--%s only goes with --to", o)
+		}
 	}
 	if p.has("verify") {
 		return a.verifyLog(p)

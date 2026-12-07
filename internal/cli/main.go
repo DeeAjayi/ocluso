@@ -26,6 +26,9 @@ func (a *App) Run(argv []string) int {
 	cmd, rest := argv[0], argv[1:]
 	var err error
 	code := -1
+	if cmd != "_ship" && cmd != "help" {
+		tickSender()
+	}
 	// Help and colour are the same for every command, and help never runs it.
 	c := findCommand(cmd)
 	if c != nil {
@@ -82,6 +85,8 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdDetect(rest)
 	case "_audit-copy":
 		err = a.cmdAuditCopy(rest)
+	case "_ship":
+		err = a.cmdShip()
 	case "_clipclear":
 		err = a.cmdClipClear(rest)
 	case "login":

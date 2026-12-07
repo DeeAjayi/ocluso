@@ -13,6 +13,7 @@ unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR CODEX_HOME KUBECONFIG ZDOTDIR HISTFILE
 "$TW" list --json | "$T/contract"
 "$TW" log --json -n 500 | "$T/contract" log
 for r in where integrations sources policy; do "$TW" $r --json | "$T/contract" $r; done
+"$TW" log --to --json | "$T/contract" log-to
 "$TW" doctor --json | "$T/contract" doctor # exits 1 or 2 when it finds something
 if "$TW" start --dry-run --json >"$T/start" 2>/dev/null; then "$T/contract" start <"$T/start"; else echo "skipped start: it is not for AI agents"; fi
 "$TW" _detect </dev/null | "$T/contract" detect

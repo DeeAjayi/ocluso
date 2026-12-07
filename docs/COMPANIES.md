@@ -57,7 +57,11 @@ A file that only root can write sets rules the user can't switch off in Ocluso:
 | `outgoing` | Keys found in requests: `redact` or `block` |
 | `no_agents` | Key names AI agents may not use |
 | `forbid_no_mask` | No unmasked output |
-| `ca_file` | Extra root certificates for your gateway, in a file only root can write |
+| `ca_file` | Extra root certificates for your gateway and log receiver, in a file only root can write |
+| `log_to` | Send activity there: `https://…` or `syslog+tls://host:6514`. From ocluso 0.5; older versions refuse a policy with it, so update first. See [LOGS.md](LOGS.md) |
+| `log_level` | `names` (time, key name, who, result) or `full` (also the program's name and the folder, not its arguments) |
+| `log_token` | The receiver's token. Everybody on the laptop can read this file, so it must only allow adding lines |
+| `log_required` | If lines were lost because the queue was full, or the queue can't be used: `warn` says so in `ocluso policy`, `block` stops ocluso from using keys until that is solved |
 
 All rules are optional. Send the file with your device management, owned by root, mode 644. Every
 folder above it must belong to root too and be closed to others, or the file is ignored. `ocluso policy` shows

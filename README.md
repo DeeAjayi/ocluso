@@ -666,6 +666,28 @@ the system log (macOS unified log / syslog), where it is harder to quietly rewri
 entries that were removed or changed. Before 0.4 the mirror didn't show up on recent macOS. Agents are blocked from editing or deleting
 the log file. The desktop app shows the same trail under **Activity**, and on each key's page.
 
+### Send the log to a place this machine can't change
+
+Off unless you, or your company's policy, turn it on:
+
+```bash
+ocluso log --to --preview                              # exactly what would be sent
+ocluso log --to https://logs.example.com/ocluso        # or syslog+tls://logs.example.com:6514
+ocluso log --to                                        # where it goes, last success, what is waiting
+ocluso log --to off
+```
+
+By default only the time, the key's name, who used it and the result are sent. `--level full` adds the
+program's name, the folder and how long it took. What follows the program's name is never sent, because somebody may have typed a
+key there. Commands don't wait for it: a small process
+sends the entries, tries again later if the receiver is down, and ends when it is done.
+
+Each line has a random device id and the next number, so the receiver sees what is missing or came
+twice. A daily sign of life says how many lines were lost, or removed from the local log. It is sent when
+you use ocluso, so a laptop that is off is silent too. With syslog there are no receipts, so a line can get
+lost when a connection breaks. [docs/LOGS.md](docs/LOGS.md) has an example receiver and settings for Vector
+and Datadog.
+
 ### Providers and checks
 
 | Provider | Check | Expiry |

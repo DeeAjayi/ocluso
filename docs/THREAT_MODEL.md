@@ -118,6 +118,10 @@ Other limits:
   certificates (`SSL_CERT_FILE` is ignored). Another process running as you can read the
   stand-in from the program's environment and use it while the command runs. The key itself is
   in ocluso's memory, which a debugger running as you can read.
+- **Sending the log away (`log --to`) protects what has arrived, not what comes next.** A program running as
+  you can stop ocluso, delete the queue, set it back or add false lines. Lines deleted after they got their number leave a gap, and a
+  stopped sender is silent, so somebody has to look at the receiving end. A laptop that never sends can't be
+  told from one that is switched off.
 - **The search for keys in requests is a safety net.** It finds stored keys as text, in JSON and in
   base64, and well-known formats. A program that wants to send a key out can change its form or send it
   elsewhere.

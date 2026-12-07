@@ -409,12 +409,13 @@ func otherClaudeRoute(argv []string) error {
 	return nil
 }
 
-// policyBroken stops every use of a key while the company's rules can't be read.
+// policyBroken stops every use of a key while the company's rules can't be
+// read, or while activity that must be sent is lost.
 func policyBroken() error {
 	if _, st := policy.Current(); st.Err != nil {
 		return fmt.Errorf("no key was used, because your company's policy file can't be read: %w. See: ocluso policy", st.Err)
 	}
-	return nil
+	return logRequired()
 }
 
 // copyRefused says why the company's policy keeps t off the clipboard.
@@ -422,6 +423,9 @@ func copyRefused(t *store.Token, value string) error {
 	pol, st := policy.Current()
 	if st.Err != nil {
 		return fmt.Errorf("your company's policy file can't be read: %w. See: ocluso policy", st.Err)
+	}
+	if err := logRequired(); err != nil {
+		return err
 	}
 	if policyNeeds(t, value) {
 		return fmt.Errorf("%s may only be used through a stand-in%s", t.Name, pol.Ask())
@@ -445,6 +449,9 @@ func (a *App) cmdPolicy(in []string) error {
 		status = "active"
 	}
 	if p.has("json") {
+		if pol.LogToken != "" {
+			pol.LogToken = "(set)"
+		}
 		f, err := a.load()
 		if err != nil {
 			return err
@@ -481,6 +488,13 @@ func (a *App) cmdPolicy(in []string) error {
 	rule(len(pol.NoAgents) > 0, "AI agents may not use: %s", join(pol.NoAgents))
 	rule(pol.ForbidNoMask, "--no-mask is not allowed")
 	rule(pol.CAFile != "", "extra certificates: %s", printable(pol.CAFile))
+	if pol.LogTo != "" {
+		rule(true, "your activity is sent to %s (%s; see it: ocluso log --to --preview)", printable(pol.LogTo), firstNonEmpty(pol.LogLevel, "names"))
+		rule(pol.LogRequired == "block", "no key is used while activity is lost unsent")
+		if why := logProblem(); why != "" && pol.LogRequired != "" {
+			a.printf("\nNow: %s.\n", why)
+		}
+	}
 	if pol.Contact != "" {
 		a.printf("Questions: %s\n", printable(pol.Contact))
 	}

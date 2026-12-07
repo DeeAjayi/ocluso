@@ -287,3 +287,25 @@ func TestAddressIsNeeded(t *testing.T) {
 		t.Errorf("a backup of tokens.json: %s", text(f))
 	}
 }
+
+// An ocluso 0.3 that is still running must not switch off sending the log.
+func TestOldVersionKeepsLogTo(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "tokens.json")
+	f := sample()
+	f.Settings.LogTo = &LogTo{URL: "https://logs.example.com/in", Level: "full"}
+	if err := Save(p, f); err != nil {
+		t.Fatal(err)
+	}
+	oldSave(t, p, nil)
+	f, err := Load(p)
+	if err != nil || f.Settings.LogTo == nil || f.Settings.LogTo.Level != "full" {
+		t.Fatalf("lost: %+v %v", f.Settings.LogTo, err)
+	}
+	f.Settings.LogTo = nil
+	if err := Save(p, f); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = Load(p); err != nil || f.Settings.LogTo != nil {
+		t.Fatalf("off must stay off: %+v %v", f.Settings.LogTo, err)
+	}
+}
