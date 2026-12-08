@@ -98,6 +98,13 @@ esac
 
 func newSandbox(t *testing.T) *sandbox {
 	root := t.TempDir()
+	// The log sender outlives the command that started it, and may still write
+	// here while the folder is being removed.
+	t.Cleanup(func() {
+		for end := time.Now().Add(10 * time.Second); os.RemoveAll(root) != nil && time.Now().Before(end); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	if r, err := filepath.EvalSymlinks(root); err == nil {
 		root = r
 	}
