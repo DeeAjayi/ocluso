@@ -305,7 +305,7 @@ var commands = []*command{
 	{name: "version", aliases: []string{"--version", "-V"}, group: gStart, short: "which ocluso this is", usage: []string{"version"},
 		ex: [][2]string{{"Show it", "ocluso version"}, {"All copies on your PATH", "which -a ocluso"}}},
 	// Started by other programs; their arguments are never looked at.
-	{name: "shim-exec", takes: "raw"}, {name: "mcp-run", takes: "raw"}, {name: "hook", takes: "raw"}, {name: "kube-login", takes: "raw"},
+	{name: "shim-exec", takes: "raw"}, {name: "mcp-run", takes: "raw"}, {name: "hook", takes: "raw"}, {name: "kube-login", takes: "raw"}, {name: "broker", takes: "raw"},
 }
 
 var exitCodes = `0   fine

@@ -147,6 +147,8 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdHome()
 	case "hacked":
 		err = a.cmdHacked(rest)
+	case "broker":
+		err = a.cmdBroker(rest)
 	case "report":
 		err = a.cmdReport(rest)
 	case "start":
