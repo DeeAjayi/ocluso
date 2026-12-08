@@ -306,6 +306,7 @@ func (d *doctor) keychain() {
 		d.fail("values", n, "it has no stored value", "ocluso rotate "+n+"   (or, if you no longer need it: ocluso rm "+n+")")
 	}
 	d.touchID(locked)
+	d.keyFiles()
 	for _, m := range sortedStores(managed) {
 		src := sources.ByID(m)
 		if src == nil {
@@ -321,6 +322,31 @@ func (d *doctor) keychain() {
 		}
 	}
 }
+
+// keyFiles looks at what belongs to key files: their boxes, and ssh's settings.
+func (d *doctor) keyFiles() {
+	ssh := 0
+	for _, t := range d.f.Tokens {
+		if t.KeyFile == nil {
+			continue
+		}
+		if t.SSH() {
+			ssh++
+		}
+		if _, err := os.Stat(boxPath(t.KeyFile.Box)); err != nil {
+			d.fail("key-files", t.Name, "its file is missing from "+tilde(filepath.Dir(boxPath("x"))), "get it from a backup of that folder, or a new key")
+		}
+	}
+	if ssh > 0 && !sshOn() {
+		d.fail("ssh", "SSH", "ssh doesn't ask ocluso, so it can't use "+plural(ssh, "key")+" that ocluso holds", "ocluso ssh on")
+	} else if b, _ := os.ReadFile(sshConfig()); ssh > 0 && !strings.Contains(string(b), currentLines()) {
+		d.warn("ssh", "SSH", "ocluso's lines in ~/.ssh/config are out of date, so ssh may not find its keys", "ocluso ssh on")
+	} else if ssh > 0 {
+		d.ok("ssh", "SSH", plural(ssh, "key")+" in ocluso")
+	}
+}
+
+func currentLines() string { l, _ := sshLines(); return l }
 
 // touchID looks at the keys behind Touch ID without asking for any.
 func (d *doctor) touchID(names []string) {

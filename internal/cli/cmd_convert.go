@@ -170,7 +170,7 @@ func (a *App) planConvert(o convertOptions) (*convertPlan, error) {
 				}
 			case emptyKey:
 				ch.Action, ch.Reason = "add", "no value yet"
-				if t := findToken(f, e.Var); t != nil && t.AWSProfile == "" && t.Kube == nil && t.Repo == "" {
+				if t := findToken(f, e.Var); t != nil && t.AWSProfile == "" && t.Kube == nil && t.KeyFile == nil && t.Repo == "" {
 					ch.Action, ch.Token, ch.Grant = "reuse", t.Name, true
 					ch.Reason = "your stored key of that name; this folder's code gets it"
 					if o.careful && !contains(o.only, e.Var) {
@@ -458,7 +458,7 @@ func (a *App) newConvertStore(f *store.File, all bool) (*convertStore, error) {
 	s := &convertStore{a: a, kr: kr, names: map[string]string{}, planned: map[string]bool{}}
 	for _, t := range f.Tokens {
 		where := kr.StoreName(t.Name)
-		if t.AWSProfile != "" || t.Kube != nil || where != keyring.PlatformDefault() && !(all && where == keyring.OnePasswordName) {
+		if t.AWSProfile != "" || t.Kube != nil || t.KeyFile != nil || where != keyring.PlatformDefault() && !(all && where == keyring.OnePasswordName) {
 			continue
 		}
 		// A key you made off-limits to agents is reused first: another copy

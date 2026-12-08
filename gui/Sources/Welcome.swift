@@ -47,7 +47,7 @@ extension TokenStore {
 /// What Ocluso can't do, in the places where people decide to rely on it.
 struct Seatbelt: View {
     static let text = "A seatbelt, not a wall: a program running as you that really tries can still reach the keychain."
-    var body: some View { Text(Self.text).font(.system(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
+    var body: some View { Text(Self.text).font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
 }
 
 /// First-time setup on one screen: what was found, and one button that does it all.
@@ -61,11 +61,11 @@ struct StartGuide: View {
         VStack(alignment: .leading, spacing: 14) {
             if let p = plan {
                 if p.isEmpty, close == nil {
-                    Text("Your tools are connected. Paste your first key to begin.").font(.system(size: 14))
+                    Text("Your tools are connected. Paste your first key to begin.").font(.ui(size: 14))
                     TokenForm(mode: .add, embedded: true)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
+                        .clipShape(Theme.shape).overlay(Theme.shape.strokeBorder(Theme.line))
                 } else if p.isEmpty {
-                    Text("Everything is set up already.").font(.system(size: 14))
+                    Text("Everything is set up already.").font(.ui(size: 14))
                 } else {
                     found(p)
                 }
@@ -84,9 +84,9 @@ struct StartGuide: View {
                 if let close { Button(plan?.isEmpty == true ? "Done" : "Cancel", action: close).buttonStyle(MainButton(strong: false)).keyboardShortcut(.cancelAction).disabled(store.settingUp) }
             }
             if plan != nil { Seatbelt() }
-            if let p = plan, !p.isEmpty { Text(promise(p)).font(.system(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
+            if let p = plan, !p.isEmpty { Text(promise(p)).font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
         }
-        .font(.system(size: 13)).foregroundStyle(Theme.ink)
+        .font(.ui(size: 13)).foregroundStyle(Theme.ink)
         .task { await load() }
         .onChange(of: plan) { _, p in if close == nil { offer(p) } }
         .onDisappear { if close == nil { Nav.shared.firstStep = nil } }
@@ -104,7 +104,7 @@ struct StartGuide: View {
                 part("key.fill", "\(Fmt.count(p.moving.count, "key")) in your shell files", "Ocluso takes \(p.moving.count == 1 ? "it" : "them") out and gives \(p.moving.count == 1 ? "it" : "each") only to the commands that need it.", p.moving.map { k in k.name + (k.commands.map { " for " + $0.joined(separator: ", ") } ?? "") })
             }
             if !p.tools.isEmpty {
-                part("sparkles", p.tools == ["shell"] ? "Your terminal" : "\(p.tools.contains("shell") ? "Your terminal and " : "")\(Fmt.count(p.tools.filter { $0 != "shell" }.count, "AI tool"))", "They can use your keys. Ocluso doesn't show AI tools one, and blocks the usual ways to read it.", p.tools.map { ["shell": "Terminal", "claude": "Claude Code", "codex": "Codex", "cursor": "Cursor"][$0] ?? $0 })
+                part("sparkles", p.tools == ["shell"] ? "Your terminal" : "\(p.tools.contains("shell") ? "Your terminal and " : "")\(Fmt.count(p.tools.filter { $0 != "shell" }.count, "AI tool"))", "They can use your keys. Ocluso doesn't show AI tools one, and blocks the usual ways to read it.", p.tools.map { ["shell": "Terminal", "claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "gemini": "Gemini CLI"][$0] ?? $0 })
             }
             if !p.servers.isEmpty {
                 part("server.rack", "\(Fmt.count(p.servers.count, "MCP server")) with a plain key", "The \(p.servers.count == 1 ? "key moves" : "keys move") into Ocluso. Restart \(p.servers.count == 1 ? "its app" : "their apps") afterwards.", p.servers.map { Outside.shorten($0.server, 40) })
@@ -113,11 +113,11 @@ struct StartGuide: View {
     }
 
     private func part(_ symbol: String, _ title: String, _ text: String, _ names: [String]) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            SymbolMark(symbol: symbol, size: 34)
+        HStack(alignment: .top, spacing: 10) {
+            SymbolMark(symbol: symbol)
             VStack(alignment: .leading, spacing: 6) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 14, weight: .semibold))
+                    Text(title).font(.ui(size: 14, weight: .semibold))
                     Text(text).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
                 }
                 ChipRow(items: Array(names.prefix(8)) + (names.count > 8 ? ["and \(names.count - 8) more"] : []))
@@ -134,7 +134,7 @@ struct StartGuide: View {
             }
             .foregroundStyle(Theme.soft).textSelection(.enabled).padding(.top, 5)
         } label: { Text("\(p.staying) more \(p.staying == 1 ? "stays where it is" : "stay where they are")").foregroundStyle(Theme.soft) }
-        .font(.system(size: 12))
+        .font(.ui(size: 12))
     }
 
     private func promise(_ p: StartPlan) -> String {
@@ -171,28 +171,14 @@ struct Welcome: View {
     var body: some View {
         Scroll {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Your keys, out of sight").font(.system(size: 30, weight: .semibold)).tracking(-0.6).accessibilityAddTraits(.isHeader)
-                        Text(lead).font(.system(size: 14)).opacity(0.95).frame(maxWidth: 440, alignment: .leading)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Sky(mood: .evening, fraction: 0.32, inset: 24).frame(minWidth: 180, maxWidth: 340)
-                }
-                .foregroundStyle(.white).padding(.leading, 26).padding(.trailing, 14).frame(height: 150).frame(maxWidth: .infinity)
-                .background(SkyBackground(mood: .evening))
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.10)))
-                .shadow(color: .black.opacity(0.25), radius: 18, y: 10)
+                PageTop(title: "Your keys, out of sight", text: lead)
                 .task {
                     let r = await CLI.run(["report", "--json"], cwd: "/", timeout: 20)
                     exposed = (r.json(Report.self))?.total ?? 0
                 }
-                StartGuide().padding(22).frame(maxWidth: .infinity, alignment: .leading).glass(18)
+                StartGuide().padding(20).frame(maxWidth: .infinity, alignment: .leading).card()
             }
-            .padding(.horizontal, 34).padding(.top, 14).padding(.bottom, 30)
-            .frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)
+            .page(860)
         }
     }
 }
@@ -201,7 +187,7 @@ struct StartSheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            PageHeader(title: "Set up this Mac", text: "") { SymbolMark(symbol: "sun.horizon.fill", size: 40) } action: { EmptyView() }
+            PageHeader(title: "Set up this Mac", text: "") { SymbolMark(symbol: "laptopcomputer", size: 40) } action: { EmptyView() }
             StartGuide(close: { dismiss() })
         }
         .padding(22).frame(width: 560).fixedSize(horizontal: false, vertical: true).background(Theme.paper)
@@ -214,13 +200,13 @@ struct InstallCLI: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SymbolMark(symbol: "terminal.fill", size: 40)
-            Text("One thing to install").font(.system(size: 26, weight: .semibold)).tracking(-0.5).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-            Text("Ocluso works through its command-line tool. Run this in a terminal:").font(.system(size: 14)).foregroundStyle(Theme.ink)
+            Text("One thing to install").font(.ui(size: 20, weight: .semibold)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+            Text("Ocluso works through its command-line tool. Run this in a terminal:").font(.ui(size: 14)).foregroundStyle(Theme.ink)
             CommandSnippet(command: "brew install deeajayi/tap/ocluso")
-            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Waiting for it. This page goes on by itself.").font(.system(size: 13)).foregroundStyle(Theme.soft) }
-            Text("Any keys you have stored are safe.").font(.system(size: 13)).foregroundStyle(Theme.soft)
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Waiting for it. This page goes on by itself.").font(.ui(size: 13)).foregroundStyle(Theme.soft) }
+            Text("Any keys you have stored are safe.").font(.ui(size: 13)).foregroundStyle(Theme.soft)
         }
-        .frame(maxWidth: 440, alignment: .leading).padding(26).glass(18)
+        .frame(maxWidth: 440, alignment: .leading).padding(26).card()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
             while !Task.isCancelled {

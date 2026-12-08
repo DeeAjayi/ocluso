@@ -58,6 +58,8 @@ func (a *App) cmdList(in []string) error {
 	}
 	switch {
 	case p.has("json"):
+		a.healSSH() // the app asks every minute
+		sweepKeyDirs()
 		enc := json.NewEncoder(a.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(map[string]any{"tokens": views, "worst": worst.String(), "agent_context": a.Agent, "removed_keys": removedKeys(f)}); err != nil {
@@ -98,6 +100,10 @@ func (a *App) printKeys(f *store.File, views []tokenView) {
 				at = append(at, printable(c.Context))
 			}
 			who = cell{strings.TrimSuffix("kubectl: "+shorten(at, 3), ": "), ""}
+		} else if v.SSH() {
+			who = cell{"ssh, git", ""}
+		} else if v.KeyFile != nil && len(by) == 0 {
+			who = cell{"ocluso run, as a file", dim}
 		} else if len(by) == 0 {
 			who = cell{"only ocluso run", dim}
 		}
@@ -143,6 +149,11 @@ func fixFor(v tokenView) string {
 		return "ocluso login " + v.Name
 	case v.Kube != nil && v.Kube.Cert != "":
 		return "get a new login into your kubeconfig, then: ocluso kube move"
+	case v.KeyFile != nil:
+		if v.SSH() {
+			return "make a new one (ssh-keygen), put it on your servers, then: ocluso keep FILE, and ocluso rm " + v.Name
+		}
+		return "get a new one, then: ocluso keep FILE --replace " + v.Name
 	case v.Health.Status == "check_error":
 		return "ocluso check " + v.Name
 	case v.ExpirySource == "manual" && v.Health.ExpiresInDays != nil && (v.Health.Status == "expired" || v.Health.Status == "expiring"):

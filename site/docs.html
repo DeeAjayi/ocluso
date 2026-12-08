@@ -70,6 +70,7 @@
       <li><a href="#stand-in">Stand-in keys</a></li>
       <li><a href="#touch-id">Touch ID</a></li>
       <li><a href="#config-files">Other config files</a></li>
+      <li><a href="#key-files">SSH keys and key files</a></li>
       <li><a href="#kubernetes">Kubernetes</a></li>
       <li><a href="#store">Store and manage tokens</a></li>
       <li><a href="#use">Run commands with tokens</a></li>
@@ -302,6 +303,27 @@ GITHUB_TOKEN  not checked  unknown   tofu, terraform, gh
 <span class="p">$ </span>ocluso run --file config.yml -- myapp --config {}</code></pre>
     </figure>
     <p><code>convert</code> moves the key and leaves what that tool understands, such as <code>${NPM_TOKEN}</code>. The key goes only to that tool, in that folder. For any other file, write <code>ocluso://NAME</code> as the value and start the program with <code>--file</code>: it gets the filled-in file through a private pipe, and nothing is saved to disk. Programs that need a real file, or read it twice, don't work with that.</p>
+  </section>
+
+  <!-- ================= KEY FILES ================= -->
+  <section id="key-files" aria-labelledby="h-key-files">
+    <h2 id="h-key-files">SSH keys and key files</h2>
+    <p>Some keys are files: SSH keys, <code>.pem</code>, <code>.p8</code>, <code>.p12</code>, Google service accounts, AWS <code>.csv</code> downloads.</p>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso keep --find                      <span class="cm"># key files in ~/.ssh and ~/Downloads</span>
+<span class="p">$ </span>ocluso keep ~/.ssh/id_ed25519           <span class="cm"># shows the plan, then asks</span>
+<span class="p">$ </span>ocluso keep --back ssh-ed25519          <span class="cm"># undo: write the file again</span></code></pre>
+    </figure>
+    <p>The file is stored, read back, and only then deleted, with identical copies in the same folder. If a settings file still points at it, it stays. Time Machine or your browser may keep a copy that ocluso can't reach.</p>
+    <h3 id="ssh-keys">SSH keys</h3>
+    <p>No program gets the key. <code>ssh</code> and <code>git</code> ask ocluso to sign, through a few lines in <code>~/.ssh/config</code> (undo: <code>ocluso ssh off</code>). Every use is in the log. <code>--no-agents</code> keeps AI agents out, and <code>ocluso edit NAME --touch-id</code> asks you each time. The SSH agent you had before is still asked, and commits signed with the key go on working. As with every SSH agent, programs running as you can ask for a signature.</p>
+    <p>Tools that read the file itself (Ansible, Terraform's <code>file()</code>, some Git apps) need <code>keep --back</code>. Keys on a security key stay where they are.</p>
+    <h3 id="other-key-files">Other key files</h3>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso run -t APPLE_KEY_ABC123DEF4 -- xcrun notarytool submit App.zip --key {}</code></pre>
+    </figure>
+    <p><code>{}</code> becomes the path of a temporary copy, which goes when the command ends. While it runs, other programs of yours could read it. These files are off-limits to AI agents unless you add <code>--agents</code>. Certificates show their real end date; for the rest, <code>--remind 365d</code> reminds you.</p>
+    <p>All of them are kept encrypted in <code>~/.config/ocluso/keyfiles</code>, and the key to each is in your keychain. <code>ocluso move</code> doesn't take them to a new computer.</p>
   </section>
 
   <!-- ================= KUBERNETES ================= -->
@@ -706,10 +728,12 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
   <section id="app" aria-labelledby="h-app">
     <h2 id="h-app">The Mac app</h2>
     <p>The app shows the same keys as the command line. It is optional, and <a href="#from-source">built on your Mac</a> for now.</p>
-    <img class="app-shot" src="app-activity.webp?v=dev" width="1840" height="1178" loading="lazy" alt="The app's Activity page: who used which key in the last 24 hours, as a chart and a list. Chips above the chart choose who and what; Claude Code ran 7 commands in ~/Projects/shop-api and 2 were blocked.">
+    <img class="app-shot" src="app-activity.webp?v=dev" width="1840" height="1179" loading="lazy" alt="The app's Activity page: who used which key in the last 24 hours, as a chart and a list. Chips above the chart choose who and what; Claude Code ran 7 commands in ~/Projects/shop-api and 2 were blocked.">
     <ul>
-      <li><strong>Home.</strong> One sentence on how things stand, and a card with a button for each thing that needs you.</li>
-      <li><strong>Menu bar.</strong> The Ocluso icon lists your keys, the ones that need you first. It stays there when you close the window; quit from its menu.</li>
+      <li><strong>Home.</strong> A button for each thing that needs you, what every agent did in the last 24 hours, and your keys in a table.</li>
+      <li><strong>Add a key.</strong> Paste it into the search field, in the window or in the menu bar. Ocluso sees what kind it is.</li>
+      <li><strong>Downloads.</strong> If you let it, the app watches your Downloads folder and offers to store a key that lands there.</li>
+      <li><strong>Menu bar.</strong> The Ocluso icon lists your keys, the ones that need you first. An amber dot means something needs you, and its middle line is mint while an agent uses a key. It stays there when you close the window; quit from its menu.</li>
       <li><strong>Notifications.</strong> It checks your keys every 12 hours, unless you change that, and tells you when one runs out, stops working or is due for replacement.</li>
       <li><strong>Replace a key.</strong> It opens the provider's page, stores the new key, checks it and reminds you to cancel the old one.</li>
       <li><strong>Clean up.</strong> Every place that still holds a key as plain text, each with its own button.</li>
@@ -934,6 +958,7 @@ ocluso run -- make deploy</code></pre>
           <tr><td class="nw"><code>move --save</code>, <code>move FILE</code></td><td>Set up your keys on a new computer. People only.</td></tr>
           <tr><td class="nw"><code>hacked [--since 2d]</code></td><td>What to replace first, and where. People only.</td></tr>
           <tr><td class="nw"><code>doctor</code></td><td>Find what is broken, with the fix to type.</td></tr>
+          <tr><td class="nw"><code>keep FILE…</code> / <code>ssh</code></td><td>Take in an SSH key or another key that is a file.</td></tr>
           <tr><td class="nw"><code>convert [FILE…]</code> / <code>dotenv</code></td><td>Move keys out of <code>.env</code> files, or show what they hold.</td></tr>
           <tr><td class="nw"><code>sources</code></td><td>List the secret managers for <code>--from</code>.</td></tr>
           <tr><td class="nw"><code>where [NAME…]</code></td><td>Which folders, commands and MCP servers use each key.</td></tr>

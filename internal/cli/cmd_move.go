@@ -107,6 +107,9 @@ func (a *App) moveSave(path string) error {
 		case t.Kube != nil:
 			m.Kube = append(m.Kube, t.Name)
 			continue
+		case t.KeyFile != nil:
+			a.printf("%s is a key file and is not in the list. To take it along yourself: ocluso keep --back %s\n", t.Name, t.Name)
+			continue
 		case t.Incomplete():
 			a.eprintf("ocluso: warning: %s was left out: its details are missing\n", t.Name)
 			continue

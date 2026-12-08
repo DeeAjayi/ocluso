@@ -590,6 +590,14 @@ func (a *App) noteConverted() {
 		return
 	}
 	for _, t := range f.Tokens {
+		if t.KeyFile != nil {
+			a.printf("%s is a file that ocluso keeps. Put it back: ocluso keep --back %s\n", t.Name, t.Name)
+		}
+	}
+	if sshOn() {
+		a.printf("ssh still asks ocluso for its keys. After putting them back: ocluso ssh off\n")
+	}
+	for _, t := range f.Tokens {
 		if t.Kube == nil {
 			continue
 		}

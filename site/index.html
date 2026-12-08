@@ -53,8 +53,8 @@
   </div>
   <div class="stage">
     <svg class="sun" viewBox="3 3 26 26" aria-hidden="true"><defs><linearGradient id="g1" x1="0" y1="3" x2="0" y2="29" gradientUnits="userSpaceOnUse"><stop stop-color="#fff3c4"/><stop offset=".45" stop-color="#ffc25e"/><stop offset="1" stop-color="#ff6f6f"/></linearGradient></defs><g fill="url(#g1)"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3z"/><path d="M3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16z"/><path d="M6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z"/></g></svg>
-    <img class="shot win a" src="app-main.webp?v=dev" width="1840" height="1178" alt="The Ocluso app, Home page. STRIPE_KEY runs out in 3 days, with a Replace button. Two more cards: 6 keys in plain text, and 3 agents that aren't connected. On the right, what each agent did in the last 24 hours.">
-    <img class="shot menu b" src="app-menu.webp?v=dev" width="660" height="904" alt="Ocluso in the menu bar: STRIPE_KEY runs out in 3 days, with Replace and Open, above four keys that work">
+    <img class="shot win a" src="app-main.webp?v=dev" width="1840" height="1179" alt="The Ocluso app, Home page. Three things need you: STRIPE_KEY runs out on Friday, 6 keys are in plain text, and 3 agents aren't connected, each with a button. Below, what Claude Code, Codex and you did in the last 24 hours, and a table of six keys.">
+    <img class="shot menu b" src="app-menu.webp?v=dev" width="660" height="894" alt="Ocluso in the menu bar: STRIPE_KEY runs out in 3 days, with a Replace button, above what Claude Code did today and five more keys">
   </div>
 </section>
 
@@ -172,9 +172,9 @@ OPENAI_API_KEY   <span class="bad">SEEN by Claude Code in 1 conversation,
 </section>
 
 <section id="features"><div class="wrap scenes">
-  <div class="scene s1"><h2>Which ones still work?</h2><p>Ocluso asks 45 providers, so you don't find out from a failed deploy.</p><img class="shot menu" src="app-menu-light.webp?v=dev" width="660" height="904" loading="lazy" alt="Menu bar list of keys: one runs out in 3 days, the others were checked 45 minutes ago and work"></div>
-  <div class="scene s2" id="agents"><h2>What did my AI agent do with it?</h2><p>Agents can use your keys through the commands they run. Every use is logged, and asking for the key itself is blocked. <a href="docs.html#security">How it works</a></p><img class="shot win" src="app-agents.webp?v=dev" width="1840" height="1178" loading="lazy" alt="The Agents page: Claude Code ran 11 commands with keys in two sessions and was stopped twice when it tried to copy a key"></div>
-  <div class="scene s3"><h2>What runs out next?</h2><p>Real expiry dates where there are any, reminders where there aren't. Replacing a key takes four guided steps.</p><img class="shot sheet" src="app-replace.webp?v=dev" width="1080" height="828" loading="lazy" alt="Replacing a key in four steps: make a new one at Stripe, paste it, Ocluso checks it, revoke the old one"></div>
+  <div class="scene s1"><h2>Which ones still work?</h2><p>Ocluso asks 45 providers, so you don't find out from a failed deploy.</p><img class="shot menu" src="app-menu-light.webp?v=dev" width="660" height="894" loading="lazy" alt="Menu bar list of keys: one runs out in 3 days, with a Replace button, and five others with the days they have left"></div>
+  <div class="scene s2" id="agents"><h2>What did my AI agent do with it?</h2><p>Agents can use your keys through the commands they run. Every use is logged, and asking for the key itself is blocked. <a href="docs.html#security">How it works</a></p><img class="shot win" src="app-agents.webp?v=dev" width="1840" height="1179" loading="lazy" alt="The Agents page: Claude Code ran 11 commands with keys in two sessions and was stopped twice when it tried to copy a key"></div>
+  <div class="scene s3"><h2>What runs out next?</h2><p>Real expiry dates where there are any, reminders where there aren't. Replacing a key takes four guided steps.</p><img class="shot sheet" src="app-replace.webp?v=dev" width="1080" height="792" loading="lazy" alt="Replacing a key in four steps: make a new one at Stripe, paste it, Ocluso checks it, revoke the old one"></div>
   <div class="scene s4"><h2>Has an agent already seen it?</h2><p>Ocluso searches the conversations agents save on your machine.</p><pre><span class="dim">$</span> ocluso seen
 
 GITHUB_TOKEN    <span class="good">not found</span>
@@ -213,7 +213,7 @@ OPENAI_API_KEY  <span class="bad">SEEN by Claude Code</span>
       <li><b>You replace the worst first</b>Each key links to the page that cancels it. The list shows what's done.</li>
       <li><b>Nothing else breaks</b>Store the new key once, and every project that uses it through Ocluso gets it.</li>
     </ol>
-    <p class="honest">Ocluso isn't antivirus. Malware running as you can still try your keychain, and Ocluso doesn't hold your passwords or SSH keys. <a href="docs.html#security">What it stops and what it doesn't</a></p>
+    <p class="honest">Ocluso isn't antivirus. Malware running as you can still try your keychain, and Ocluso doesn't hold your passwords, or SSH keys you haven't given it. <a href="docs.html#security">What it stops and what it doesn't</a></p>
   </div>
 </section>
 
@@ -229,7 +229,7 @@ OPENAI_API_KEY  <span class="bad">SEEN by Claude Code</span>
       <div><i style="background:#0e8f86"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11a7 7 0 0 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg></i><h3>Where is it used?</h3><p>Every folder and command that uses a key, before you replace it.</p></div>
       <div><i style="background:#3a6fe0"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2.5V7M15 2.5V7M6 7h12v4a6 6 0 0 1-12 0zM12 17v4.5"/></svg></i><h3>MCP server keys</h3><p>Out of Cursor's and Claude's settings files. See which are still missing.</p></div>
       <div><i style="background:#c2381b"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5 4.8 4.8 0 0 1 17.5 18z"/></svg></i><h3>AWS sign-in</h3><p>Temporary credentials from your SSO profile, every run.</p></div>
-      <div><i style="background:#5b7d12"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></i><h3>ocluso doctor</h3><p>Says what's broken and what to type.</p></div>
+      <div><i style="background:#5b7d12"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 10l3 2.5L8 15M13 15h4"/></svg></i><h3>SSH keys and key files</h3><p><code>ssh</code> and <code>git</code> work as before, and no program gets the key.</p></div>
     </div>
   </div>
 </section>

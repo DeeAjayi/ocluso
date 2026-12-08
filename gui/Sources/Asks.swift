@@ -102,7 +102,6 @@ struct AskForm: View {
     @State private var error: String?
     @State private var working = false
     @FocusState private var typing: Bool
-    @Environment(\.colorScheme) private var scheme
 
     private var trimmed: String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -113,24 +112,21 @@ struct AskForm: View {
                     RoundedRectangle(cornerRadius: 1).fill(Theme.accent.opacity(0.6)).frame(width: 2)
                     VStack(alignment: .leading, spacing: 3) {
                         Eyebrow(text: "It says")
-                        Text(Outside.text(r, max: 240)).font(.system(size: 13.5)).foregroundStyle(Theme.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        Text(Outside.text(r, max: 240)).font(.ui(size: 13.5)).foregroundStyle(Theme.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
             if let c = ask.for, !c.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("To run").font(.system(size: 12)).foregroundStyle(Theme.soft)
-                    Text(Outside.text(c, max: 160)).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                    Text("To run").font(.ui(size: 12)).foregroundStyle(Theme.soft)
+                    Text(Outside.text(c, max: 160)).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                 }
             }
             let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 SecureField("Key", text: Binding(get: { value }, set: { pasted.changed(from: value, to: $0); value = $0 }), prompt: Text(ask.isRotation ? "Paste the new key" : "Paste the key"))
-                    .textFieldStyle(.plain).font(.system(size: 14)).focused($typing).disabled(working)
-                    .padding(.horizontal, 14).frame(height: compact ? 34 : 42)
-                    .background(Color.black.opacity(scheme == .dark ? 0.35 : 0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(typing ? Theme.accent : Theme.line, lineWidth: typing ? 1.5 : 1))
+                    .focused($typing).disabled(working).modifier(FieldLook(on: typing))
                     .onSubmit { Task { await answer() } }
                     .accessibilityLabel(ask.isRotation ? "New key for \(ask.name)" : "Key for \(ask.name)")
                 HStack(spacing: 8) {
@@ -142,12 +138,12 @@ struct AskForm: View {
             .controlSize(.large)
             if let e = error { InlineError(text: e) }
             HStack(spacing: 6) {
-                Image(systemName: "eye.slash.fill").font(.system(size: 10)).foregroundStyle(Theme.good).accessibilityHidden(true)
-                Text("Goes into \(ask.where ?? "your keychain") as \(arrives). \(ask.who) is only told that it is there.").font(.system(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "eye.slash.fill").font(.ui(size: 10)).foregroundStyle(Theme.good).accessibilityHidden(true)
+                Text("Goes into \(ask.where ?? "your keychain") as \(arrives). \(ask.who) is only told that it is there.").font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if !compact, let u = ask.makeURL, let host = u.host() {
                     Button(ask.isRotation ? "Make a new one at \(host)" : "Make one at \(host)") { NSWorkspace.shared.open(u) }
-                        .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent).fixedSize()
+                        .buttonStyle(LinkButton()).fixedSize()
                 }
             }
         }
@@ -168,24 +164,6 @@ struct AskForm: View {
         if error == nil {
             value = ""
             pasted.clear()
-        }
-    }
-}
-
-/// The request on a page of its own.
-struct AskPage: View {
-    let ask: Ask
-    var body: some View {
-        Scroll {
-            VStack(alignment: .leading, spacing: 18) {
-                PageHeader(title: ask.title, text: ask.at.map { "Asked \(Fmt.ago($0)). It waits a few minutes for your answer." } ?? "") { ActorMark(actor: ask.agent, size: 46) } action: { EmptyView() }
-                AskForm(ask: ask, takesFocus: true)
-                    .padding(20)
-                    .glass(18, tint: Theme.accent)
-                Text(ask.isRotation ? "Cancel the old key at its provider once the new one works." : "Didn't expect this? Decline. Nothing is stored and the agent is told no.")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 24).padding(.vertical, 20).frame(maxWidth: 680, alignment: .leading).frame(maxWidth: .infinity)
         }
     }
 }

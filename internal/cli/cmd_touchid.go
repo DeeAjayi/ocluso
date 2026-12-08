@@ -125,6 +125,10 @@ const touchLoss = "It can only be opened on this Mac. If the Mac is lost, erased
 	"  without the old one, make a new key at the provider.%s\n"
 
 func (a *App) printTouchLoss(t *store.Token) {
+	if t.KeyFile != nil {
+		a.printf("  It can only be opened on this Mac from now on. Keep a copy of the file somewhere safe: ocluso keep --back %s FILE\n", t.Name)
+		return
+	}
 	more := " To keep a spare in 1Password: ocluso edit " + t.Name + " --keep-in 1password"
 	if t.KeptIn != "" {
 		more = " Or bring it back from 1Password: ocluso edit " + t.Name + " --touch-id"

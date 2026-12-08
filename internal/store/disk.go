@@ -45,11 +45,12 @@ type extraToken struct {
 	CASum     string          `json:"ca_sum,omitempty"`
 	Headers   []string        `json:"headers,omitempty"`
 	Kube      json.RawMessage `json:"kube,omitempty"`
+	KeyFile   json.RawMessage `json:"key_file,omitempty"`
 }
 
 // vital: without this the entry would be used for something else. Headers and
 // certificates alone don't make a company gateway's key complete.
-func (x *extraToken) vital() bool { return len(x.Kube) > 0 || x.BaseURL != "" }
+func (x *extraToken) vital() bool { return len(x.Kube) > 0 || len(x.KeyFile) > 0 || x.BaseURL != "" }
 
 func (x *extraToken) empty() bool {
 	return !x.vital() && x.KeptIn == "" && x.CAFile == "" && len(x.Headers) == 0
@@ -219,6 +220,13 @@ func load(path string) (f *File, whole bool, err error) {
 			}
 			t.Kube.rest = jsonkeep.Unknown(e.Kube, t.Kube)
 		}
+		if len(e.KeyFile) > 0 {
+			t.KeyFile = &KeyFile{}
+			if err := json.Unmarshal(e.KeyFile, t.KeyFile); err != nil {
+				return nil, false, fmt.Errorf("%s: %w", extraPath(path), err)
+			}
+			t.KeyFile.rest = jsonkeep.Unknown(e.KeyFile, t.KeyFile)
+		}
 		t.Store = t.RealStore()
 		t.KeptIn, t.BaseURL, t.CAFile, t.CASum, t.Headers = e.KeptIn, e.BaseURL, e.CAFile, e.CASum, e.Headers
 		t.StandIn = t.StandIn || t.BaseURL != "" // it has no other use
@@ -273,8 +281,11 @@ func Save(path string, f *File) error {
 		if t.Kube != nil {
 			e.Kube = enc(t.Kube, t.Kube.rest)
 		}
+		if t.KeyFile != nil {
+			e.KeyFile = enc(t.KeyFile, t.KeyFile.rest)
+		}
 		c := *t
-		c.KeptIn, c.BaseURL, c.CAFile, c.CASum, c.Headers, c.Kube = "", "", "", "", nil, nil
+		c.KeptIn, c.BaseURL, c.CAFile, c.CASum, c.Headers, c.Kube, c.KeyFile = "", "", "", "", nil, nil, nil
 		if e.vital() {
 			c.Store = needs04 + t.RealStore()
 		}
@@ -370,7 +381,7 @@ func writeJSON(path string, v any) error {
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(append(b, '\n'))
-	if err = errors.Join(err, tmp.Chmod(0o600), tmp.Close()); err != nil {
+	if err = errors.Join(err, tmp.Chmod(0o600), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)

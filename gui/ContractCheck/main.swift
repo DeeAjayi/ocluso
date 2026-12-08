@@ -15,6 +15,7 @@ do {
         case "integrations": print("decoded integrations:", try d.decode(IntegrationsResponse.self, from: data).tools.count, "tools")
         case "sources": print("decoded sources:", try d.decode(SourcesResponse.self, from: data).sources.count)
         case "doctor": print("decoded doctor:", try d.decode(DoctorResponse.self, from: data).checks.count, "checks")
+        case "keep": print("decoded keep:", try d.decode(FoundResponse.self, from: data).files.count, "files")
         case "start": print("decoded start:", try d.decode(StartPlan.self, from: data).keys.count, "keys")
         case "log-to": print("decoded log --to:", try d.decode(LogToResponse.self, from: data).on)
         case "policy": print("decoded policy:", try d.decode(PolicyResponse.self, from: data).status)

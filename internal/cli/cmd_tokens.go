@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -241,6 +242,9 @@ func (a *App) cmdAdd(in []string) error {
 		return usagef("usage: ocluso add NAME [--env VAR] [--provider P] [--for cmd,...] [--expires DATE] [--rotate-every 90d] [--no-agents] [--from-env[=VAR] | --from-rc FILE:LINE | --from REFERENCE | --stdin]")
 	}
 	name := p.pos[0]
+	if f, err := a.load(); err == nil && f.Get(name) != nil && f.Get(name).KeyFile != nil {
+		return notPlainHere(f.Get(name))
+	}
 	if st := p.str("store"); st != "" && normalizeStore(st) == "" { // before asking for the value
 		return usagef("unknown store %q (use keychain or 1password)", st)
 	}
@@ -461,6 +465,13 @@ func (a *App) cmdEdit(in []string) error {
 	if !p.has("from") && (p.has("force") && !touch || p.has("check") || p.has("field")) {
 		return usagef("--force, --check and --field only go with --from; to check a token: ocluso check %s", name)
 	}
+	if f, err := a.load(); err == nil && f.Get(name) != nil && f.Get(name).KeyFile != nil {
+		for _, o := range []string{"from", "keep-in", "provider", "api-url", "stand-in", "base-url", "check-cmd", "check-url", "check-header", "with"} {
+			if p.has(o) {
+				return fmt.Errorf("--%s doesn't go with a key file", o)
+			}
+		}
+	}
 	var moved *movedKey
 	if p.has("from") {
 		if moved, err = a.prepareFrom(p, name); err != nil {
@@ -566,6 +577,9 @@ func (a *App) cmdRotate(in []string) error {
 	}
 	if t.Kube != nil && t.Kube.Cert != "" {
 		return fmt.Errorf("%s is a Kubernetes certificate login. Put the new one in kubeconfig the way you got the first (for example with your cluster's own tool), then run: ocluso kube move", name)
+	}
+	if t.KeyFile != nil {
+		return fmt.Errorf("%s is a key file. Get a new one, then: ocluso keep FILE --replace %s", name, name)
 	}
 	if p.has("auto") {
 		return a.rotateAuto(f, t, p)
@@ -773,6 +787,8 @@ func (a *App) cmdRemove(in []string) error {
 		q := fmt.Sprintf("Delete %s from the keychain? This cannot be undone.", name)
 		if t := f.Get(name); t.From != "" {
 			q = fmt.Sprintf("Remove %s from ocluso? The value stays in %s.", name, storeLabel(t.Store))
+		} else if t.KeyFile != nil {
+			q = fmt.Sprintf("Delete %s? ocluso may have the only copy of this key. To keep the file: ocluso keep --back %s.", name, name)
 		} else if t.KeptIn != "" {
 			q = fmt.Sprintf("Delete %s from the keychain? The spare copy in 1Password stays.", name)
 		}
@@ -801,6 +817,12 @@ func (a *App) cmdRemove(in []string) error {
 	}
 	if err := a.update(func(f *store.File) error { f.Remove(name); a.syncShims(f); return nil }); err != nil {
 		return err
+	}
+	if f.Get(name).KeyFile != nil {
+		os.Remove(boxPath(f.Get(name).KeyFile.Box))
+		if old := f.Get(name).KeyFile.Old; old != "" {
+			os.Remove(boxPath(old))
+		}
 	}
 	a.audit(audit.Entry{Event: "remove", Via: "cli", Tokens: []string{name}})
 	if t := f.Get(name); t.From != "" {
@@ -969,6 +991,8 @@ func (a *App) runChecks(names []string, asJSON, quiet bool) (health.Level, error
 			var r checks.Result
 			if why := a.barred(t); why != "" {
 				r = checks.Result{Status: "skipped", Message: why}
+			} else if t.KeyFile != nil {
+				r = checks.Result{Status: "skipped", Message: "a key file; there is no check for it"}
 			} else if t.AWSProfile != "" {
 				r = a.checkAWSProfile(t)
 			} else if all && isTouch(t) {

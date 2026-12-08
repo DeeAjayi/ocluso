@@ -48,6 +48,15 @@ struct SettingsView: View {
                 }))
                 Text("1Password asks by itself. \(Seatbelt.text)").font(.caption).foregroundStyle(.secondary)
             }
+            Section("Downloads") {
+                Toggle("Watch Downloads for key files", isOn: $store.watchDownloads)
+                Toggle("Store them by itself, then tell me", isOn: $store.autoKeep).disabled(!store.watchDownloads)
+                Text("Only what arrives while Ocluso is open. SSH keys, AWS keys and files with a password always ask first. macOS asks you once to let Ocluso look into Downloads.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Look") {
+                Picker("Text size", selection: $store.textSize) { ForEach(Theme.textSizes, id: \.id) { Text($0.name).tag($0.id) } }.pickerStyle(.segmented)
+                Text("Also ⌘+ and ⌘− in the window. Light or dark, contrast and motion follow your Mac's own settings.").font(.caption).foregroundStyle(.secondary)
+            }
             Section("General") {
                 Toggle("Open Ocluso from anywhere with \(HotKey.label)", isOn: $store.shortcutOn)
                 if store.shortcutOn, !hotKey.active { Text(hotKey.voiceOver ? "Off while VoiceOver is on, which uses these keys itself." : "Another app already uses this shortcut.").font(.caption).foregroundStyle(Theme.warn) }

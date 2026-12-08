@@ -33,7 +33,7 @@ import (
 )
 
 // Version is set at build time.
-var Version = "0.8.0"
+var Version = "0.9.0"
 
 // App holds process-wide state; tests construct it directly.
 type App struct {
@@ -50,6 +50,7 @@ type App struct {
 	kr                     *keyring.Router
 	removedNow, removedAll int      // keys this command took out of plain-text files, and the total
 	askFor, askDir         string   // the command a key is for and its folder, shown in a Touch ID prompt
+	lendFiles              bool     // resolveTokens may lend key files; the caller takes them back
 	toolDirs               []string // where to look for secret managers' tools besides PATH
 }
 
@@ -461,13 +462,20 @@ type resolved struct {
 	env     map[string]string
 	secrets []redact.Secret
 	names   []string
-	standIn bool // some keys are stand-ins
+	standIn bool     // some keys are stand-ins
+	files   []string // paths of key files, lent until keys.close
+	keys    keyDir
 }
 
 // resolveTokens loads values for names (explicit=true: errors are fatal).
 // cmd (basename of the program, "" if unknown) selects per-command env names.
-func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]string, explicit bool, cmd string) (*resolved, error) {
+func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]string, explicit bool, cmd string) (out *resolved, _ error) {
 	r := &resolved{env: map[string]string{}}
+	defer func() {
+		if out == nil {
+			r.keys.close()
+		}
+	}()
 	if err := policyBroken(); err != nil && len(names) > 0 {
 		return nil, err
 	}
@@ -501,7 +509,10 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			a.eprintf("ocluso: warning: %s\n", msg)
 			continue
 		}
-		if err := notKube(t); err != nil {
+		if t.SSH() || t.KeyFile == nil || !a.lendFiles {
+			err = notPlain(t)
+		}
+		if err != nil {
 			if explicit {
 				return nil, err
 			}
@@ -584,6 +595,21 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 				return nil, errors.New(msg)
 			}
 			a.eprintf("ocluso: warning: %s\n", msg)
+			continue
+		}
+		if t.KeyFile != nil { // the command gets a path, not the key
+			k, err := readKept(v, t.Name, t.KeyFile.Box)
+			if err == nil {
+				v, err = r.keys.lend(t, k.File)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", t.Name, err)
+			}
+			values[t.Name] = v
+			for _, e := range t.EnvFor(cmd) {
+				r.env[e] = v
+			}
+			r.secrets, r.names, r.files = append(r.secrets, fileSecrets(t, k.File)...), append(r.names, t.Name), append(r.files, v)
 			continue
 		}
 		values[t.Name] = v

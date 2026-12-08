@@ -77,6 +77,9 @@ func sendable(t *store.Token) error {
 	if t.Kube != nil {
 		return fmt.Errorf("%s is a Kubernetes login, which ocluso only gives to kubectl and similar clients", t.Name)
 	}
+	if t.KeyFile != nil {
+		return notPlain(t)
+	}
 	return copyRefused(t, "")
 }
 

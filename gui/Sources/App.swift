@@ -41,6 +41,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         if let ask = info["ask"] as? String { return await MainActor.run { TokenStore.shared.show(.ask(ask)) } }
+        if let path = info["file"] as? String {
+            let keep = response.actionIdentifier == "keep"
+            return await MainActor.run {
+                let store = TokenStore.shared
+                // One click is enough unless something has to be typed or decided.
+                if keep, let f = store.keyFiles.first(where: { $0.path == path }), f.locked != true, !f.isSSH { Task { await store.keepByItself(f) } } else { store.show(sheet: .keep(path: path, replacing: nil)) }
+            }
+        }
         let name = info["token"] as? String
         let rotate = response.actionIdentifier == "rotate"
         await open(name, rotate: rotate)

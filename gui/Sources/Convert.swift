@@ -66,7 +66,7 @@ struct ConvertView: View {
                     Toggle(isOn: $link) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Let \(Outside.name(s)) get these keys by itself")
-                            Text("Ocluso then starts \(Outside.name(s)) for you, and hands over keys only in folders you approved.").font(.system(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+                            Text("Ocluso then starts \(Outside.name(s)) for you, and hands over keys only in folders you approved.").font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .toggleStyle(.checkbox).disabled(working)
@@ -87,7 +87,7 @@ struct ConvertView: View {
             }
             .controlSize(.large)
         }
-        .font(.system(size: 13)).foregroundStyle(Theme.ink)
+        .font(.ui(size: 13)).foregroundStyle(Theme.ink)
         .padding(22).frame(width: 560).fixedSize(horizontal: false, vertical: true).background(Theme.paper)
         .interactiveDismissDisabled(working)
         .task { await load() }
@@ -107,7 +107,7 @@ struct ConvertView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.warn.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(Theme.warn.opacity(0.09), in: Theme.shape)
         }
     }
 
@@ -117,8 +117,8 @@ struct ConvertView: View {
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: min(CGFloat(changes.count) * 44 + 20, 284))
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line))
+        .background(Theme.raised, in: Theme.shape)
+        .overlay(Theme.shape.strokeBorder(Theme.line))
     }
 
     private func row(_ c: ConvertResponse.Change) -> some View {
@@ -127,11 +127,11 @@ struct ConvertView: View {
                 Toggle(c.var, isOn: Binding(get: { chosen.contains(c.var) }, set: { if $0 { chosen.insert(c.var) } else { chosen.remove(c.var) } })).labelsHidden().toggleStyle(.checkbox).disabled(working).frame(width: 16)
             } else {
                 let moved = done && c.ready
-                Image(systemName: moved ? "checkmark" : (c.action == "add" ? "plus" : "minus")).font(.system(size: 11, weight: .bold)).foregroundStyle(moved ? Theme.good : (c.action == "add" ? Theme.warn : Theme.soft)).frame(width: 16).accessibilityHidden(true)
+                Image(systemName: moved ? "checkmark" : (c.action == "add" ? "plus" : "minus")).font(.ui(size: 11, weight: .bold)).foregroundStyle(moved ? Theme.good : (c.action == "add" ? Theme.warn : Theme.soft)).frame(width: 16).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(c.var).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                Text(words(c)).font(.system(size: 12)).foregroundStyle((c.grant == true || c.risky) && !done ? Theme.warn : Theme.soft).lineLimit(2).help(words(c))
+                Text(c.var).font(.ui(size: 12.5, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                Text(words(c)).font(.ui(size: 12)).foregroundStyle((c.grant == true || c.risky) && !done ? Theme.warn : Theme.soft).lineLimit(2).help(words(c))
             }
             Spacer(minLength: 6)
             if c.action == "add" { Button("Add key…") { store.sheet = .addFor(name: c.token.flatMap { $0.isEmpty ? nil : $0 } ?? c.var, file: url) }.buttonStyle(PillButton()).disabled(working) }

@@ -191,7 +191,17 @@ func (a *App) cmdRun(in []string) (int, error) {
 				filepath.Base(argv[0]), filepath.Base(argv[0]), project.FileName)
 		}
 	}
+	a.lendFiles = true
 	r, err := a.resolveTokens(f, names, aliases, true, filepath.Base(argv[0]))
+	if r != nil {
+		defer r.keys.close()
+	}
+	if err == nil && len(r.files) > 0 && p.has("no-mask") {
+		err = errors.New("not run: ocluso has to stay to delete the key file, so it can't be combined with --no-mask")
+	}
+	if err == nil && !p.has("file") {
+		argv, err = fillPath(argv, r)
+	}
 	if err == nil {
 		err = sel.enforce(r)
 	}
@@ -248,6 +258,7 @@ func (a *App) cmdRun(in []string) (int, error) {
 	if p.has("clean-env") {
 		base = cleanEnv(os.Environ())
 	}
+	r.keys.running()
 	code, err := runner.Run(argv, runner.Options{Hidden: &hidden, Base: base, Env: r.env, Secrets: r.secrets, Mask: !p.has("no-mask"),
 		PTY: pty, ExcludePathDir: config.ShimDir(), Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr, Pipes: files.pipes})
 	if err == nil {
@@ -424,7 +435,11 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 	var injected []string
 	res := ""
 	if len(names) > 0 || len(env.sets) > 0 {
+		a.lendFiles = true
 		r, err := a.resolveTokens(f, names, aliases, false, filepath.Base(cmd))
+		if r != nil {
+			defer r.keys.close()
+		}
 		if e := sel.enforce(r); e != nil {
 			return exitErr, e
 		}
@@ -456,6 +471,7 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 				}
 				opts.Env[v] = x
 			}
+			r.keys.running()
 			if len(r.names) > 0 {
 				opts.Secrets, opts.Mask, opts.RawStdout = r.secrets, true, a.kubeHelper(f, in)
 				injected = r.names
@@ -516,6 +532,9 @@ func (a *App) cmdCopy(in []string) error {
 	}
 	if t.AWSProfile != "" {
 		return fmt.Errorf("%s has no stored value to copy", t.Name)
+	}
+	if t.KeyFile != nil {
+		return fmt.Errorf("%s is a key file. To write it to disk: ocluso keep --back %s", t.Name, t.Name)
 	}
 	if err := copyRefused(t, ""); err != nil {
 		return err

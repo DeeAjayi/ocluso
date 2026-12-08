@@ -1,11 +1,10 @@
 import SwiftUI
 
 /// Every place on this Mac that still holds a key as plain text, each with its own way out.
-/// Opened from "Clean up" and from the ring on Home.
+/// The Clean up page.
 struct PlainPage: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
-    @Environment(\.colorScheme) private var scheme
 
     private struct Place: Identifiable {
         let id: String
@@ -13,6 +12,7 @@ struct PlainPage: View {
         let title: String
         let detail: String
         let keys: [String]
+        var what = ""
         var note = ""
         let button: String
         var open: (@MainActor () -> Void)? // more about it
@@ -47,6 +47,11 @@ struct PlainPage: View {
                 if s.move != nil { store.sheet = .moveMCP(s) } else { nav.open(.server(s.id)) }
             })
         }
+        for f in store.looseFiles {
+            out.append(Place(id: "file-" + f.path, symbol: KeyFileInfo.symbol(f.kind), title: f.file, detail: Folder.short(f.path), keys: [], what: f.label,
+                             note: f.stored.map { "Also in Ocluso as \($0), so this copy can go." } ?? (f.isSSH ? "Any program can copy it. Kept in Ocluso, ssh and git work as before." : (f.locked == true ? "It has a password of its own, but any program can copy it." : "Any program can read it.")),
+                             button: f.isSSH ? "Protect" : "Store") { [store] in store.sheet = .keep(path: f.path, replacing: nil) })
+        }
         return out
     }
 
@@ -57,59 +62,58 @@ struct PlainPage: View {
         let share = safe + left == 0 ? 1 : Double(safe) / Double(safe + left)
         Scroll {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 18) {
-                    ZStack {
-                        Circle().stroke(left > 0 ? Theme.warn.opacity(0.28) : Theme.line, lineWidth: 8)
-                        Circle().trim(from: 0, to: share).stroke(Theme.button(scheme), style: StrokeStyle(lineWidth: 8, lineCap: .round)).rotationEffect(.degrees(-90))
-                        Text("\(Int((share * 100).rounded()))%").font(.system(size: 15, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(Theme.ink)
-                    }
-                    .frame(width: 68, height: 68).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(left == 0 ? "No key is in plain text" : "\(Fmt.count(left, "key")) still in plain text").font(.system(size: 26, weight: .semibold)).tracking(-0.5).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                        Text(left == 0 ? "Every key Ocluso found on this Mac is stored safely." + (store.removedKeys > 0 ? " \(store.removedKeys) taken out of files so far." : "")
-                             : "Any program on this Mac can read \(left == 1 ? "it" : "them"), AI agents included. Take one place at a time: you see every change first, and your commands keep working.")
-                            .font(.system(size: 13.5)).foregroundStyle(Theme.soft).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
+                PageTop(title: left == 0 ? "No key is in plain text" : "\(Fmt.count(left, "key")) still in plain text",
+                        text: left == 0 ? "Every key Ocluso found on this Mac is stored safely." + (store.removedKeys > 0 ? " \(store.removedKeys) taken out of files so far." : "")
+                            : "Any program on this Mac can read \(left == 1 ? "it" : "them"), AI agents included. You see every change first, and your commands keep working.")
+                VStack(alignment: .leading, spacing: 6) {
+                    GeometryReader { g in HStack(spacing: 0) { Theme.good.frame(width: g.size.width * share); left > 0 ? Theme.warn : Theme.good } }.frame(height: 6).accessibilityHidden(true)
+                    HStack { Text("\(safe) in Ocluso").foregroundStyle(Theme.good); Spacer(); if left > 0 { Text("\(left) in files").foregroundStyle(Theme.warn) } }.font(.ui(size: 12, weight: .medium)).monospacedDigit()
                 }
-                .padding(.top, 6)
-                ForEach(Array(all.enumerated()), id: \.element.id) { i, p in row(i + 1, p) }
+                if !all.isEmpty {
+                    VStack(spacing: 0) { ForEach(Array(all.enumerated()), id: \.element.id) { i, p in if i > 0 { Hairline() }; row(i + 1, p) } }.card()
+                }
+                if !store.watchDownloads {
+                    HStack(spacing: 10) {
+                        Text("Keys also arrive as downloads. Ocluso can watch that folder and offer to store them. macOS asks you once.").font(.ui(size: 12.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button("Watch Downloads") { store.watchDownloads = true }.buttonStyle(PillButton())
+                    }
+                    .padding(14).card()
+                }
                 if all.isEmpty {
                     Button("Look again") { Task { await store.refreshSetup(); await store.refreshReports() } }.buttonStyle(MainButton(strong: false)).disabled(store.busy)
                 } else {
                     HStack(spacing: 8) {
-                        Text("In a terminal, all of it in one go:").font(.system(size: 12.5)).foregroundStyle(Theme.faint)
-                        Text("ocluso start").font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).textSelection(.enabled)
+                        Text("In a terminal, all of it in one go:").font(.ui(size: 12.5)).foregroundStyle(Theme.faint)
+                        Text("ocluso start").font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).textSelection(.enabled)
                     }
                     .padding(.top, 2)
                 }
             }
-            .padding(.horizontal, 34).padding(.top, 10).padding(.bottom, 30)
-            .frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
+            .page()
         }
     }
 
     private func row(_ n: Int, _ p: Place) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            SymbolMark(symbol: p.symbol, tint: Theme.warn, size: 36)
+        HStack(alignment: .top, spacing: 10) {
+            SymbolMark(symbol: p.symbol)
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(p.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(2)
-                    Text(Fmt.count(max(p.keys.count, 1), "key")).font(.system(size: 12)).foregroundStyle(Theme.warn).fixedSize()
+                    Text(p.title).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(2)
+                    Text(p.what.isEmpty ? Fmt.count(max(p.keys.count, 1), "key") : p.what).font(.ui(size: 12)).foregroundStyle(Theme.warn).fixedSize()
                 }
-                if !p.detail.isEmpty { Text(p.detail).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle).help(p.detail) }
+                if !p.detail.isEmpty { Text(p.detail).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle).help(p.detail) }
                 if !p.keys.isEmpty { ChipRow(items: Array(p.keys.prefix(8)) + (p.keys.count > 8 ? ["+\(p.keys.count - 8)"] : [])) }
-                if !p.note.isEmpty { Text(p.note).font(.system(size: 12.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
+                if !p.note.isEmpty { Text(p.note).font(.ui(size: 12.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 10)
             VStack(alignment: .trailing, spacing: 8) {
                 Button(p.button, action: p.run).buttonStyle(MainButton(strong: n == 1)).disabled(store.loadState == .cliMissing)
-                if let open = p.open, p.button != "Show" { Button("Details", action: open).buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent) }
+                if let open = p.open, p.button != "Show" { Button("Details", action: open).buttonStyle(LinkButton()) }
             }
         }
-        .padding(18)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glass(18, tint: n == 1 ? Theme.warn : nil, lifted: n == 1)
         .accessibilityElement(children: .contain)
     }
 }

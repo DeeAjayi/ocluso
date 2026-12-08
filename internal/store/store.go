@@ -64,6 +64,7 @@ type Token struct {
 	CASum           string              `json:"ca_sum,omitempty"`         // SHA-256 of CAFile when the user approved it
 	Headers         []string            `json:"headers,omitempty"`        // "Name: value", not secret, added to requests through a stand-in
 	Kube            *KubeLogin          `json:"kube,omitempty"`           // a Kubernetes login taken out of kubeconfig
+	KeyFile         *KeyFile            `json:"key_file,omitempty"`       // the value opens a key file (see package keyfile)
 	StandIn         bool                `json:"stand_in,omitempty"`       // commands never get the value, only a stand-in (see package standin)
 	AgentDenied     bool                `json:"agent_denied,omitempty"`   // off-limits to every agent not in AgentsAllowed
 	AgentsAllowed   []string            `json:"agents_allowed,omitempty"` // set together with AgentDenied, so an ocluso that predates it refuses too
@@ -146,6 +147,28 @@ type KubeLogin struct {
 
 	rest jsonkeep.Rest
 }
+
+// KeyFile describes a file that is a key. Commands get a path to it, and an
+// SSH key is never handed out at all: ocluso signs for ssh.
+type KeyFile struct {
+	Kind   string `json:"kind"` // see package keyfile
+	Label  string `json:"label"`
+	File   string `json:"file"`           // its name when it came
+	From   string `json:"from,omitempty"` // and where it was
+	ID     string `json:"id,omitempty"`
+	Pub    string `json:"pub,omitempty"` // SSH: the public half
+	Print  string `json:"print,omitempty"`
+	Backup string `json:"backup,omitempty"` // SSH: a spare copy with a passphrase
+	Binary bool   `json:"binary,omitempty"`
+	Sum    string `json:"sum,omitempty"` // SHA-256 of the file, to recognise it
+	Box    string `json:"box"`           // the encrypted file, in ocluso's folder
+	Old    string `json:"old,omitempty"` // the box of the file this one replaced
+
+	rest jsonkeep.Rest
+}
+
+// SSH reports whether t is an SSH key that ocluso signs with.
+func (t *Token) SSH() bool { return t != nil && t.KeyFile != nil && t.KeyFile.Pub != "" }
 
 // KubeCluster is a cluster as a kubeconfig describes it.
 type KubeCluster struct {

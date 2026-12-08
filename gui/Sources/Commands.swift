@@ -16,6 +16,7 @@ struct AppCommands: Commands {
                 Button("Convert a .env File…") { if let url = Self.chooseFile("Choose a .env file") { store.show(sheet: .convert(url)) } }.keyboardShortcut("o").disabled(noCLI || inSheet)
             }
             Button("Import from a File…") { if let url = Self.chooseFile() { store.show(sheet: .importFile(url)) } }.disabled(noCLI || inSheet)
+            Button("Store a Key File…") { if let url = Self.chooseFile("Choose an SSH key, .pem, .p8, .p12 or service account") { store.show(sheet: .keep(path: url.path, replacing: nil)) } }.disabled(noCLI || inSheet)
             Button("Import from Shell Files…") { store.show(sheet: .importRC) }.disabled(noCLI || inSheet)
             Divider()
             Button("Connect Terminal & AI Agents…") { store.show(sheet: .agents) }.disabled(noCLI || inSheet)
@@ -29,6 +30,11 @@ struct AppCommands: Commands {
             Button("Keys") { store.show(); nav.go(.vault) }.keyboardShortcut("2").disabled(inSheet)
             Button("Activity") { store.show(); nav.go(.activity) }.keyboardShortcut("3").disabled(inSheet)
             Button("Agents") { store.show(); nav.go(.integrations) }.keyboardShortcut("4").disabled(inSheet)
+            Button("Clean Up") { store.show(); nav.go(.clean) }.keyboardShortcut("5").disabled(inSheet)
+            Divider()
+            Button("Larger Text") { store.textSize = min(store.textSize + 1, Theme.textSizes.count - 1) }.keyboardShortcut("+").disabled(inSheet || store.textSize == Theme.textSizes.count - 1)
+            Button("Smaller Text") { store.textSize = max(store.textSize - 1, 0) }.keyboardShortcut("-").disabled(inSheet || store.textSize == 0)
+            Divider()
             Button("Refresh") { Task { await store.retry() } }.keyboardShortcut("r")
             Divider()
         }

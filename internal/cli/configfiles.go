@@ -285,7 +285,7 @@ func (d *configDoc) suggest(f *store.File, v string) string {
 		}
 		_, err = d.app.mayUse(t, d.path)
 	}
-	if err != nil || t.AWSProfile != "" || t.Kube != nil {
+	if err != nil || t.AWSProfile != "" || t.Kube != nil || t.KeyFile != nil {
 		return here
 	}
 	return t.Name
@@ -756,7 +756,7 @@ func (a *App) fileValues(f *store.File, names []string, own map[string]string, f
 			a.audit(audit.Entry{Event: "denied", Via: "cli", Tokens: []string{t.Name}, Command: cmdline(), Result: why})
 			return nil, fmt.Errorf("token %s is %s; ask the user to run this command", t.Name, why)
 		}
-		if err := notKube(t); err != nil {
+		if err := notPlain(t); err != nil {
 			return nil, err
 		}
 		if t.AWSProfile != "" {

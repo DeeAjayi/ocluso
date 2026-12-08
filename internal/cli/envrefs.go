@@ -435,8 +435,8 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 			var err error
 			why := a.barred(t)
 			switch {
-			case t.Kube != nil:
-				err = notKube(t)
+			case t.Kube != nil || t.KeyFile != nil:
+				err = notPlain(t)
 			case t.AWSProfile != "":
 				err = fmt.Errorf("%s is an AWS profile, which can't fill one variable; use `ocluso run -t %s`", t.Name, t.Name)
 			case why != "":

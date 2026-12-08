@@ -21,29 +21,33 @@ enum Brand {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// The mark with a dot at its shoulder: something needs you.
-    static let badged: NSImage = {
-        let image = NSImage(size: NSSize(width: 21, height: 18), flipped: false) { r in
-            drawMark(in: NSRect(x: 1.5, y: 1.5, width: 15, height: 15), color: .black, accent: .black)
-            let dot = NSRect(x: r.maxX - 8, y: r.maxY - 8, width: 7.5, height: 7.5)
+    /// The mark in the menu bar, its slats on whole points so their edges are sharp.
+    /// One colour while all is quiet. The middle slat turns mint while an agent
+    /// uses a key, and an amber dot says something needs you.
+    static func menuBar(live: Bool, dot: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            let plain = !live && !dot
+            // Drawn anew for each menu bar: macOS picks light or dark by the wallpaper behind it.
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let color: NSColor = plain ? .black : (dark ? .white : .black.withAlphaComponent(0.85))
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(ovalIn: NSRect(x: 1, y: 1, width: 16, height: 16)).addClip()
+            for (i, s) in [(11, 6), (6, 3), (1, 3)].enumerated() {
+                (live && i == 1 ? (dark ? mint : NSColor(srgbRed: 0x0A / 255, green: 0x8F / 255, blue: 0x7C / 255, alpha: 1)) : color).setFill()
+                NSRect(x: 0, y: s.0, width: 18, height: s.1).fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            guard dot else { return true }
+            let r = NSRect(x: 11, y: 11, width: 7, height: 7)
             NSGraphicsContext.current?.compositingOperation = .clear // a gap between dot and mark
-            NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+            NSBezierPath(ovalIn: r.insetBy(dx: -1.5, dy: -1.5)).fill()
             NSGraphicsContext.current?.compositingOperation = .sourceOver
-            NSColor.black.setFill()
-            NSBezierPath(ovalIn: dot).fill()
+            (dark ? NSColor(srgbRed: 1, green: 0.70, blue: 0.28, alpha: 1) : NSColor(srgbRed: 0.85, green: 0.45, blue: 0, alpha: 1)).setFill()
+            NSBezierPath(ovalIn: r).fill()
             return true
         }
-        image.isTemplate = true
+        image.cacheMode = .never
+        image.isTemplate = !live && !dot
         return image
-    }()
-
-    /// One-colour version that follows the menu bar's (or text's) colour.
-    static let template: NSImage = {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { r in
-            drawMark(in: r.insetBy(dx: 1.5, dy: 1.5), color: .black, accent: .black)
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }()
+    }
 }

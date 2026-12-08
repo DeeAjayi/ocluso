@@ -493,6 +493,9 @@ func (a *App) usedIn(f *store.File, token string) string {
 	}
 	var names []string
 	for _, p := range u.of(token) {
+		if p.Folder == "/" { // started by an app or a service: says nothing to the user
+			continue
+		}
 		if p.Exists {
 			names = append(names, p.label())
 		} else if p.Folder == "" && len(p.Servers) > 0 {

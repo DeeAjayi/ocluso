@@ -42,8 +42,8 @@ git clone https://github.com/DeeAjayi/ocluso && cd ocluso
 Use `./install.sh --no-gui` for the CLI only.
 
 **Uninstall.** Run `ocluso teardown`. It lists the `.env` files and MCP servers that rely on ocluso; put back the
-keys you still need with `ocluso copy NAME`. Then `brew uninstall ocluso`, or delete `~/.local/bin/ocluso` and
-`~/Applications/Ocluso.app`. `~/.config/ocluso` holds the list of your key names: without it, ocluso can't find their values in
+keys you still need with `ocluso copy NAME`, and key files and SSH keys with `ocluso keep --back NAME`. Then `brew uninstall ocluso`, or delete `~/.local/bin/ocluso` and
+`~/Applications/Ocluso.app`. `~/.config/ocluso` holds your key files and the list of your key names: without it, ocluso can't find their values in
 the keychain again, so delete it last.
 
 ### Coming from tokenward
@@ -102,6 +102,7 @@ ocluso check                              # online: tests each token, records re
 | `import [FILE…] [--only NAME,…]` | Copy credentials from `.env`, `.npmrc` or `~/.aws/credentials` into the store. The files are not changed. Humans only |
 | `convert [FILE…]` | Move the keys in `.env` into ocluso; the file keeps `VAR=ocluso://NAME`. `--example` writes `.env.example`. Humans only. See [below](#keys-in-env-files) |
 | `convert FILE` / `run --file FILE -- CMD {}` | The same for `.tfvars`, `.npmrc`, `.yarnrc.yml`, Compose and [any other config file](#keys-in-other-config-files) |
+| `keep FILE…` / `ssh` | Take in a key that is a file: an SSH key, `.pem`, `.p8`, `.p12`, a service account. See [below](#key-files-and-ssh-keys). Humans only |
 | `dotenv [FILE…] [--json]` | Which keys the env files here refer to, and which are still plain text |
 | `providers` | List the services ocluso can check tokens against |
 | `rotate NAME --auto` | GitLab only: GitLab replaces the token itself and revokes the old value at once |
@@ -291,6 +292,38 @@ get the real one. Neither can a key that another repository's approval added.
 **These files are requests** too. What a repository brought along does nothing until you run
 `ocluso trust FILE`, and you are asked again when a key is used in another place, or when anything in
 `.npmrc` or `.yarnrc.yml` changes: a registry, proxy or plugin there decides who gets the key.
+
+### Key files and SSH keys
+
+```bash
+ocluso keep --find                                   # key files in ~/.ssh and ~/Downloads
+ocluso keep ~/Downloads/AuthKey_ABC123DEF4.p8         # shows the plan, then asks
+ocluso run -t APPLE_KEY_ABC123DEF4 -- xcrun notarytool submit App.zip --key {}
+ocluso keep ~/.ssh/id_ed25519                         # ssh and git go on working
+ocluso keep --back ssh-ed25519                        # undo: write the file again
+```
+
+`keep` stores the file, reads it back, and only then deletes it, together with identical copies in the same folder. If
+a shell file, `~/.gitconfig` or `~/.aws/config` still points at it, the file stays. Time Machine, iCloud and your
+browser may keep a copy that ocluso can't reach.
+
+**Key files.** A command gets the path of a temporary copy that only you can read, in place of `{}` and in the key's
+variable. It goes when the command ends. While the command runs, other programs of yours could read it. In
+the output, the key and the file as base64 are hidden; other forms are not. Key files are
+off-limits to AI agents unless you say `--agents`. An end date is read from the file if it has one, as certificates
+do. Otherwise `--remind 365d` reminds you. An AWS `accessKeys.csv` becomes two ordinary keys.
+
+**SSH keys** are never handed out. `keep` adds a few lines to `~/.ssh/config`, and from then on `ssh` and `git` ask
+ocluso to sign. Every use is in `ocluso log`. `--no-agents` and `ocluso edit NAME --touch-id` work for them too. The
+public half stays where the key was, so `ssh -i` and `IdentityFile` go on working, and a host is only offered the keys
+it is set up for. The SSH agent you had before (the
+system's, 1Password's) is still asked. If ocluso is ever missing, `ssh` skips those lines. A spare copy with a
+passphrase of its own is offered, in case your keychain is lost. As with every SSH agent, programs running as you can
+ask for a signature; `--touch-id` makes each one ask you. What reads the file itself (Ansible, Terraform's `file()`),
+and programs that don't use `ssh` (some Git apps), need `keep --back`. Commits signed with the key go on working.
+
+Key files are too large for the keychain's own tool. They are kept encrypted in `~/.config/ocluso/keyfiles`, each with
+a key of its own that is in your keychain (or in 1Password, or behind Touch ID). `ocluso move` doesn't take them along.
 
 ### Kubernetes
 
@@ -794,17 +827,20 @@ $ ocluso trust          # shows the tokens, aliases and commands requested, then
 
 ### Desktop app (macOS 14+)
 
-`~/Applications/Ocluso.app` is one window and a menu-bar icon that counts the keys that need you.
+`~/Applications/Ocluso.app` is one window and a menu-bar icon. An amber dot on the icon means something needs you,
+and its middle line turns mint while an agent uses a key.
 **⌃⌥O** opens it from anywhere (Settings turns that off; it needs no Accessibility permission).
 
 - Type to search keys, folders and activity. Arrows move, Return does the main thing, ⌘K checks,
   ⇧⌘C copies, ⌘. shows everything else.
 - First run: one screen with what was found, and one button that does what `ocluso start` does.
-- Adding a key takes a paste. Ocluso sees what kind it is and suggests the name and the commands.
+- Adding a key takes a paste, into the search field or **Add key**, in the window or under the menu-bar
+  icon. Ocluso sees what kind it is and suggests the name and the commands.
 - Replacing a key is one guided flow. If you stop halfway, the app remembers what is left, such as
   revoking the old key.
-- **Home** says in one sentence how things stand, with a button for each thing that needs you.
-  **Clean up** lists every place that still holds a key as plain text, each with its own button.
+- **Home** has a button for each thing that needs you, the last 24 hours of every agent on a line of
+  time, and your keys: whether each works, where it goes, who used it last and when it runs out.
+- **Clean up** lists every place that still holds a key as plain text, each with its own button.
 - **Activity** groups the log by task: "Claude Code in ~/api: 3 commands, 1 blocked". Choose who,
   what and when above the chart; click a bar to see only that hour or day.
 - **Agents** shows each agent's last 24 hours, whether it is connected, and which keys it can use.
@@ -812,6 +848,8 @@ $ ocluso trust          # shows the tokens, aliases and commands requested, then
 - Drop a `.env` file on the window (or ⌘O) to convert it.
 - Copy after Touch ID or your password (Settings). The clipboard is cleared after 30 seconds, and
   the value is marked concealed so clipboard managers skip it.
+- Text size is in Settings (or ⌘+ and ⌘−). Light or dark, Increase Contrast, Reduce Transparency and
+  Reduce Motion follow your Mac's own settings.
 - Notifications when a key runs out, stops working or is due for replacement, and background
   checks every N hours (Settings; on by default, 12h).
 

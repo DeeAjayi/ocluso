@@ -479,7 +479,11 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 		}
 	}
 	sel := applyUses(f, firstNonEmpty(args.Cwd, "."), "", names, aliases, explicit, false)
+	a.lendFiles = true // guardLent removes them if this server is stopped
 	r, err := a.resolveTokens(f, sel.names, sel.aliases, explicit, "")
+	if r != nil {
+		defer r.keys.close()
+	}
 	if err == nil {
 		err = sel.enforce(r)
 	}
@@ -756,6 +760,9 @@ func (s *mcpServer) requestRotation(ctx context.Context, a *App, raw json.RawMes
 	}
 	if t.Kube != nil {
 		return requestStatus("error", t.Name, "this is a Kubernetes login; ask the user to get a new one into kubeconfig and run: ocluso kube move")
+	}
+	if t.KeyFile != nil {
+		return requestStatus("error", t.Name, "this is a key file; ask the user to get a new one and run: ocluso keep FILE --replace "+t.Name)
 	}
 	if t.From != "" {
 		return requestStatus("error", t.Name, "this value is kept in "+storeLabel(t.Store)+", which ocluso only reads; ask the user to change it there")

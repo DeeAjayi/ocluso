@@ -309,7 +309,7 @@ func (a *App) cmdAsk(in []string) error {
 		}
 	case t == nil:
 		return noToken(f, q.Name)
-	case t.AWSProfile != "" || t.Kube != nil || t.From != "":
+	case t.AWSProfile != "" || t.Kube != nil || t.KeyFile != nil || t.From != "":
 		return fmt.Errorf("%s can't be replaced here", q.Name)
 	default:
 		if err := a.lockGone(t); err != nil {

@@ -32,7 +32,7 @@ final class Nav: ObservableObject {
     static let shared = Nav()
 
     /// `keys` is Home: what needs you, and the keys used last. `vault` is every key.
-    enum Page: String, CaseIterable { case keys = "Home", vault = "Keys", activity = "Activity", integrations = "Agents" }
+    enum Page: String, CaseIterable { case keys = "Home", vault = "Keys", activity = "Activity", integrations = "Agents", clean = "Clean up" }
     enum Item: Hashable {
         case ask(String), key(String), tip(String), folder(String), task(String), command(String), tool(String), server(String), health, plain
     }
@@ -83,6 +83,7 @@ final class Nav: ObservableObject {
         case .vault: all = q.isEmpty ? [Group(title: "Keys", items: (store.tokens.filter(\.needsAttention) + working).map { .key($0.name) })] : Array(results.prefix(1))
         case .activity: all = [Group(title: "Activity", items: shownTasks.map { .task($0.id) })]
         case .integrations: all = integrationGroups
+        case .clean: all = q.isEmpty ? [] : results
         }
         return all.filter { !$0.items.isEmpty }
     }
@@ -117,14 +118,15 @@ final class Nav: ObservableObject {
 
     /// Keys in shell files, .env files and MCP settings are one thing to the user: keys in plain text.
     /// One card says so, and its button shows every place with its own way out.
-    private static func together(_ tips: [Tip], _ n: (shell: Int, env: Int, mcp: Int)) -> [Tip] {
-        let plain = tips.filter { $0.id == "rc" || $0.id == "mcp" || $0.id.hasPrefix("env-") }
+    private static func together(_ tips: [Tip], _ n: (shell: Int, env: Int, mcp: Int, files: Int)) -> [Tip] {
+        let plain = tips.filter { $0.id == "rc" || $0.id == "mcp" || $0.id == "ssh" || $0.id.hasPrefix("env-") }
         guard plain.count > 1 else { return tips }
         var places: [String] = []
         if n.shell > 0 { places.append("\(n.shell) in shell files") }
         if n.env > 0 { places.append("\(n.env) in .env files") }
         if n.mcp > 0 { places.append("\(n.mcp) in MCP settings") }
-        let total = n.shell + n.env + n.mcp
+        if n.files > 0 { places.append("\(Fmt.count(n.files, "key file"))") }
+        let total = n.shell + n.env + n.mcp + n.files
         let one = Tip(id: "plain", symbol: "eye", title: "\(Fmt.count(total, "key")) in plain text", short: places.joined(separator: ", "),
                       text: places.joined(separator: ", ") + ". Any program can read them.", button: "Clean up", command: "ocluso start", covers: plain.map(\.id)) { Nav.shared.open(.plain) }
         var out = tips.filter { t in !plain.contains { $0.id == t.id } }
@@ -237,6 +239,7 @@ final class Nav: ObservableObject {
     /// Opens `i` on top of the page you are on, so Back leads to where you came from.
     /// What lives on one page only (a row in Activity, a card on Home) goes to that page.
     func open(_ i: Item) {
+        if i == .plain { return go(.clean) }
         switch i {
         case .task(let id):
             clearFilters()
@@ -249,7 +252,7 @@ final class Nav: ObservableObject {
         query = ""
         chosen[page] = i
         switch i {
-        case .key, .folder, .tool, .server, .health, .plain: opened = i
+        case .key, .folder, .tool, .server, .health: opened = i
         default: opened = nil
         }
     }
@@ -287,6 +290,7 @@ final class Nav: ObservableObject {
         case .started: return MenuEntry(title: "Continue") { [store] in store.sheet = .rotate(t) }
         case .none: break
         }
+        if let k = t.key_file { return t.needsAttention && !k.isSSH ? MenuEntry(title: "Replace") { Self.replaceFile(t) } : (opened == nil ? MenuEntry(title: "Open") { [weak self] in self?.open(.key(t.name)) } : MenuEntry(title: "Edit") { [store] in store.sheet = .edit(t) }) }
         if t.isUnverified, !KeyWords.hasCheck(t) { return MenuEntry(title: "Edit") { [store] in store.sheet = .edit(t) } } // to say what it is for
         if !t.canReplace || t.isUnverified {
             return MenuEntry(title: "Check", enabled: !store.busy) { [store] in Task { await store.check(t.name) } }
@@ -316,7 +320,7 @@ final class Nav: ObservableObject {
         case .command(let title): return commands.first { $0.title == title }.map { c in MenuEntry(title: "Go", enabled: c.enabled) { [weak self] in self?.query = ""; c.run() } }
         case .folder(let f): return opened == nil ? MenuEntry(title: "Open") { [weak self] in self?.open(.folder(f)) } : MenuEntry(title: "Show in Finder") { Self.reveal(f) }
         case .task(let id):
-            if page == .keys { return MenuEntry(title: "Show in Activity") { [weak self] in self?.open(.task(id)) } }
+            if page != .activity { return MenuEntry(title: "Show in Activity") { [weak self] in self?.open(.task(id)) } }
             return MenuEntry(title: expanded.contains(id) ? "Close" : "Open") { [weak self] in self?.toggle(id) }
         case .tool(let id): return store.tools.first { $0.id == id }.flatMap { toolAction($0) } ?? (opened == nil ? MenuEntry(title: "Open") { [weak self] in self?.open(.tool(id)) } : nil)
         case .server(let id): return store.integrations?.mcp_servers?.first { $0.id == id }.flatMap { serverAction($0) }
@@ -359,6 +363,25 @@ final class Nav: ObservableObject {
 
     func toggle(_ id: String) { if expanded.remove(id) == nil { expanded.insert(id) } }
 
+    static func replaceFile(_ t: Token) {
+        guard let u = AppCommands.chooseFile("Choose the new key file for \(t.name)") else { return }
+        TokenStore.shared.show(.key(t.name), sheet: .keep(path: u.path, replacing: t))
+    }
+    /// Writes the key to disk in plain text, where the user says.
+    static func putBack(_ t: Token, _ k: KeyFileInfo) {
+        let p = NSSavePanel()
+        p.message = "This writes \(t.name) to disk in plain text. Ocluso keeps its copy too."
+        p.prompt = "Write File"
+        p.nameFieldStringValue = k.file
+        p.showsHiddenFiles = true
+        if let from = k.from { p.directoryURL = URL(fileURLWithPath: from).deletingLastPathComponent() }
+        guard p.runModal() == .OK, let u = p.url else { return }
+        Task {
+            let r = await TokenStore.shared.perform(["keep", "--back", t.name, u.path, "--yes", "--json"])
+            if r.ok { TokenStore.shared.succeeded("Wrote \(u.lastPathComponent)"); await TokenStore.shared.refreshKeyFiles() } else { TokenStore.shared.failed(r.message) }
+        }
+    }
+
     static func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: Folder.full(path))]) }
 
     /// Everything that can be done with a key, most likely first.
@@ -366,9 +389,13 @@ final class Nav: ObservableObject {
         let noCLI = store.loadState == .cliMissing
         var out: [MenuEntry] = []
         if t.canReplace { out.append(MenuEntry(title: "Replace…", key: "r", modifiers: [.command, .shift], enabled: !noCLI) { [store] in store.show(.key(t.name), sheet: .rotate(t)) }) }
+        if let k = t.key_file {
+            if !k.isSSH { out.append(MenuEntry(title: "Replace with a File…", enabled: !noCLI) { Self.replaceFile(t) }) }
+            out.append(MenuEntry(title: "Put the File Back…", enabled: !noCLI) { Self.putBack(t, k) })
+        }
         if t.isElsewhere { out.append(changedAction(t)) }
         if store.canSignIn(t) { out.append(MenuEntry(title: "Sign In…", enabled: !store.busy) { [store] in Task { await store.signIn(t) } }) }
-        out.append(MenuEntry(title: "Check", key: "k", enabled: !store.busy && !noCLI) { [store] in Task { await store.check(t.name) } })
+        if t.key_file == nil { out.append(MenuEntry(title: "Check", key: "k", enabled: !store.busy && !noCLI) { [store] in Task { await store.check(t.name) } }) }
         if store.canCopy(t) { out.append(MenuEntry(title: "Copy for \(Clipboard.seconds) Seconds", key: "c", modifiers: [.command, .shift]) { [store] in Task { await store.copy(t) } }) }
         out.append(MenuEntry(title: "Edit…", key: "e", enabled: !noCLI) { [store] in store.show(.key(t.name), sheet: .edit(t)) })
         if t.hasValue, !t.isElsewhere {
@@ -393,6 +420,7 @@ final class Nav: ObservableObject {
             MenuEntry(title: "Check All Keys", key: "k", modifiers: [.command, .shift], enabled: ok && !store.busy && !store.tokens.isEmpty) { [store] in Task { await store.check() } },
             store.canConvert ? MenuEntry(title: "Convert a .env File…", key: "o", enabled: ok) { [store] in if let url = AppCommands.chooseFile("Choose a .env file") { store.show(sheet: .convert(url)) } } : nil,
             MenuEntry(title: "Import from a File…", enabled: ok) { [store] in if let url = AppCommands.chooseFile() { store.show(sheet: .importFile(url)) } },
+            MenuEntry(title: "Store a Key File…", enabled: ok) { [store] in if let url = AppCommands.chooseFile("Choose an SSH key, .pem, .p8, .p12 or service account") { store.show(sheet: .keep(path: url.path, replacing: nil)) } },
             sheet("Import from Shell Files…", .importRC),
             sheet("Add an AWS Profile…", .awsProfile, enabled: !store.awsProfiles.isEmpty),
             sheet("Connect Terminal & AI Agents…", .agents),
@@ -475,6 +503,15 @@ final class Nav: ObservableObject {
         if !store.tokens.isEmpty, !agents.isEmpty, !agents.contains("set up"), agents.contains(where: { $0 != "n/a" }) {
             out.append(Tip(id: "agents", symbol: "sparkles", title: "Connect your AI agents", short: "They use keys without being shown them",
                            text: "Then they use your keys without being shown one.", button: "Connect", command: "ocluso setup") { [store] in store.sheet = .agents })
+        }
+        for f in store.downloads.prefix(3) {
+            out.append(Tip(id: "file-\(f.path)", symbol: KeyFileInfo.symbol(f.kind), title: "A key is in \(f.folder)", short: Outside.name(f.file, max: 50),
+                           text: "\(Outside.name(f.file, max: 50)), \(f.label). Any program can read it.", button: "Store", command: "ocluso keep \(Folder.quoted(f.path))") { [store] in store.sheet = .keep(path: f.path, replacing: nil) })
+        }
+        if let f = store.openSSH.first {
+            let n = store.openSSH.count
+            out.append(Tip(id: "ssh", symbol: "terminal", title: n == 1 ? "\(f.file) has no passphrase" : "\(n) SSH keys without a passphrase", short: store.openSSH.map(\.file).joined(separator: ", "),
+                           text: "Any program can copy \(n == 1 ? "it" : "them"). Kept in Ocluso, ssh and git work as before and nothing gets the key.", button: n == 1 ? "Protect" : "Show", command: "ocluso keep \(Folder.quoted(f.path))") { [weak self, store] in if n == 1 { store.sheet = .keep(path: f.path, replacing: nil) } else { self?.go(.clean) } })
         }
         // A copy somewhere else still has the key from before it was replaced.
         for t in store.tokens {

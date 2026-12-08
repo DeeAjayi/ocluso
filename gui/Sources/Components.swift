@@ -19,6 +19,7 @@ import SwiftUI
 
     /// What to do about it, for a notification.
     static func advice(_ t: Token) -> String {
+        if let k = t.key_file { return k.isSSH ? "Make a new SSH key, put it on your servers and store it here. Then delete this one." : "Get a new file, then choose Replace." }
         if t.isInvalid { return t.canReplace ? "\(provider(t)) no longer accepts it. Replace it to keep your commands working." : "\(provider(t)) no longer accepts it." }
         return t.canReplace ? "Make a new one at \(provider(t)) and paste it into Ocluso." : (t.isElsewhere ? "Change it in \(t.storeLabel), then check it in Ocluso." : "Sign in again.")
     }
@@ -37,6 +38,7 @@ import SwiftUI
 
     /// The one status line on the key's page.
     static func status(_ t: Token) -> (word: String, rest: String, color: Color) {
+        if let k = t.key_file { return (k.label, (k.id.map { $0.isEmpty ? "" : " " + Outside.text($0, max: 60) } ?? "") + ", kept in Ocluso", Theme.ink) }
         guard let c = t.last_check else {
             return ("Not checked yet", hasCheck(t) ? "" : ". Choose its provider under Edit", Theme.soft)
         }
@@ -114,83 +116,84 @@ enum ProviderStyle {
     }
 }
 
+/// The provider's own mark in ink, or its initials. From 34 points on it sits in a box of its own.
 struct ProviderMark: View {
     let provider: String?
     var name = "" // its initial stands in when the provider is unknown
-    var size: CGFloat = 28
+    var size: CGFloat = 22
     var body: some View {
         let i = ProviderStyle.info(provider)
         let letters = provider == nil || provider == "none" ? String(name.prefix(1)).uppercased() : i.letters
-        let c = Theme.hex(i.color)
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).fill(c)
-            .overlay(LinearGradient(colors: [.white.opacity(0.2), .clear], startPoint: .top, endPoint: .center).clipShape(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(.white.opacity(0.16)))
-            .frame(width: size, height: size)
-            .overlay {
-                if let slug = ProviderStyle.slug(provider), let mark = BrandIcons.image(slug) {
-                    Image(nsImage: mark).resizable().renderingMode(.template).scaledToFit().frame(width: size * 0.56, height: size * 0.56)
-                } else if letters.isEmpty {
-                    Image(systemName: "key.fill").font(.system(size: size * 0.42, weight: .semibold))
-                } else {
-                    Text(letters).font(.system(size: size * (letters.count > 2 ? 0.33 : 0.42), weight: .bold, design: .rounded)).fixedSize()
-                }
+        Glyph(size: size) {
+            if let slug = ProviderStyle.slug(provider), let mark = BrandIcons.image(slug) {
+                Image(nsImage: mark).resizable().renderingMode(.template).scaledToFit()
+            } else if letters.isEmpty {
+                Image(systemName: "key").resizable().scaledToFit().fontWeight(.medium)
+            } else {
+                Text(letters).font(.system(size: size * (letters.count > 2 ? 0.34 : (letters.count > 1 ? 0.42 : 0.56)), weight: .bold)).fixedSize()
             }
-            .foregroundStyle(.white)
+        }
+        .foregroundStyle(Theme.ink)
+    }
+}
+
+/// A key's mark: its provider's, or what kind of file it is.
+struct KeyMark: View {
+    let token: Token?
+    var name = ""
+    var size: CGFloat = 22
+    var body: some View {
+        if let k = token?.key_file { SymbolMark(symbol: KeyFileInfo.symbol(k.kind), tint: Theme.ink, size: size) } else { ProviderMark(provider: token?.provider, name: token?.name ?? name, size: size) }
+    }
+}
+
+/// Centres a mark; large ones get a hairline box.
+private struct Glyph<Content: View>: View {
+    let size: CGFloat
+    @ViewBuilder var content: Content
+    var body: some View {
+        let boxed = size >= 34
+        content.frame(width: size * (boxed ? 0.5 : 0.68), height: size * (boxed ? 0.5 : 0.68))
+            .frame(width: size, height: size)
+            .background { if boxed { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.raised).strokeBorder(Theme.line) } }
             .accessibilityHidden(true)
     }
 }
 
-/// A symbol in the shape of a provider mark, for things that are not keys.
+/// A symbol in the place of a mark, for things that are not keys.
 struct SymbolMark: View {
     let symbol: String
-    var tint = Theme.accent
-    var size: CGFloat = 28
+    var tint = Theme.soft
+    var size: CGFloat = 22
     var body: some View {
-        Image(systemName: symbol).font(.system(size: size * 0.46, weight: .semibold)).foregroundStyle(tint)
-            .frame(width: size, height: size)
-            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
-            .accessibilityHidden(true)
+        Glyph(size: size) { Image(systemName: symbol.replacingOccurrences(of: ".fill", with: "")).font(.system(size: size * (size >= 34 ? 0.42 : 0.62), weight: .medium)) }.foregroundStyle(tint)
     }
 }
 
 /// Who did something: you, or an agent.
 struct ActorMark: View {
     let actor: String
-    var size: CGFloat = 28
+    var size: CGFloat = 22
     var body: some View {
         switch actor {
-        case "human": round(Image(systemName: "person.fill").font(.system(size: size * 0.44)), Theme.you)
-        case "check": round(Image(systemName: "checkmark").font(.system(size: size * 0.4, weight: .bold)), Theme.good)
-        case "claude-code": letters("CC", 0xC8623F, "claude")
-        case "codex": letters("CX", 0x0F8F73)
-        case "cursor": letters("CU", 0x2B2B33, "cursor")
-        case "claude-desktop": letters("CD", 0xC8623F, "claude")
-        case "gemini-cli": letters("G", 0x2F6FE4, "googlegemini")
-        case "windsurf": letters("W", 0x0E7F86, "windsurf")
-        case "devin": letters("D", 0x0E7F86)
-        case "copilot": letters("CP", 0x24292F, "githubcopilot")
-        case "vscode": letters("VS", 0x1F6FB8)
-        default: round(Image(systemName: "sparkles").font(.system(size: size * 0.46, weight: .semibold)), Theme.agent)
+        case "human": symbol("person", Theme.you)
+        case "check": symbol("checkmark", Theme.good)
+        case "claude-code", "claude-desktop": mark("claude", Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? Theme.ns(0xE08A6A) : Theme.ns(0xB9552F) }))
+        case "codex": letters("CX")
+        case "cursor": mark("cursor")
+        case "gemini-cli": mark("googlegemini")
+        case "windsurf": mark("windsurf")
+        case "devin": letters("D")
+        case "copilot": mark("githubcopilot")
+        case "vscode": letters("VS")
+        default: symbol("sparkles", Theme.agent)
         }
     }
-    private func round(_ i: some View, _ tint: Color) -> some View {
-        i.foregroundStyle(tint).frame(width: size, height: size).background(tint.opacity(0.15), in: Circle()).accessibilityHidden(true)
+    private func symbol(_ n: String, _ tint: Color) -> some View { Glyph(size: size) { Image(systemName: n).font(.system(size: size * (size >= 34 ? 0.42 : 0.6), weight: .medium)) }.foregroundStyle(tint) }
+    @ViewBuilder private func mark(_ slug: String, _ tint: Color = Theme.ink) -> some View {
+        if let m = BrandIcons.image(slug) { Glyph(size: size) { Image(nsImage: m).resizable().renderingMode(.template).scaledToFit() }.foregroundStyle(tint) }
     }
-    /// The agent's own mark on its colour, or its initials where there is no mark to use.
-    private func letters(_ s: String, _ c: UInt32, _ slug: String? = nil) -> some View {
-        ZStack {
-            Circle().fill(LinearGradient(colors: [Theme.hex(c).opacity(0.86), Theme.hex(c)], startPoint: .top, endPoint: .bottom))
-            if let slug, let mark = BrandIcons.image(slug) {
-                Image(nsImage: mark).resizable().renderingMode(.template).scaledToFit().frame(width: size * 0.56, height: size * 0.56)
-            } else {
-                Text(s).font(.system(size: size * 0.4, weight: .bold, design: .rounded))
-            }
-        }
-        .foregroundStyle(.white)
-        .frame(width: size, height: size)
-        .overlay(Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom)))
-        .accessibilityHidden(true)
-    }
+    private func letters(_ s: String) -> some View { Glyph(size: size) { Text(s).font(.system(size: size * 0.42, weight: .bold)).fixedSize() }.foregroundStyle(Theme.ink) }
 }
 
 // MARK: - Layout helpers
@@ -207,9 +210,9 @@ struct InlineError: View {
 struct Chip: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Theme.selection.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        Text(text).font(.ui(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Theme.field, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .foregroundStyle(Theme.ink)
     }
 }
@@ -264,14 +267,14 @@ struct CommandSnippet: View {
                 copied = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
             } label: {
-                Text(copied ? "Copied" : "Copy").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.accent)
+                Text(copied ? "Copied" : "Copy").font(.ui(size: 11.5, weight: .semibold)).foregroundStyle(Theme.accent)
             }
             .buttonStyle(.plain).help("Copy this command").accessibilityLabel(copied ? "Copied" : "Copy command")
         }
-        .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink)
+        .font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.ink)
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).strokeBorder(Theme.line))
+        .background(Theme.field, in: Theme.shape)
+        .overlay(Theme.shape.strokeBorder(Theme.line))
     }
 }
 
@@ -291,7 +294,7 @@ struct FixText: View {
         }
     }
     private func sentence(_ s: String) -> some View {
-        Text(KeyWords.sentence(s)).font(.system(size: 13)).foregroundStyle(Theme.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        Text(KeyWords.sentence(s)).font(.ui(size: 13)).foregroundStyle(Theme.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
 }
 

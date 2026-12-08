@@ -52,6 +52,7 @@ func (a *App) noteUpgrade(cmd string) {
 	}
 	if cmd != "doctor" && cmd != "teardown" { // doctor changes nothing
 		a.healShims()
+		a.healSSH()
 	}
 	b, err := os.ReadFile(versionFile())
 	if err == nil && strings.TrimSpace(string(b)) == series(Version) {

@@ -53,6 +53,7 @@ struct Token: Codable, Identifiable, Hashable {
     var check: CustomCheck?
     var last_check: LastCheck?
     var copies: [Copy]?
+    var key_file: KeyFileInfo? // a file, not a line of text
     var health: HealthReport
 
     /// A place outside this Mac that has the key too (`ocluso send`).
@@ -118,8 +119,8 @@ struct Token: Codable, Identifiable, Hashable {
     }
     /// False for AWS profiles, which have no value to copy or replace.
     var hasValue: Bool { aws_profile == nil }
-    var canCopy: Bool { hasValue && !isElsewhere && !asksTouchID } // in a terminal: ocluso copy NAME
-    var canReplace: Bool { hasValue && !isElsewhere }
+    var canCopy: Bool { hasValue && !isElsewhere && !asksTouchID && key_file == nil } // in a terminal: ocluso copy NAME
+    var canReplace: Bool { hasValue && !isElsewhere && key_file == nil }
     /// Something the user has to act on. A check that could not run is usually
     /// just being offline, so it is not enough on its own.
     /// An old copy elsewhere is not a reason to replace the key; its page says so.
@@ -340,7 +341,7 @@ struct ImportResponse: Codable {
 struct BackendResponse: Codable { var `default`: String }
 
 enum SheetKind: Identifiable {
-    case add, edit(Token), rotate(Token), agents, connect(IntegrationsResponse.Tool), importRC, awsProfile, importFile(URL), start, moveMCP(IntegrationsResponse.Server), convert(URL), addFor(name: String, file: URL)
+    case add, edit(Token), rotate(Token), agents, connect(IntegrationsResponse.Tool), importRC, awsProfile, importFile(URL), start, moveMCP(IntegrationsResponse.Server), convert(URL), addFor(name: String, file: URL), keep(path: String, replacing: Token?)
     var id: String {
         switch self {
         case .add: return "add"
@@ -355,6 +356,7 @@ enum SheetKind: Identifiable {
         case .convert(let u): return "convert-\(u.path)"
         case .addFor(let n, _): return "add-\(n)"
         case .moveMCP(let s): return "mcp-\(s.id)"
+        case .keep(let p, _): return "keep-\(p)"
         }
     }
 }
@@ -489,6 +491,7 @@ final class TokenStore: ObservableObject {
     var addedFor: [String: Set<String>] = [:]
     /// A key pasted into the search field, on its way to the Add form. Never shown.
     var caught = ""
+    var addInFull = false // the next Add form shows every option
 
     @Published var backgroundChecks: Bool = UserDefaults.standard.object(forKey: "backgroundChecks") as? Bool ?? true {
         didSet { UserDefaults.standard.set(backgroundChecks, forKey: "backgroundChecks") }
@@ -507,6 +510,18 @@ final class TokenStore: ObservableObject {
         didSet { UserDefaults.standard.set(authBeforeCopy, forKey: "authBeforeCopy") }
     }
     /// Control-Option-O opens the window from anywhere.
+    /// Key files in ~/.ssh, and in Downloads if the user lets Ocluso look there.
+    @Published var keyFiles: [KeyFound] = []
+    var knownDownloads: Set<String>? // after the first look that worked
+    @Published var watchDownloads = UserDefaults.standard.bool(forKey: "watchDownloads") {
+        didSet { UserDefaults.standard.set(watchDownloads, forKey: "watchDownloads"); DownloadsWatch.shared.update(on: watchDownloads); Task { await refreshKeyFiles() } }
+    }
+    @Published var autoKeep = UserDefaults.standard.bool(forKey: "autoKeep") { didSet { UserDefaults.standard.set(autoKeep, forKey: "autoKeep") } }
+    /// 0 standard, 1 large, 2 larger. The window and the panel are drawn anew when it changes.
+    @Published var textSize = UserDefaults.standard.integer(forKey: "textSize") {
+        willSet { Theme.scale = Theme.scale(newValue) }
+        didSet { UserDefaults.standard.set(textSize, forKey: "textSize") }
+    }
     @Published var shortcutOn = UserDefaults.standard.object(forKey: "shortcutOn") as? Bool ?? true {
         didSet { UserDefaults.standard.set(shortcutOn, forKey: "shortcutOn"); HotKey.shared.update(on: shortcutOn) }
     }
@@ -645,6 +660,7 @@ final class TokenStore: ObservableObject {
             await refreshReports()
         }
         // Offline refresh every minute; network checks per the user's interval.
+        DownloadsWatch.shared.update(on: watchDownloads)
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.tick() }
         }
@@ -726,6 +742,7 @@ final class TokenStore: ObservableObject {
         if newIntegrations != integrations { integrations = newIntegrations }
         if newDoctor != doctor { doctor = newDoctor }
         sources = newSources?.sources ?? []
+        await refreshKeyFiles()
         let newLogTo = await l
         if newLogTo != logTo { logTo = newLogTo }
         await CLI.loadVersions()
@@ -953,12 +970,13 @@ enum Notifier {
         guard available else { return }
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "token", actions: [UNNotificationAction(identifier: "rotate", title: "Replace…", options: .foreground)], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "file", actions: [UNNotificationAction(identifier: "keep", title: "Store and Clean Up"), UNNotificationAction(identifier: "review", title: "Review…", options: .foreground)], intentIdentifiers: []),
         ])
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     /// The same `id` replaces an earlier notification. `token` is a name, never a value.
-    static func post(id: String, title: String, body: String, token: String? = nil, ask: String? = nil) {
+    static func post(id: String, title: String, body: String, token: String? = nil, ask: String? = nil, file: String? = nil) {
         guard available else { return }
         let c = UNMutableNotificationContent()
         c.title = title
@@ -968,6 +986,10 @@ enum Notifier {
             c.userInfo = ["token": token]
         }
         if let ask { c.userInfo = ["ask": ask] }
+        if let file {
+            c.categoryIdentifier = "file"
+            c.userInfo = ["file": file]
+        }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 }

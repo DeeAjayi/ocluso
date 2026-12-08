@@ -6,9 +6,10 @@ struct MenuBarLabel: View {
 
     var body: some View {
         let n = store.attentionCount
+        let live = store.agentDays.contains { $0.live && !$0.isYou }
         HStack(spacing: 3) {
-            (store.clipboard != nil ? Image(systemName: "doc.on.clipboard.fill") : Image(nsImage: n > 0 ? Brand.badged : Brand.template))
-                .accessibilityLabel("Ocluso")
+            (store.clipboard != nil ? Image(systemName: "doc.on.clipboard.fill") : Image(nsImage: Brand.menuBar(live: live, dot: n > 0)))
+                .accessibilityLabel("Ocluso" + (n == 1 && store.asks.isEmpty ? ", 1 thing needs you" : "") + (live ? ", an agent is using a key" : ""))
             // A waiting agent says so in words: it is the one thing that can't wait.
             if !store.asks.isEmpty { Text(store.asks.count == 1 ? "1 waiting" : "\(store.asks.count) waiting").accessibilityLabel(store.asks.count == 1 ? "An agent is waiting for you" : "\(store.asks.count) agents are waiting for you") }
             else if n > 1 { Text("\(n)").accessibilityLabel("\(n) things need you") }
@@ -23,113 +24,189 @@ struct MenuBarPanel: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
     @ObservedObject private var hotKey = HotKey.shared
+    @State private var adding = false // stays while the panel is closed to go and copy the key
+    @State private var query = ""
+    @State private var focus = 0
+    private static let rows = 5
 
     var body: some View {
-        let keys = store.tokens.sorted { ($0.rank, $0.ends ?? .distantFuture, $0.name) < ($1.rank, $1.ends ?? .distantFuture, $1.name) }
         VStack(spacing: 0) {
-            header
-            if let n = store.notice, n.isError {
-                Text(n.text).font(.system(size: 12)).foregroundStyle(Theme.bad).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 10)
+            if adding, store.loadState != .cliMissing { TokenForm(mode: .add, close: { adding = false }) } else { overview }
+        }
+        .frame(width: S(348))
+        .background(Theme.bg).tint(Theme.accent)
+        .id(store.textSize)
+        // Open, the panel is ready to type or paste into. macOS would choose its first button.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { n in
+            guard let w = n.object as? NSWindow, "\(type(of: w))".contains("MenuBarExtra") else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { focus += 1 } // after SwiftUI made its own choice
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { n in
+            if let w = n.object as? NSWindow, "\(type(of: w))".contains("MenuBarExtra") { query = "" }
+        }
+    }
+
+    private var q: String { query.trimmingCharacters(in: .whitespaces) }
+    /// What needs you first, then the key used last. Or what was typed.
+    private var keys: [Token] {
+        let all = store.tokens.filter(\.needsAttention).sorted { ($0.rank, $0.ends ?? .distantFuture, $0.name) < ($1.rank, $1.ends ?? .distantFuture, $1.name) } + nav.working
+        guard !q.isEmpty else { return all }
+        return all.filter { $0.name.localizedCaseInsensitiveContains(q) || ProviderStyle.info($0.provider).label.localizedCaseInsensitiveContains(q) || ($0.commands ?? []).contains { $0.localizedCaseInsensitiveContains(q) } }
+    }
+
+    @ViewBuilder private var overview: some View {
+        let keys = keys
+        // An agent that waits is shown even while searching.
+        let first = (q.isEmpty || !store.asks.isEmpty) && store.loadState != .cliMissing ? nav.needs.first : nil
+        let rest = keys.filter { k in if case .key(let t) = first { return t.name != k.name }; return true }
+        header
+        if store.loadState != .cliMissing, !store.tokens.isEmpty {
+            FindField { SearchField(text: $query, prompt: "Find, or paste a key to add it", focus: focus, pasted: { query = ""; adding = true }, entered: { if let t = rest.first, !q.isEmpty { store.show(.key(t.name)); query = "" } }) } trailing: { EmptyView() }
+                .padding(.horizontal, 12).padding(.bottom, 12)
+        }
+        if let n = store.notice {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(n.text).font(.ui(size: 12, weight: n.isError ? .regular : .medium)).foregroundStyle(n.isError ? Theme.bad : Theme.good).lineLimit(3).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                if n.isError { Button { store.dismissNotice() } label: { Image(systemName: "xmark") }.buttonStyle(LinkButton(quiet: true)).accessibilityLabel("Dismiss") }
             }
-            // What can't wait is answered right here, without opening the window.
-            if let first = nav.needs.first, store.loadState != .cliMissing {
-                FocusCard(need: first, compact: true).id(first.id).padding(.horizontal, 10).padding(.top, 10)
-                if nav.needs.count > 1 {
-                    Button { store.show(); nav.go(.keys) } label: {
-                        HStack(spacing: 3) { Text("\(nav.needs.count - 1) more on Home"); Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)) }
-                            .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent).frame(maxWidth: .infinity, alignment: .trailing).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).padding(.horizontal, 16).padding(.top, 8)
+            .padding(.horizontal, 14).padding(.bottom, 10)
+        }
+        // What can't wait is answered right here, without opening the window.
+        if let first {
+            if case .ask = first { AskCard(need: first, compact: true).id(first.id).padding(.horizontal, 12).padding(.bottom, 12) } else { PanelNeed(need: first).id(first.id) }
+            if q.isEmpty, nav.needs.count > 1 {
+                Button { store.show(); nav.go(.keys) } label: { MoreLabel("\(nav.needs.count - 1) more on Home").frame(maxWidth: .infinity, alignment: .trailing) }
+                    .buttonStyle(LinkButton()).padding(.horizontal, 14).padding(.vertical, 8)
+            }
+            Hairline()
+        }
+        if q.isEmpty { pulse }
+        if !rest.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(rest.prefix(q.isEmpty ? Self.rows : 8)) { PanelRow(token: $0) }
+                if q.isEmpty, rest.count > Self.rows {
+                    Button { store.show(); nav.go(.vault) } label: { MoreLabel("All \(keys.count) keys").frame(maxWidth: .infinity, minHeight: S(26), alignment: .trailing) }
+                        .buttonStyle(LinkButton()).padding(.horizontal, 14)
                 }
             }
-            let rest = keys.filter { k in if case .key(let t) = nav.needs.first { return t.name != k.name }; return true }
-            pulse
-            if !rest.isEmpty {
-                Scroll { LazyVStack(spacing: 1) { ForEach(rest) { PanelRow(token: $0) } }.padding(8) }
-                    .frame(height: min(CGFloat(rest.reduce(0) { $0 + ($1.needsAttention ? 47 : 37) }) + 16, 250))
-            }
-            Rectangle().fill(Theme.line).frame(height: 1)
-            HStack(spacing: 8) {
-                Button("Open Ocluso") { store.show() }.buttonStyle(MainButton())
-                    .help(hotKey.active ? "\(HotKey.label) from anywhere" : "")
-                Button("Check all") { Task { await store.check() } }.buttonStyle(MainButton(strong: false))
-                    .disabled(store.busy || store.tokens.isEmpty || store.loadState == .cliMissing)
-                if store.busy { ProgressView().controlSize(.small) }
-                Spacer(minLength: 0)
-                SettingsLink { Image(systemName: "gearshape") }.buttonStyle(IconButton()).help("Settings").accessibilityLabel("Settings")
-                    // Without a Dock icon the app is not active, and Settings would open behind other windows.
-                    .simultaneousGesture(TapGesture().onEnded { NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true) })
-                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.buttonStyle(IconButton()).help("Quit Ocluso").accessibilityLabel("Quit Ocluso")
-            }
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.vertical, 5)
+        } else if !q.isEmpty {
+            Text("No key matches").font(.ui(size: 13)).foregroundStyle(Theme.soft).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 14)
         }
-        .frame(width: 330)
-        .background(Theme.paper).tint(Theme.accent)
+        Hairline()
+        HStack(spacing: 8) {
+            Button { adding = true } label: { Label("Add key", systemImage: "plus") }.buttonStyle(MainButton(strong: nav.needs.isEmpty))
+                .disabled(store.loadState == .cliMissing)
+            Button("Open Ocluso") { store.show() }.buttonStyle(MainButton(strong: false))
+                .help(hotKey.active ? "\(HotKey.label) from anywhere" : "")
+            Spacer(minLength: 0)
+            SettingsLink { Image(systemName: "gearshape") }.buttonStyle(IconButton()).help("Settings").accessibilityLabel("Settings")
+                // Without a Dock icon the app is not active, and Settings would open behind other windows.
+                .simultaneousGesture(TapGesture().onEnded { NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true) })
+            Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.buttonStyle(IconButton()).help("Quit Ocluso").accessibilityLabel("Quit Ocluso")
+        }
+        .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 10)
     }
 
     private var header: some View {
-        let mood: Sky.Mood = store.loadState == .loaded || !store.tokens.isEmpty ? (store.attentionCount > 0 ? .evening : .day) : .night
-        return HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(summary).font(.system(size: 16, weight: .bold)).lineLimit(2).minimumScaleFactor(0.8)
-                if let hold = store.clipboard {
-                    HStack(spacing: 8) {
-                        ClipboardCountdown(hold: hold).lineLimit(2)
-                        Button("Clear") { store.clearClipboard() }.buttonStyle(PillButton())
-                    }
-                    .font(.system(size: 12))
-                } else {
-                    Text(second).font(.system(size: 12)).opacity(0.9).lineLimit(2)
+        HStack(spacing: 9) {
+            Mark(size: 20)
+            Text(summary).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            if let hold = store.clipboard {
+                ClipboardCountdown(hold: hold).font(.ui(size: 12)).foregroundStyle(Theme.soft).lineLimit(2).multilineTextAlignment(.trailing)
+                Button("Clear") { store.clearClipboard() }.buttonStyle(PillButton())
+            } else {
+                Text(store.busy ? "Checking…" : second).font(.ui(size: 12)).foregroundStyle(Theme.soft).lineLimit(1)
+                if !store.tokens.isEmpty, store.loadState != .cliMissing {
+                    Button { Task { await store.check() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(IconButton()).disabled(store.busy).help("Check all keys now").accessibilityLabel("Check all keys now")
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if store.clipboard == nil { Sky(mood: mood, fraction: mood == .day ? 0.4 : 0.86, inset: 18).frame(width: 130) }
         }
-        .foregroundStyle(Sky.ink(mood))
-        .padding(.leading, 16).padding(.trailing, 6).frame(height: 76).frame(maxWidth: .infinity)
-        .background(SkyBackground(mood: mood))
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8).frame(minHeight: S(46))
     }
 
-    /// Who is using keys: a face for each, lit while it works.
+    /// The agent that used a key last, on its line of time, and who else did.
     @ViewBuilder private var pulse: some View {
         let days = store.agentDays.filter { $0.last != nil }
-        if !days.isEmpty {
-            HStack(spacing: 10) {
-                ForEach(days.prefix(5)) { d in
-                    Button { nav.who = d.actor; nav.kind = "all"; store.show(); nav.go(.activity) } label: {
-                        HStack(spacing: 5) {
-                            ActorMark(actor: d.actor, size: 20)
-                            if days.count <= 2 { Text(d.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1) }
-                            Text(d.live ? "now" : Fmt.ago(d.last).replacingOccurrences(of: " ago", with: "")).font(.system(size: 11.5, weight: d.live ? .semibold : .regular)).monospacedDigit().foregroundStyle(d.live ? Theme.good : Theme.soft)
-                        }
+        if let d = days.first {
+            let stopped = days.reduce(0) { $0 + $1.blocked.count }
+            Button { nav.clearFilters(); nav.who = days.count == 1 ? d.actor : "all"; store.show(); nav.go(.activity) } label: {
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        ActorMark(actor: d.actor)
+                        Text(d.label).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                        Text(d.live ? "now" : Fmt.ago(d.last).replacingOccurrences(of: " ago", with: "")).font(.ui(size: 12, weight: d.live ? .semibold : .regular)).foregroundStyle(d.live ? Theme.accent : Theme.soft)
+                        ForEach(days.dropFirst().prefix(3)) { ActorMark(actor: $0.actor, size: 18) }
+                        Spacer(minLength: 0)
+                        if stopped > 0 { HStack(spacing: 5) { Diamond(); Text("\(stopped) stopped") }.font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.blocked) }
                     }
-                    .buttonStyle(.plain)
-                    .help("\(d.label): \(Fmt.count(d.uses.count, "command")) with a key today" + (d.blocked.isEmpty ? "" : ", \(d.blocked.count) blocked"))
-                    .accessibilityLabel("\(d.label), \(d.live ? "working now" : "last used a key \(Fmt.ago(d.last))")")
+                    .lineLimit(1).monospacedDigit()
+                    Lane(day: d).frame(height: 22)
                 }
-                Spacer(minLength: 0)
-                let blocked = days.reduce(0) { $0 + $1.blocked.count }
-                if blocked > 0 { Label("\(blocked) blocked", systemImage: "hand.raised.fill").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.warn) }
+                .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
             }
-            .padding(.horizontal, 16).padding(.top, 10)
+            .buttonStyle(.plain).help("The last 24 hours. Click to see them in Activity")
+            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+            .accessibilityLabel("\(d.label), \(d.live ? "working now" : "last used a key \(Fmt.ago(d.last))"). \(stopped) stopped today. Opens Activity")
+            .accessibilityAction { store.show(); nav.go(.activity) }
+            Hairline()
         }
     }
 
     private var second: String {
-        if store.tokens.isEmpty { return store.loadState == .loaded ? "Open Ocluso to add one." : "" }
+        if store.tokens.isEmpty { return "" }
         let checked = store.tokens.compactMap { $0.last_check?.at }.max()
         return checked.map { "Checked \(Fmt.ago($0))" } ?? "Not checked yet"
     }
 
     private var summary: String {
-        if !store.tokens.isEmpty { return store.healthSummary }
+        let n = nav.needs.count
+        if !store.tokens.isEmpty { return store.asks.isEmpty ? (n == 0 ? "All in order" : (n == 1 ? "1 thing needs you" : "\(n) things need you")) : (store.asks.count == 1 ? "\(store.asks[0].who) is waiting" : "\(store.asks.count) agents are waiting") }
         switch store.loadState {
         case .loading: return "Loading your keys…"
-        case .loaded: return "No keys yet"
+        case .loaded: return "No keys yet. Add your first one below."
         case .cliMissing: return "The ocluso command is missing"
         case .failed: return "Your keys could not be loaded"
         }
+    }
+}
+
+/// The most pressing thing, in one row with its button.
+private struct PanelNeed: View {
+    let need: Need
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var nav = Nav.shared
+    var body: some View {
+        VStack(spacing: 0) {
+            Hairline()
+            HStack(spacing: 8) {
+                switch need {
+                case .key(let t):
+                    let main = nav.mainAction(t)
+                    Button { store.show(.key(t.name)) } label: { words(ProviderMark(provider: t.provider, name: t.name), t.name, KeyWords.short(t), t.rank == 0 ? Theme.bad : Theme.warn, mono: true) }.buttonStyle(.plain).help("Open \(t.name)")
+                    Button(main.title == "Open" ? "Replace" : main.title) { store.show(); if main.title == "Open" { store.sheet = .rotate(t) } else { main.run() } }.buttonStyle(MainButton()).disabled(!main.enabled)
+                case .tip(let t):
+                    words(SymbolMark(symbol: t.symbol), t.title, t.short, Theme.soft, mono: false)
+                    Button(t.button) { store.show(); t.run() }.buttonStyle(MainButton())
+                case .ask: EmptyView()
+                }
+            }
+            .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 10).background(Theme.pane)
+            Hairline()
+        }
+    }
+    private func words(_ mark: some View, _ title: String, _ detail: String, _ tint: Color, mono: Bool) -> some View {
+        HStack(spacing: 8) {
+            mark
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.ui(size: mono ? 12.5 : 13, weight: mono ? .medium : .semibold, design: mono ? .monospaced : .default)).foregroundStyle(Theme.ink).truncationMode(.middle)
+                Text(detail).font(.ui(size: 12)).foregroundStyle(tint)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 6)
+        }
+        .contentShape(Rectangle())
     }
 }
 
@@ -140,28 +217,23 @@ private struct PanelRow: View {
     var body: some View {
         let t = token
         Button { store.show(.key(t.name)) } label: {
-            HStack(spacing: 10) {
-                ProviderMark(provider: t.provider, name: t.name, size: 24)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(t.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).truncationMode(.middle)
-                    if t.needsAttention { Text(KeyWords.short(t)).font(.system(size: 11.5)).foregroundStyle(t.rank == 0 ? Theme.bad : Theme.warn) }
-                }
-                .lineLimit(1)
-                Spacer(minLength: t.needsAttention ? 76 : 6) // room for the button on top
-                if !t.needsAttention { Text(t.isUnverified ? KeyWords.trailing(t) : (t.ends.map { "until " + Fmt.short($0) } ?? "")).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).fixedSize() }
+            HStack(spacing: 8) {
+                KeyMark(token: t)
+                Text(t.name).font(.ui(size: 12.5, weight: .medium, design: .monospaced)).foregroundStyle(Theme.ink).truncationMode(.middle)
+                Spacer(minLength: 6)
+                Text(detail(t)).font(.ui(size: 12)).monospacedDigit().foregroundStyle(t.needsAttention ? (t.rank == 0 ? Theme.bad : Theme.warn) : Theme.soft).layoutPriority(1)
             }
-            .padding(.horizontal, 8).frame(height: t.needsAttention ? 46 : 36)
-            .background(over ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .lineLimit(1).padding(.horizontal, 14).frame(minHeight: S(34))
+            .background(over ? Theme.hover : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { over = $0 }
         .contextMenu { MenuItems(entries: Nav.shared.actions(t)) }
         .accessibilityLabel(KeyWords.spoken(t)).help(t.name)
-        .overlay(alignment: .trailing) {
-            if t.needsAttention {
-                let replace = t.canReplace
-                Button(replace ? "Replace" : "Open") { store.show(.key(t.name), sheet: replace ? .rotate(t) : nil) }.buttonStyle(PillButton(strong: true)).padding(.trailing, 8)
-            }
-        }
+    }
+    private func detail(_ t: Token) -> String {
+        if t.isInvalid { return "stopped working" }
+        if t.ends != nil { return KeyWords.left(t) }
+        return t.isUnverified && KeyWords.hasCheck(t) ? KeyWords.trailing(t) : ""
     }
 }

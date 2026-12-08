@@ -26,7 +26,7 @@ func (a *App) Run(argv []string) int {
 	cmd, rest := argv[0], argv[1:]
 	var err error
 	code := -1
-	if cmd != "_ship" && cmd != "help" {
+	if cmd != "_ship" && cmd != "help" && cmd != "_ssh-ready" {
 		tickSender()
 	}
 	// Help and colour are the same for every command, and help never runs it.
@@ -99,6 +99,14 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdClipClear(rest)
 	case "login":
 		err = a.cmdLogin(rest)
+	case "keep":
+		err = a.cmdKeep(rest)
+	case "ssh":
+		err = a.cmdSSH(rest)
+	case "_ssh-ready":
+		return a.cmdSSHReady(rest)
+	case "_ssh-agent":
+		err = a.cmdSSHAgent()
 	case "kube":
 		err = a.cmdKube(rest)
 	case "kube-login":

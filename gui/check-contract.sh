@@ -15,6 +15,8 @@ unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR CODEX_HOME KUBECONFIG ZDOTDIR HISTFILE
 for r in where integrations sources policy; do "$TW" $r --json | "$T/contract" $r; done
 "$TW" log --to --json | "$T/contract" log-to
 "$TW" doctor --json | "$T/contract" doctor # exits 1 or 2 when it finds something
+ssh-keygen -q -t ed25519 -N "" -f "$T/home/id_test"
+if "$TW" keep --find "$T/home" --json >"$T/keep" 2>/dev/null; then "$T/contract" keep <"$T/keep"; else echo "skipped keep: it is not for AI agents"; fi
 if "$TW" start --dry-run --json >"$T/start" 2>/dev/null; then "$T/contract" start <"$T/start"; else echo "skipped start: it is not for AI agents"; fi
 "$TW" _detect </dev/null | "$T/contract" detect
 if "$TW" _asks >"$T/asks" 2>/dev/null; then "$T/contract" asks <"$T/asks"; else echo "skipped asks: it is not for AI agents"; fi

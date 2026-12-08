@@ -141,6 +141,14 @@ Other limits:
   attacker running as you could point `--api-url` at their server. Again: same-user
   attackers are out of scope.
 
+**A key file while a command has it.** Programs that take a key as a file need a path, so a copy is in a private
+temporary folder while the command runs, where your other programs can read it. If ocluso is killed, the copy goes the
+next time ocluso looks. In the output, the key's own lines and the file as base64 are hidden; other forms are not.
+
+**Signatures from ocluso's SSH agent.** It never gives a key away, but programs running as you can ask it to sign, as
+with every SSH agent. Keeping AI agents out relies on recognising them, like everywhere else in ocluso. With
+`ocluso edit NAME --touch-id`, each signature asks you.
+
 ## A stronger setup
 
 In increasing order of strength and friction:

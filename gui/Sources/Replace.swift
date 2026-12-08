@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Replacing a key in four steps: make a new one, paste it, see that it works,
-/// revoke the old one. The sun rises as it goes.
+/// revoke the old one.
 struct ReplaceFlow: View {
     let token: Token
     @EnvironmentObject var store: TokenStore
@@ -62,7 +62,7 @@ struct ReplaceFlow: View {
             if let e = error { InlineError(text: e).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.top, 6) }
             footer.padding(.horizontal, 22).padding(.vertical, 18)
         }
-        .frame(width: 540).fixedSize(horizontal: false, vertical: true)
+        .frame(width: S(540)).fixedSize(horizontal: false, vertical: true)
         .background(Theme.paper)
         .interactiveDismissDisabled(saving)
         .confirmationDialog("Let GitLab replace \(token.name)?", isPresented: $confirmAuto) {
@@ -83,21 +83,21 @@ struct ReplaceFlow: View {
     }
 
     private var header: some View {
-        var mood = Sky.Mood.evening
-        if case .works = outcome { mood = .day }
-        return HStack(spacing: 14) {
-            ProviderMark(provider: token.provider, name: token.name, size: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Replace \(token.name)").font(.system(size: 17, weight: .bold)).lineLimit(2).truncationMode(.middle)
-                Text(token.rotated_at == nil ? "First time" : "Last replaced \(Fmt.ago(token.rotated_at))").font(.system(size: 13)).opacity(0.9)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                ProviderMark(provider: token.provider, name: token.name, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Replace \(token.name)").font(.ui(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(2).truncationMode(.middle)
+                    Text(token.rotated_at == nil ? "First time" : "Last replaced \(Fmt.ago(token.rotated_at))").font(.ui(size: 12.5)).foregroundStyle(Theme.soft)
+                }
+                Spacer(minLength: 8)
             }
-            Spacer(minLength: 8)
-            Sky(mood: mood, fraction: 0.08 + Double(step - 1) * 0.14, inset: 20).frame(width: 190)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: step)
+            .padding(.horizontal, 22).padding(.vertical, 16)
+            GeometryReader { g in
+                ZStack(alignment: .leading) { Theme.line; Theme.good.frame(width: g.size.width * Double(step - (step == 4 ? 0 : 1)) / 4) }
+            }
+            .frame(height: 2).animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: step).accessibilityHidden(true)
         }
-        .foregroundStyle(Sky.ink(mood))
-        .padding(.leading, 22).padding(.trailing, 8).frame(height: 88)
-        .background(SkyBackground(mood: mood))
     }
 
     // MARK: Steps
@@ -109,22 +109,22 @@ struct ReplaceFlow: View {
             VStack(spacing: 0) {
                 ZStack {
                     Circle().fill(done ? Theme.good.opacity(0.16) : (now ? Theme.fill : Theme.pane))
-                    if done { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.good) }
-                    else { Text("\(n)").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(now ? Theme.onFill : Theme.soft) }
+                    if done { Image(systemName: "checkmark").font(.ui(size: 10, weight: .bold)).foregroundStyle(Theme.good) }
+                    else { Text("\(n)").font(.ui(size: 12, weight: .semibold)).foregroundStyle(now ? Theme.onFill : Theme.soft) }
                 }
                 .frame(width: 24, height: 24)
                 if !last { Rectangle().fill(Theme.line).frame(width: 1.5).frame(minHeight: 12, maxHeight: .infinity) }
             }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.system(size: 13.5, weight: now ? .semibold : .medium)).foregroundStyle(now || done ? Theme.ink : Theme.soft).frame(minHeight: 24)
+                Text(title).font(.ui(size: 13.5, weight: now ? .semibold : .medium)).foregroundStyle(now || done ? Theme.ink : Theme.soft).frame(minHeight: S(24))
                     .accessibilityLabel("Step \(n): \(title)\(done ? ", done" : "")")
                 content()
             }
             .padding(.bottom, last ? 0 : 14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.system(size: 13)).foregroundStyle(Theme.soft)
+        .font(.ui(size: 13)).foregroundStyle(Theme.soft)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -151,14 +151,14 @@ struct ReplaceFlow: View {
     }
 
     @ViewBuilder private var paste: some View {
-        SecureField("New key", text: Binding(get: { value }, set: { pasted.changed(from: value, to: $0); value = $0 }), prompt: Text("Paste the new key")).textFieldStyle(.roundedBorder).controlSize(.large).labelsHidden()
+        SecureField("New key", text: Binding(get: { value }, set: { pasted.changed(from: value, to: $0); value = $0 }), prompt: Text("Paste the new key")).modifier(FieldLook(on: pasting)).labelsHidden()
             .focused($pasting).disabled(saving).onSubmit { if !trimmed.isEmpty { Task { await save(check: canCheck) } } }
             .accessibilityLabel("New key")
         if manualExpiry { DatePicker("Runs out on", selection: $expiryDate, displayedComponents: .date).foregroundStyle(Theme.ink).fixedSize() }
         if case .rejected(let why) = outcome {
             VStack(alignment: .leading, spacing: 6) {
                 (Text("\(provider == "its provider" ? "The provider" : provider) didn't accept that key. ").foregroundStyle(Theme.bad).fontWeight(.semibold) + Text("Nothing was changed, so your current key is still in place. Copy the new one again and paste it here."))
-                if !why.isEmpty { Text(why).font(.system(size: 12)).textSelection(.enabled) }
+                if !why.isEmpty { Text(why).font(.ui(size: 12)).textSelection(.enabled) }
                 if !trimmed.isEmpty { Button("Store it anyway") { Task { await save(check: false) } }.buttonStyle(PillButton()).disabled(saving) }
             }
         }
@@ -202,7 +202,7 @@ struct ReplaceFlow: View {
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(places.prefix(4)) { p in
                     HStack(spacing: 8) {
-                        Image(systemName: "folder.fill").font(.system(size: 11)).foregroundStyle(Theme.accent).accessibilityHidden(true)
+                        Image(systemName: "folder").font(.ui(size: 11)).foregroundStyle(Theme.accent).accessibilityHidden(true)
                         Text(Folder.short(p.folder)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.head)
                         Text(FolderRow.how(p)).lineLimit(1)
                     }

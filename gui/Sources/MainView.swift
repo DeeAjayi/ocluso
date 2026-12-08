@@ -23,6 +23,7 @@ struct MainView: View {
     private func deleteWarning(_ t: Token) -> String {
         if !t.hasValue { return "Your AWS profile itself is not changed." }
         if t.isElsewhere { return "The key itself stays in \(t.storeLabel)." }
+        if t.key_file != nil { return "Ocluso may have the only copy of this key. To keep the file, cancel and choose “Put the File Back”. This cannot be undone." }
         let places = store.folders(of: t.name).prefix(3).map { Folder.short($0.folder) }
         let used = places.isEmpty ? "" : "It was used in \(places.formatted(.list(type: .and))). "
         return used + (t.inOnePassword ? "The key is moved to 1Password's archive." : "This cannot be undone.")
@@ -49,8 +50,7 @@ struct WindowContent: NSViewRepresentable {
     func updateNSView(_ v: NSView, context: Context) {}
 }
 
-/// Search on top, a list on the left, its detail on the right, and what can be
-/// done with it along the bottom.
+/// The places on the left, one field to find or add things with on top, and the page.
 struct MainLayout: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
@@ -61,7 +61,7 @@ struct MainLayout: View {
     var body: some View {
         GeometryReader { _ in
             HStack(spacing: 0) {
-                Rail()
+                Sidebar()
                 VStack(spacing: 0) {
                     CommandBar()
                     content.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -70,8 +70,9 @@ struct MainLayout: View {
             .padding(.top, nav.topInset)
             .overlay(alignment: .bottom) { VStack(spacing: 8) { Banners(); Toast() }.padding(.bottom, 14) }
         }
-        .background(Aurora())
+        .background(Theme.bg.ignoresSafeArea())
         .tint(Theme.accent)
+        .id(store.textSize)
         .dropDestination(for: URL.self) { urls, _ in drop(urls) }
     }
 
@@ -80,7 +81,9 @@ struct MainLayout: View {
         guard let u = urls.first, u.isFileURL, !store.presenting, store.loadState != .cliMissing else { return false }
         let name = u.lastPathComponent
         let isEnv = name == ".env" || name.hasPrefix(".env.") || name.hasSuffix(".env")
-        guard isEnv || [".npmrc", "credentials"].contains(name) else { store.failed("Ocluso can take keys from .env files, .npmrc and ~/.aws/credentials, not from \(name)."); return false }
+        let ext = u.pathExtension.lowercased()
+        if !isEnv, ["pem", "p8", "p12", "pfx", "key", "ppk", "jks", "keystore", "json", "csv"].contains(ext) || name.hasPrefix("id_") { store.show(sheet: .keep(path: u.path, replacing: nil)); return true }
+        guard isEnv || [".npmrc", "credentials"].contains(name) else { store.failed("Ocluso can take keys from .env files, .npmrc, ~/.aws/credentials and key files, not from \(name)."); return false }
         store.show(sheet: isEnv && store.canConvert ? .convert(u) : .importFile(u))
         return true
     }
@@ -98,9 +101,11 @@ struct MainLayout: View {
         } else if nav.page == .activity {
             ActivityView()
         } else if !nav.q.isEmpty {
-            SideList().frame(maxWidth: 620).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            SideList().padding(.horizontal, 18).frame(maxWidth: S(1120)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else if nav.page == .integrations {
             AgentsBoard()
+        } else if nav.page == .clean {
+            PlainPage()
         } else if nav.page == .vault {
             KeysPage()
         } else {
@@ -114,7 +119,6 @@ struct MainLayout: View {
             if let t = store.tokens.first(where: { $0.name == n }) { KeyPage(token: t).id(n) } else { gone }
         case .folder(let f): FolderPage(folder: f).id(f)
         case .tool, .server, .health: IntegrationDetail()
-        case .plain: PlainPage()
         default: gone
         }
     }
@@ -130,16 +134,16 @@ private struct BackBar: View {
         HStack(spacing: 6) {
             Button { nav.close() } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "chevron.left").font(.system(size: 11, weight: .bold))
-                    Text(Rail.title(nav.page)).font(.system(size: 13, weight: .medium))
+                    Image(systemName: "chevron.left").font(.ui(size: 11, weight: .bold))
+                    Text(nav.page.rawValue).font(.ui(size: 13, weight: .medium))
                 }
-                .foregroundStyle(Theme.accent).padding(.horizontal, 8).frame(height: 28).contentShape(Rectangle())
+                .foregroundStyle(Theme.soft).padding(.horizontal, 8).frame(minHeight: S(28)).contentShape(Rectangle())
             }
             .buttonStyle(.plain).help("Back (Esc)").accessibilityLabel("Back")
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 26).padding(.top, 8)
-        .frame(maxWidth: 900).frame(maxWidth: .infinity)
+        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, -10)
+        .frame(maxWidth: S(1120)).frame(maxWidth: .infinity)
     }
 }
 
@@ -158,6 +162,7 @@ struct SheetContent: View {
         case .start: StartSheet()
         case .moveMCP(let s): MoveMCPView(server: s)
         case .convert(let url): ConvertView(url: url)
+        case .keep(let path, let t): KeepView(path: path, replacing: t)
         case .addFor(let n, let url): TokenForm(mode: .add, suggestedName: n, convert: url)
         }
     }
@@ -165,182 +170,133 @@ struct SheetContent: View {
 
 // MARK: - Frame
 
-/// The narrow strip on the left: the mark, the four places, and what you add or set.
-struct Rail: View {
+/// The places, each with how much is there, and where your keys are kept.
+struct Sidebar: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
-    @Environment(\.colorScheme) private var scheme
 
-    static func title(_ p: Nav.Page) -> String {
-        switch p {
-        case .keys: return "Home"
-        case .vault: return "Keys"
-        case .activity: return "Activity"
-        case .integrations: return "Agents"
-        }
-    }
     private static func symbol(_ p: Nav.Page) -> String {
         switch p {
         case .keys: return "house"
         case .vault: return "key"
         case .activity: return "waveform.path.ecg"
-        case .integrations: return "sparkles"
+        case .integrations: return "cpu"
+        case .clean: return "eye"
         }
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            Mark().frame(width: 34, height: 34).padding(.bottom, 16)
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 9) { Mark(size: 20); Text("Ocluso").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Theme.ink) }
+                .padding(.horizontal, 8).padding(.bottom, 14).accessibilityHidden(true)
             ForEach(Nav.Page.allCases, id: \.self) { item($0) }
-            Spacer(minLength: 0)
-            Button { store.sheet = .add } label: { Image(systemName: "plus") }
-                .buttonStyle(RailButton(on: false)).disabled(store.loadState == .cliMissing).help("Add a key (⌘N)").accessibilityLabel("Add a key")
-            SettingsLink { Image(systemName: "gearshape") }.buttonStyle(RailButton(on: false)).help("Settings (⌘,)").accessibilityLabel("Settings")
+            Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(store.storesInUse).font(.ui(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
+                Text(store.tokens.isEmpty ? "No keys yet" : "Holds your \(Fmt.count(store.tokens.count, "key"))").font(.ui(size: 12)).foregroundStyle(Theme.soft)
+                if let n = store.notes.first {
+                    Button { nav.go(.integrations) } label: { Text("Claude Code's guard is off").font(.ui(size: 12)).foregroundStyle(Theme.warn) }
+                        .buttonStyle(.plain).help(KeyWords.sentence(n.detail ?? "") + ". Click to see your agents")
+                }
+            }
+            .lineLimit(2).padding(.horizontal, 8).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Hairline() }.overlay(alignment: .bottom) { Hairline() }.padding(.bottom, 6)
+            SettingsLink { line("gearshape", "Settings", "", false) }.buttonStyle(SideButton(on: false)).help("Settings (⌘,)")
         }
-        .padding(.top, nav.fullScreen ? 18 : 56).padding(.bottom, 14)
-        .frame(width: 76)
-        .background(scheme == .dark ? Color.white.opacity(0.015) : Color.white.opacity(0.35))
-        .overlay(alignment: .trailing) { Rectangle().fill(Theme.line.opacity(0.7)).frame(width: 1) }
+        .padding(.horizontal, 10).padding(.top, nav.fullScreen ? 18 : 50).padding(.bottom, 10)
+        .frame(width: S(184))
+        .background(Theme.pane)
+        .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
+    }
+
+    private func line(_ symbol: String, _ title: String, _ detail: String, _ warn: Bool) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol).font(.ui(size: 13)).frame(width: S(18))
+            Text(title).font(.ui(size: 13, weight: .medium))
+            Spacer(minLength: 4)
+            Text(detail).font(.ui(size: 12)).monospacedDigit().foregroundStyle(warn ? Theme.blocked : Theme.soft)
+        }
+        .lineLimit(1)
     }
 
     private func item(_ p: Nav.Page) -> some View {
-        let n = badge(p)
-        return Button { nav.go(p) } label: {
-            VStack(spacing: 4) {
-                Image(systemName: Self.symbol(p)).frame(height: 20)
-                Text(Self.title(p)).font(.system(size: 10, weight: .medium)).lineLimit(1).fixedSize()
-            }
-        }
-            .buttonStyle(RailButton(on: nav.page == p, tall: true))
-            .overlay(alignment: .topTrailing) {
-                if n > 0 { Circle().fill(p == .activity ? Theme.blocked : Theme.warn).frame(width: 8, height: 8).overlay(Circle().strokeBorder(Theme.bg, lineWidth: 2).padding(-2)).offset(x: -11, y: 6) }
-            }
-            .help(help(p, n))
-            .accessibilityLabel(Self.title(p) + (n > 0 ? ", \(n) waiting" : "")).accessibilityAddTraits(nav.page == p ? .isSelected : [])
+        let on = nav.page == p
+        let d = detail(p)
+        return Button { nav.go(p) } label: { line(Self.symbol(p), p.rawValue, d.text, d.warn) }
+            .buttonStyle(SideButton(on: on)).help(d.help)
+            .accessibilityElement(children: .ignore).accessibilityLabel(p.rawValue + (d.text.isEmpty ? "" : ", \(d.text)" + (d.warn ? " stopped" : ""))).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { nav.go(p) }
     }
-    private func badge(_ p: Nav.Page) -> Int {
+    private func detail(_ p: Nav.Page) -> (text: String, warn: Bool, help: String) {
+        func n(_ x: Int) -> String { x > 0 ? "\(x)" : "" }
         switch p {
-        case .keys: return nav.needs.count
-        case .activity: return store.newBlockedCount
-        default: return 0
-        }
-    }
-    private func help(_ p: Nav.Page, _ n: Int) -> String {
-        switch p {
-        case .keys: return n > 0 ? "Home: \(Fmt.count(n, "thing")) for you (⌘1)" : "Home (⌘1)"
-        case .vault: return "All your keys (⌘2)"
-        case .activity: return n > 0 ? "\(n) stopped since you last looked (⌘3)" : "Who used which key (⌘3)"
-        case .integrations: return "Your AI agents and what they did (⌘4)"
-        }
-    }
-
-    /// The mark from the icon: an "o" behind blinds, the middle slat in mint.
-    private struct Mark: View {
-        @Environment(\.colorScheme) private var scheme
-        var body: some View {
-            GeometryReader { g in
-                ZStack(alignment: .top) {
-                    ForEach(Array(Brand.slats.enumerated()), id: \.offset) { i, s in
-                        Rectangle().fill(i == 1 ? Theme.hex(0x5EEAD4) : Theme.ink)
-                            .frame(height: (s.1 - s.0) * g.size.height).offset(y: s.0 * g.size.height)
-                    }
-                }
-                .frame(width: g.size.width, height: g.size.height, alignment: .top)
-                .clipShape(Circle())
-            }
-            .shadow(color: Theme.hex(0x5EEAD4).opacity(scheme == .dark ? 0.38 : 0.3), radius: 12)
-            .accessibilityHidden(true)
+        case .keys: return (n(nav.needs.count), false, "What needs you (⌘1)")
+        case .vault: return (n(store.tokens.count), false, "All your keys (⌘2)")
+        case .activity: let b = store.newBlockedCount; return (n(b), b > 0, b > 0 ? "\(b) stopped since you last looked (⌘3)" : "Who used which key (⌘3)")
+        case .integrations: return (n(store.tools.filter { $0.id != "shell" && $0.status == "connected" }.count), false, "Your AI agents and what they did (⌘4)")
+        case .clean: let p = store.plainKeys; return (n(p.shell + p.env + p.mcp + p.files), false, "Keys still in plain text (⌘5)")
         }
     }
 }
 
-private struct RailButton: ButtonStyle {
+private struct SideButton: ButtonStyle {
     let on: Bool
-    var tall = false // with its name under the symbol
-    func makeBody(configuration c: Configuration) -> some View { Face(c: c, on: on, tall: tall) }
+    func makeBody(configuration c: Configuration) -> some View { Face(c: c, on: on) }
     struct Face: View {
-        let c: Configuration
+        let c: ButtonStyleConfiguration
         let on: Bool
-        let tall: Bool
         @State private var over = false
-        @Environment(\.isEnabled) private var enabled
-        @Environment(\.colorScheme) private var scheme
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-            c.label
-                .font(.system(size: 17, weight: .medium)).foregroundStyle(on ? Theme.ink : (over ? Theme.ink : Theme.soft))
-                .frame(width: tall ? 60 : 42, height: tall ? 54 : 42)
-                .background {
-                    if on {
-                        shape.fill(LinearGradient(colors: [Theme.accent.opacity(0.22), Theme.accent.opacity(0.06)], startPoint: .top, endPoint: .bottom))
-                            .overlay(shape.strokeBorder(Theme.accent.opacity(0.30)))
-                            .shadow(color: Theme.glow(scheme).opacity(0.5), radius: 12, y: 6)
-                    } else if over || c.isPressed { shape.fill(Theme.hover) }
-                }
-                .opacity(enabled ? 1 : 0.4).contentShape(Rectangle()).onHover { over = $0 }
+            c.label.foregroundStyle(on || over ? Theme.ink : Theme.soft)
+                .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: S(30), alignment: .leading)
+                .background { if on { Theme.shape.fill(Theme.raised).strokeBorder(Theme.line) } }
+                .contentShape(Rectangle()).contentShape(.focusEffect, Theme.shape).onHover { over = $0 }
         }
     }
 }
 
-/// Along the top: one field to find things with, floating, and how the agents stand.
+/// Along the top: one field to find things with, or to paste a key into, and the button for adding one.
 struct CommandBar: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 12) {
-            Color.clear.frame(minWidth: 0, maxWidth: .infinity)
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.soft).accessibilityHidden(true)
-                SearchField(text: $nav.query, prompt: prompt, focus: nav.focusSearch).frame(height: 22)
-                KeyCap(text: "⌘F")
-            }
-            .padding(.leading, 14).padding(.trailing, 8).frame(height: 36).frame(minWidth: 240, maxWidth: 520)
-            .background {
-                Capsule().fill(scheme == .dark ? Color.white.opacity(0.055) : Color.white.opacity(0.8))
-                    .overlay(Capsule().strokeBorder(LinearGradient(colors: scheme == .dark ? [.white.opacity(0.14), .white.opacity(0.05)] : [.black.opacity(0.06), .black.opacity(0.10)], startPoint: .top, endPoint: .bottom)))
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 10, y: 4)
-            }
-            .layoutPriority(1)
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                if store.busy { ProgressView().controlSize(.small).accessibilityLabel("Working") }
-                guardLine
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .padding(.leading, 12).padding(.trailing, 26)
-        .frame(height: 56)
-        .background(DragArea())
-    }
-
-    /// One line on whether the agents here go through Ocluso.
-    @ViewBuilder private var guardLine: some View {
-        let agents = store.tools.filter { $0.id != "shell" && $0.status != "not_installed" }
-        let on = agents.filter { $0.status == "connected" }
-        if !agents.isEmpty {
-            let off = !store.notes.isEmpty
-            Button { nav.go(.integrations) } label: {
-                HStack(spacing: 7) {
-                    Circle().fill(on.isEmpty ? Theme.faint : (off ? Theme.warn : Theme.accent)).frame(width: 7, height: 7)
-                        .shadow(color: on.isEmpty ? .clear : (off ? Theme.warn : Theme.accent).opacity(0.8), radius: 5)
-                    Text(on.isEmpty ? "No agent connected" : (on.count == 1 ? "\(on[0].name) connected" : "\(on.count) agents connected")).font(.system(size: 12)).foregroundStyle(Theme.soft)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                FindField { SearchField(text: $nav.query, prompt: prompt, focus: nav.focusSearch) } trailing: {
+                    if store.busy { ProgressView().controlSize(.mini).accessibilityLabel("Working") } else { KeyCap(text: "⌘F") }
                 }
-                .lineLimit(1).fixedSize().padding(.horizontal, 10).frame(height: 28).contentShape(Capsule())
+                Button { store.sheet = .add } label: { Label("Add key", systemImage: "plus") }.buttonStyle(MainButton())
+                    .disabled(store.loadState == .cliMissing).help("Add a key (⌘N)").accessibilityLabel("Add a key")
             }
-            .buttonStyle(.plain)
-            .help((off ? KeyWords.sentence(store.notes[0].detail ?? "") + ". " : "They use your keys through Ocluso. ") + "Click to see your agents")
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+            .padding(.horizontal, 28).frame(maxWidth: S(1120)).frame(maxWidth: .infinity, minHeight: max(52, S(48)))
+            Hairline()
         }
+        .fixedSize(horizontal: false, vertical: true)
+        .background(DragArea())
     }
 
     private var prompt: String {
         switch nav.page {
-        case .keys, .vault: return "Search keys, folders and activity"
-        case .activity: return "Search activity"
-        case .integrations: return "Search agents and MCP servers"
+        case .keys, .vault, .clean: return "Find, or paste a key to add it"
+        case .activity: return "Find in activity"
+        case .integrations: return "Find an agent or MCP server"
         }
+    }
+}
+
+/// The box around a search field.
+struct FindField<Field: View, Trailing: View>: View {
+    @ViewBuilder var field: Field
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.ui(size: 12)).foregroundStyle(Theme.soft).accessibilityHidden(true)
+            field.frame(height: S(18))
+            trailing
+        }
+        .padding(.horizontal, 10).frame(minHeight: S(28))
+        .background(Theme.field, in: Theme.shape).overlay(Theme.shape.strokeBorder(Theme.line))
     }
 }
 
@@ -352,14 +308,14 @@ struct Toast: View {
         Group {
             if let hold = store.clipboard {
                 HStack(spacing: 10) {
-                    Image(systemName: "doc.on.clipboard.fill").font(.system(size: 11)).foregroundStyle(Theme.accent)
+                    Image(systemName: "doc.on.clipboard.fill").font(.ui(size: 11)).foregroundStyle(Theme.accent)
                     ClipboardCountdown(hold: hold)
                     Button("Clear") { store.clearClipboard() }.buttonStyle(PillButton())
                 }
                 .modifier(Capsuled())
             } else if let n = store.notice, !n.isError {
                 HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Theme.accent)
+                    Image(systemName: "checkmark").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
                     Text(n.text).lineLimit(1).truncationMode(.middle).help(n.text)
                 }
                 .modifier(Capsuled()).accessibilityAddTraits(.updatesFrequently)
@@ -372,12 +328,10 @@ struct Toast: View {
     private struct Capsuled: ViewModifier {
         @Environment(\.colorScheme) private var scheme
         func body(content: Content) -> some View {
-            content.font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
-                .padding(.horizontal, 16).frame(height: 38).frame(maxWidth: 560)
+            content.font(.ui(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
+                .padding(.horizontal, 16).frame(minHeight: S(38)).frame(maxWidth: 560)
                 .background {
-                    Capsule().fill(scheme == .dark ? Theme.hex(0x151D21) : .white)
-                        .overlay(Capsule().strokeBorder(Theme.line))
-                        .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.14), radius: 18, y: 8)
+                    Theme.shape.fill(Theme.raised).strokeBorder(Theme.edge).shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.14), radius: 12, y: 4)
                 }
                 .fixedSize()
         }
@@ -406,13 +360,16 @@ struct SearchField: NSViewRepresentable {
     @Binding var text: String
     let prompt: String
     let focus: Int
+    /// In the menu bar panel: what a pasted key and Return do there. Arrows and Escape are the panel's own.
+    var pasted: (@MainActor () -> Void)?
+    var entered: (@MainActor () -> Void)?
 
     func makeNSView(context: Context) -> NSTextField {
         let f = NSTextField()
         f.isBordered = false
         f.drawsBackground = false
         f.focusRingType = .none
-        f.font = .systemFont(ofSize: 14)
+        f.font = .systemFont(ofSize: 13 * Theme.scale)
         f.cell?.usesSingleLineMode = true
         f.cell?.isScrollable = true
         f.delegate = context.coordinator
@@ -429,7 +386,7 @@ struct SearchField: NSViewRepresentable {
         if f.accessibilityLabel() != prompt { f.setAccessibilityLabel(prompt) }
         f.textColor = NSColor(Theme.ink)
         f.placeholderAttributedString = NSAttributedString(string: prompt, attributes: [
-            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor(Theme.soft),
+            .font: NSFont.systemFont(ofSize: 13 * Theme.scale), .foregroundColor: NSColor(Theme.soft),
             .paragraphStyle: { let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail; return p }(),
         ])
         if context.coordinator.focus != focus {
@@ -453,12 +410,18 @@ struct SearchField: NSViewRepresentable {
             f.currentEditor()?.undoManager?.removeAllActions()
             parent.text = ""
             let store = TokenStore.shared
+            if let pasted = parent.pasted, store.loadState != .cliMissing { store.caught = key; return pasted() }
             guard !store.presenting, store.loadState != .cliMissing else { return }
             store.caught = key
             store.sheet = .add
         }
         func control(_ c: NSControl, textView: NSTextView, doCommandBy s: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
+            if let entered = parent.entered {
+                guard s == #selector(NSResponder.insertNewline(_:)) else { return false }
+                entered()
+                return true
+            }
             switch s {
             case #selector(NSResponder.moveUp(_:)): Nav.shared.move(-1)
             case #selector(NSResponder.moveDown(_:)): Nav.shared.move(1)
@@ -555,7 +518,7 @@ struct SideList: View {
                         switch line {
                         case .title(""): EmptyView()
                         case .title(let t):
-                            Text(t).font(.system(size: 12, weight: .semibold))
+                            Text(t).font(.ui(size: 12, weight: .semibold))
                                 .foregroundStyle(t.hasPrefix("All ") ? Theme.good : Theme.soft)
                                 .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 5)
                                 .accessibilityAddTraits(.isHeader)
@@ -563,7 +526,7 @@ struct SideList: View {
                         }
                     }
                     if groups.isEmpty {
-                        Text(nav.q.isEmpty ? "Nothing here yet" : "Nothing found").font(.system(size: 13)).foregroundStyle(Theme.soft).padding(.horizontal, 10).padding(.top, 16)
+                        Text(nav.q.isEmpty ? "Nothing here yet" : "Nothing found").font(.ui(size: 13)).foregroundStyle(Theme.soft).padding(.horizontal, 10).padding(.top, 16)
                     }
                 }
                 .padding(.horizontal, 10).padding(.bottom, 12)
@@ -590,8 +553,8 @@ struct ListRow: View {
         Button { nav.select(item); nav.focusSearch += 1; go() } label: {
             content
                 .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-                .background(selected ? Theme.selection : (over ? Theme.hover : .clear), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .frame(maxWidth: .infinity, minHeight: S(38), alignment: .leading)
+                .background(selected ? Theme.selection : (over ? Theme.hover : .clear), in: Theme.shape)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -658,7 +621,7 @@ struct ListRow: View {
                 Row2(title: t.title, detail: t.short, tint: Theme.soft, truncation: .tail) { SymbolMark(symbol: t.symbol) } action: { pill }.help(t.title)
             }
         case .folder(let f):
-            Row1(title: Folder.short(f), trailing: store.knownFolders.first { $0.folder == f }.map { Fmt.count($0.keys.count, "key") } ?? "", truncation: .head) { SymbolMark(symbol: "folder.fill") }.help(f)
+            Row1(title: Folder.short(f), trailing: store.knownFolders.first { $0.folder == f }.map { Fmt.count($0.keys.count, "key") } ?? "", truncation: .head) { SymbolMark(symbol: "folder") }.help(f)
         case .task(let id):
             if let t = store.tasks.first(where: { $0.id == id }) {
                 Row2(title: t.title, detail: [t.summary, Fmt.ago(t.last)].filter { !$0.isEmpty }.joined(separator: ", "), tint: t.blocked.isEmpty ? Theme.soft : Theme.warn) { ActorMark(actor: t.mark) } action: { EmptyView() }
@@ -716,11 +679,11 @@ private struct Row1<Mark: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             mark.padding(.trailing, 4)
-            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(truncation)
-            if barred { Image(systemName: "hand.raised.fill").font(.system(size: 9)).foregroundStyle(Theme.soft).help("Not for every AI agent") }
+            Text(title).font(.ui(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(truncation)
+            if barred { Image(systemName: "hand.raised").font(.ui(size: 9)).foregroundStyle(Theme.soft).help("Not for every AI agent") }
             Spacer(minLength: 0)
-            Text(trailing).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).fixedSize()
-            if check { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.good) }
+            Text(trailing).font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).lineLimit(1).fixedSize()
+            if check { Image(systemName: "checkmark").font(.ui(size: 11, weight: .bold)).foregroundStyle(Theme.good) }
         }
     }
 }
@@ -737,8 +700,8 @@ private struct Row2<Mark: View, Action: View>: View {
         HStack(spacing: 10) {
             mark
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).truncationMode(truncation)
-                Text(detail).font(.system(size: 12)).foregroundStyle(tint).truncationMode(.tail)
+                Text(title).font(.ui(size: 13, weight: .medium)).foregroundStyle(Theme.ink).truncationMode(truncation)
+                Text(detail).font(.ui(size: 12)).foregroundStyle(tint).truncationMode(.tail)
             }
             .lineLimit(1)
             Spacer(minLength: 0)
@@ -758,7 +721,7 @@ struct Banners: View {
                 banner(p) { Button("Try again") { Task { await store.retry() } }.buttonStyle(PillButton()).disabled(store.busy) }
             }
             if let n = store.notice, n.isError {
-                banner(n.text) { Button { store.dismissNotice() } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(Theme.soft).accessibilityLabel("Dismiss") }
+                banner(n.text) { Button { store.dismissNotice() } label: { Image(systemName: "xmark").font(.ui(size: 11, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(Theme.soft).accessibilityLabel("Dismiss") }
             }
         }
         .padding(.horizontal, 12)
@@ -768,12 +731,12 @@ struct Banners: View {
     private func banner(_ text: String, @ViewBuilder action: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.bad).accessibilityHidden(true)
-            Text(text).font(.system(size: 13)).foregroundStyle(Theme.ink).lineLimit(5).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            Text(text).font(.ui(size: 13)).foregroundStyle(Theme.ink).lineLimit(5).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             action()
         }
         .padding(12).frame(maxWidth: 640)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.bad.opacity(0.45)))
+        .background(Theme.raised, in: Theme.shape)
+        .overlay(Theme.shape.strokeBorder(Theme.bad.opacity(0.45)))
         .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
         .transition(.opacity)
     }
@@ -786,7 +749,7 @@ struct LoadStateView: View {
         switch store.loadState {
         case .loading, .loaded: ProgressView("Loading your keys…").frame(maxWidth: .infinity, maxHeight: .infinity)
         case .cliMissing: InstallCLI()
-        case .failed(let message): Blank(title: "Your keys could not be loaded", text: message, mood: .night) { retry }
+        case .failed(let message): Blank(title: "Your keys could not be loaded", text: message, failed: true) { retry }
         }
     }
     private var retry: some View { Button("Try again") { Task { await store.retry() } }.buttonStyle(MainButton()).disabled(store.busy) }

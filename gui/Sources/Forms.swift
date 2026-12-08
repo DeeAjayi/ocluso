@@ -18,6 +18,7 @@ struct TokenForm: View {
     var suggestedName = ""
     var embedded = false // on the first-run page, not in a sheet
     var convert: URL? // go back to converting this file afterwards
+    var close: (() -> Void)? // in the menu bar panel: goes back to the list
     @EnvironmentObject var store: TokenStore
     @Environment(\.dismiss) private var dismiss
 
@@ -28,6 +29,7 @@ struct TokenForm: View {
     @State private var found: DetectResponse?
     @State private var filled = DetectResponse() // what detection put in the fields, so typing is never overwritten
     @FocusState private var pasting: Bool
+    @FocusState private var naming: Bool
     @State private var pasted = PasteWatch()
     @State private var elsewhere = false // the value stays in another secret manager
     @State private var reference = ""
@@ -60,15 +62,15 @@ struct TokenForm: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                ProviderMark(provider: provider == "auto" ? existing?.provider ?? found?.provider : provider, name: name, size: 38)
+                ProviderMark(provider: provider == "auto" ? existing?.provider ?? found?.provider : provider, name: name, size: 36)
                 VStack(alignment: .leading) {
-                    Text(isAdd ? "Add a key" : "Edit \(name)").font(.title2.weight(.bold)).lineLimit(1).truncationMode(.middle)
+                    Text(isAdd ? "Add a key" : "Edit \(name)").font(close == nil ? .ui(size: 15, weight: .semibold) : .ui(size: 15, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     Text(isAdd ? (elsewhere ? "The key stays where it is. Ocluso keeps only the reference." : "It goes straight into \(targetStore).") : "Settings only. To change the key itself, use Replace.")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.ui(size: 12.5)).foregroundStyle(Theme.soft)
                 }
                 Spacer()
             }
-            .padding([.horizontal, .top], 20).padding(.bottom, 8)
+            .padding([.horizontal, .top], close == nil ? 20 : 16).padding(.bottom, close == nil ? 8 : 0)
 
             if isAdd, !more { quick } else {
             Form {
@@ -146,23 +148,23 @@ struct TokenForm: View {
                     TextField("Note", text: $note, prompt: Text("Optional"))
                 }
             }
-            .formStyle(.grouped)
+            .formStyle(.grouped).scrollContentBackground(.hidden)
             }
 
             HStack {
-                if isAdd, !more { Button("More options") { if embedded { store.sheet = .add } else { more = true } }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).disabled(saving) }
+                if isAdd, !more { Button("More options") { moreOptions() }.buttonStyle(.plain).font(.ui(size: 13, weight: .medium)).foregroundStyle(Theme.accent).disabled(saving) }
                 if let e = error, !(isAdd && !more) { InlineError(text: e) }
                 Spacer()
                 if saving { ProgressView().controlSize(.small) }
-                if !embedded { Button("Cancel") { if let convert { store.sheet = .convert(convert) } else { dismiss() } }.keyboardShortcut(.cancelAction).buttonStyle(MainButton(strong: false)).disabled(saving) }
-                Button(isAdd ? (elsewhere ? "Add" : "Store in \(targetStore)") : "Save") { Task { await save() } }
+                if !embedded { Button("Cancel") { if let close { value = ""; close() } else if let convert { store.sheet = .convert(convert) } else { dismiss() } }.keyboardShortcut(.cancelAction).buttonStyle(MainButton(strong: false)).disabled(saving) }
+                Button(isAdd ? (elsewhere ? "Add" : (close == nil ? "Store in \(targetStore)" : "Store")) : "Save") { Task { await save() } }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(MainButton())
                     .disabled(!canSave)
             }
             .padding(16)
         }
-        .frame(width: isAdd && !more ? 480 : 560, height: isAdd && !more ? nil : 620).fixedSize(horizontal: false, vertical: isAdd && !more)
+        .frame(width: close != nil ? S(348) : (isAdd && !more ? S(480) : 560), height: isAdd && !more ? nil : 620).fixedSize(horizontal: false, vertical: isAdd && !more)
         .background(Theme.paper)
         .interactiveDismissDisabled(saving)
         .task(id: trimmed) { await detect() }
@@ -172,14 +174,26 @@ struct TokenForm: View {
     /// Adding a key is a paste: Ocluso works out the rest.
     private var quick: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SecureField("Key", text: secret, prompt: Text("Paste the key")).textFieldStyle(.roundedBorder).focused($pasting).accessibilityLabel("Key")
-            TextField("Name", text: safeName, prompt: Text("Its name, like GITHUB_TOKEN")).textFieldStyle(.roundedBorder).accessibilityLabel("Name")
-            Text(hint).font(.system(size: 12.5)).foregroundStyle(found?.old != nil ? Theme.warn : Theme.soft).frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
+            SecureField("Key", text: secret, prompt: Text("Paste the key")).focused($pasting).modifier(FieldLook(on: pasting)).accessibilityLabel("Key")
+            TextField("Name", text: safeName, prompt: Text("Its name, like GITHUB_TOKEN")).focused($naming).modifier(FieldLook(on: naming)).accessibilityLabel("Name")
+            Text(hint).font(.ui(size: 12.5)).foregroundStyle(found?.old != nil ? Theme.warn : Theme.soft).frame(maxWidth: .infinity, minHeight: S(34), alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
             if let e = error { InlineError(text: e) }
         }
         .onSubmit { if canSave { Task { await save() } } }
-        .controlSize(.large).padding(.horizontal, 20).padding(.top, 12)
+        .controlSize(.large).padding(.horizontal, close == nil ? 20 : 16).padding(.top, 12)
         .task { pasting = true; try? await Task.sleep(for: .milliseconds(350)); pasting = pasting || name == suggestedName } // again, for a sheet that replaces another
+    }
+
+    /// The full form is a sheet on the window. What was pasted in the panel goes along.
+    private func moreOptions() {
+        guard let close else { if embedded { store.sheet = .add } else { more = true }; return }
+        store.show()
+        guard !store.presenting else { return }
+        store.caught = trimmed
+        store.addInFull = true
+        value = ""
+        store.sheet = .add
+        close()
     }
 
     private var secret: Binding<String> { Binding(get: { value }, set: { pasted.changed(from: value, to: $0); value = $0 }) }
@@ -244,6 +258,7 @@ struct TokenForm: View {
     private func load() {
         guard let t = existing else {
             if name.isEmpty { name = suggestedName }
+            if close == nil, store.addInFull { more = true; store.addInFull = false }
             if !store.caught.isEmpty { secret.wrappedValue = store.caught; store.caught = "" } // pasted into the search field
             return
         }
@@ -300,9 +315,9 @@ struct TokenForm: View {
         if let convert { store.addedFor[convert.path, default: []].insert(args[1]) }
         store.succeeded(isAdd ? "Added \(args[1])" : "Saved \(args[1])")
         if let convert { store.sheet = .convert(convert); return }
-        dismiss()
+        if let close { close() } else { dismiss() }
         guard isAdd else { return }
-        Nav.shared.open(.key(args[1]))
+        if close == nil { Nav.shared.open(.key(args[1])) }
         // Ends with proof: ask the provider right away.
         if let t = store.tokens.first(where: { $0.name == args[1] }), KeyWords.hasCheck(t) { await store.check(t.name, prefix: "Added. ") }
     }
@@ -338,7 +353,7 @@ struct AWSProfileForm: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Add an AWS profile").font(.title2.weight(.bold))
+                Text("Add an AWS profile").font(.ui(size: 15, weight: .semibold))
                 Text("Commands get temporary credentials from your AWS sign-in. Nothing is stored.").font(.callout).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding([.horizontal, .top], 20)
@@ -350,7 +365,7 @@ struct AWSProfileForm: View {
                 TextField("Goes to commands", text: $commands, prompt: Text("aws, tofu (optional)"))
                 Toggle("AI agents may use it", isOn: $agents)
             }
-            .formStyle(.grouped)
+            .formStyle(.grouped).scrollContentBackground(.hidden)
             HStack {
                 if let e = error { InlineError(text: e) }
                 Spacer()
@@ -396,7 +411,7 @@ struct ImportFileView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Import from \(url.lastPathComponent)").font(.title2.weight(.bold))
+            Text("Import from \(url.lastPathComponent)").font(.ui(size: 15, weight: .semibold))
             Text("The file is not changed, so it still holds these keys in plain text afterwards.").font(.callout).foregroundStyle(.secondary)
             if let items, !items.isEmpty {
                 List(items) { i in
@@ -467,7 +482,7 @@ struct ImportView: View {
             HStack {
                 if store.busy { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(MainButton())
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(MainButton(strong: next == nil))
             }
         }
         .padding(22).frame(width: 640, height: min(460, max(260, 170 + CGFloat(store.rcFindings.count) * 76))).background(Theme.paper)
@@ -480,6 +495,9 @@ struct ImportView: View {
             }
         } message: { r in Text(warning(r.plan)) }
     }
+
+    /// The first one there is something to do about.
+    private var next: RCFinding.ID? { store.rcFindings.first { $0.kind == "literal" }?.id }
 
     private func warning(_ p: CleanupResponse.Line) -> String {
         let name = p.stored_as ?? p.name
@@ -505,27 +523,27 @@ struct ImportView: View {
 
     private func row(_ f: RCFinding) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: f.stored_as == nil ? "eye.fill" : "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(f.stored_as == nil ? Theme.warn : Theme.good).frame(width: 18)
+            Image(systemName: f.stored_as == nil ? "eye" : "checkmark.circle.fill").font(.ui(size: 13)).foregroundStyle(f.stored_as == nil ? Theme.warn : Theme.good).frame(width: 18)
                 .accessibilityLabel(f.stored_as == nil ? "Plain text" : "Stored in Ocluso")
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(f.name).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
-                    Text("\(Folder.short(f.file)), line \(f.line)").font(.system(size: 12)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle)
+                    Text(f.name).font(.ui(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                    Text("\(Folder.short(f.file)), line \(f.line)").font(.ui(size: 12)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle)
                 }
-                Text(advice(f)).font(.system(size: 12.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+                Text(advice(f)).font(.ui(size: 12.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            Button("Open file") { open(f) }.buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
+            Button("Open file") { open(f) }.buttonStyle(LinkButton())
             if f.stored_as == nil, f.kind == "literal" {
-                Button("Move into Ocluso") { Task { await add(f) } }.buttonStyle(PillButton(strong: true)).disabled(store.busy)
+                Button("Move into Ocluso") { Task { await add(f) } }.buttonStyle(PillButton(strong: f.id == next)).disabled(store.busy)
             }
             if f.stored_as != nil, f.kind == "literal" {
-                Button("Remove line…") { Task { await prepareRemoval(f) } }.buttonStyle(PillButton(strong: true)).disabled(store.busy)
+                Button("Remove line…") { Task { await prepareRemoval(f) } }.buttonStyle(PillButton(strong: f.id == next)).disabled(store.busy)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
+        .background(Theme.raised, in: Theme.shape)
+        .overlay(Theme.shape.strokeBorder(Theme.line))
     }
 
     private func advice(_ f: RCFinding) -> String {

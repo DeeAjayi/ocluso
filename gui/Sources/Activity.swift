@@ -25,7 +25,7 @@ private struct ActivityBar: View {
 
     private func line(_ title: String, @ViewBuilder chips: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.faint).frame(width: 38, alignment: .leading).padding(.top, 6)
+            Text(title).font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.faint).fixedSize().frame(width: S(38), alignment: .leading).padding(.top, 6)
             FlowLayout(spacing: 6) { chips() }
         }
     }
@@ -34,13 +34,13 @@ private struct ActivityBar: View {
         Button { pick(); nav.slot = nil; nav.focusSearch += 1 } label: {
             HStack(spacing: 6) {
                 if let actor { ActorMark(actor: actor, size: 18) }
-                Text(title).font(.system(size: 12.5, weight: on ? .semibold : .medium)).foregroundStyle(on ? Theme.ink : Theme.soft).lineLimit(1)
-                Text("\(n)").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(on ? tint : Theme.faint)
+                Text(title).font(.ui(size: 12.5, weight: on ? .semibold : .medium)).foregroundStyle(on ? Theme.ink : Theme.soft).lineLimit(1)
+                Text("\(n)").font(.ui(size: 11.5)).monospacedDigit().foregroundStyle(on ? tint : Theme.faint)
             }
-            .padding(.leading, actor == nil ? 11 : 5).padding(.trailing, 11).frame(height: 28)
-            .background(on ? tint.opacity(0.16) : Theme.hover.opacity(0.5), in: Capsule())
-            .overlay(Capsule().strokeBorder(on ? tint.opacity(0.45) : Theme.line.opacity(0.6)))
-            .contentShape(Capsule())
+            .padding(.leading, actor == nil ? 11 : 5).padding(.trailing, 11).frame(minHeight: S(28))
+            .background(on ? Theme.selection : Theme.raised, in: Theme.shape)
+            .overlay(Theme.shape.strokeBorder(on ? tint : Theme.line))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).opacity(n == 0 && !on ? 0.5 : 1)
         .accessibilityLabel("\(title), \(n)").accessibilityAddTraits(on ? .isSelected : [])
@@ -55,15 +55,15 @@ private struct RangePicker: View {
             ForEach([("24h", "24 hours"), ("7d", "7 days"), ("30d", "30 days")], id: \.0) { r in
                 let on = nav.range == r.0
                 Button { nav.pick(range: r.0); nav.focusSearch += 1 } label: {
-                    Text(r.1).font(.system(size: 12.5, weight: on ? .semibold : .medium)).foregroundStyle(on ? Theme.ink : Theme.soft)
-                        .padding(.horizontal, 12).frame(height: 26)
-                        .background(on ? Theme.accent.opacity(0.18) : .clear, in: Capsule())
-                        .contentShape(Capsule())
+                    Text(r.1).font(.ui(size: 12.5, weight: on ? .semibold : .medium)).foregroundStyle(on ? Theme.ink : Theme.soft)
+                        .padding(.horizontal, 12).frame(minHeight: S(26))
+                        .background { if on { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.raised).strokeBorder(Theme.edge) } }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(3).background(Theme.hover.opacity(0.5), in: Capsule()).overlay(Capsule().strokeBorder(Theme.line.opacity(0.6)))
+        .padding(2).background(Theme.field, in: Theme.shape).overlay(Theme.shape.strokeBorder(Theme.line))
         .fixedSize()
     }
 }
@@ -81,18 +81,10 @@ struct ActivityView: View {
         ScrollViewReader { proxy in
             Scroll {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .lastTextBaseline) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Eyebrow(text: "Who used which key")
-                            Text("Activity").font(.system(size: 30, weight: .semibold)).tracking(-0.6).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                        }
-                        Spacer(minLength: 12)
-                        RangePicker()
-                    }
-                    .padding(.top, 14).padding(.bottom, 16)
+                    PageTop(title: "Activity", text: "Who used which key, and what was stopped. Keys themselves are never logged.") { RangePicker() }.padding(.bottom, 16)
                     if nav.loadedTasks != nil, !nav.olderFailed { ActivityBar().padding(.bottom, 16) }
                     if nav.olderFailed {
-                        Blank(title: "The log could not be read", text: "Try it in a terminal: ocluso log --since \(nav.range)", mood: .night) {
+                        Blank(title: "The log could not be read", text: "Try it in a terminal: ocluso log --since \(nav.range)", failed: true) {
                             Button("Try again") { let r = nav.range; nav.pick(range: "24h"); nav.pick(range: r) }.buttonStyle(MainButton())
                         }
                         .frame(minHeight: 300)
@@ -106,22 +98,22 @@ struct ActivityView: View {
                         if charted.contains(where: \.isUse) { ActivityChart(tasks: charted, range: nav.range).padding(.bottom, 10) }
                         if let from = nav.slot {
                             HStack(spacing: 10) {
-                                Image(systemName: "line.3.horizontal.decrease").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent).accessibilityHidden(true)
-                                Text("Only \(Self.span(from, nav.slotEnd, nav.range))").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
-                                Text("\(tasks.count) of \(charted.count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft)
+                                Image(systemName: "line.3.horizontal.decrease").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.accent).accessibilityHidden(true)
+                                Text("Only \(Self.span(from, nav.slotEnd, nav.range))").font(.ui(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
+                                Text("\(tasks.count) of \(charted.count)").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.soft)
                                 Button("Show all") { nav.slot = nil }.buttonStyle(PillButton())
                                 Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 10).padding(.top, 2)
+                            .padding(.top, 2)
                         }
                         ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                            Heading(text: dayTitle(day)).padding(.top, 12).padding(.bottom, 4).padding(.horizontal, 10)
+                            Heading(text: dayTitle(day)).padding(.top, 14).padding(.bottom, 4)
                             ForEach(days[day] ?? []) { t in TaskRow(task: t, selected: selected == .task(t.id)) }
                         }
                         footnotes
                     }
                 }
-                .padding(.horizontal, 34).padding(.top, 14).padding(.bottom, 30).frame(maxWidth: 960, alignment: .leading).frame(maxWidth: .infinity)
+                .page()
             }
             .onChange(of: nav.selected) { _, s in if case .task(let id) = s { proxy.scrollTo(id) } }
         }
@@ -139,8 +131,8 @@ struct ActivityView: View {
             }
             if let l = store.logTo, l.on { Text("Also sent to \(Outside.shorten(l.host, 40)). " + l.text + " See exactly what: ocluso log --to --preview") }
         }
-        .font(.system(size: 12)).foregroundStyle(Theme.faint).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 10).padding(.top, 22)
+        .font(.ui(size: 12)).foregroundStyle(Theme.faint).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 22)
     }
 
     /// "16:00 to 17:00", or the day.
@@ -172,7 +164,7 @@ struct ActivityChart: View {
 
     private var slots: [Slot] {
         let cal = Calendar.current
-        let (unit, n): (Calendar.Component, Int) = range == "24h" ? (.hour, 24) : (.day, range == "7d" ? 7 : 30)
+        let (unit, n): (Calendar.Component, Int) = range == "24h" ? (.hour, 25) : (.day, range == "7d" ? 7 : 30)
         let now = cal.dateInterval(of: unit, for: Date())?.start ?? Date()
         var out = (0..<n).map { i in Slot(id: i, start: cal.date(byAdding: unit, value: i - n + 1, to: now) ?? now) }
         for e in tasks.filter(\.isUse).flatMap(\.entries) {
@@ -192,7 +184,7 @@ struct ActivityChart: View {
                 legend("\(sum(\.you)) by you", Theme.you)
                 legend("\(sum(\.blocked)) stopped", Theme.blocked)
                 Spacer(minLength: 0)
-                Text(nav.slot == nil ? "Click a bar to see only that \(range == "24h" ? "hour" : "day")" : "").font(.system(size: 11.5)).foregroundStyle(Theme.faint).lineLimit(1)
+                Text(nav.slot == nil ? "Click a bar to see only that \(range == "24h" ? "hour" : "day")" : "").font(.ui(size: 11.5)).foregroundStyle(Theme.faint).lineLimit(1)
             }
             VStack(spacing: 4) {
                 HStack(alignment: .bottom, spacing: range == "7d" ? 8 : 3) {
@@ -202,12 +194,12 @@ struct ActivityChart: View {
                         VStack(spacing: 2) {
                             Spacer(minLength: 0)
                             ForEach(Array([(x.blocked, Theme.blocked), (x.you, Theme.you), (x.agent, Theme.agent)].enumerated()), id: \.offset) { _, part in
-                                if part.0 > 0 { RoundedRectangle(cornerRadius: 2).fill(part.1).frame(height: max(3, 60 * CGFloat(part.0) / CGFloat(top))) }
+                                if part.0 > 0 { Rectangle().fill(part.1).frame(height: max(3, 60 * CGFloat(part.0) / CGFloat(top))) }
                             }
-                            if x.total == 0 { RoundedRectangle(cornerRadius: 1).fill(Theme.line).frame(height: 2) }
+                            if x.total == 0 { Rectangle().fill(Theme.line).frame(height: 1) }
                         }
                         .frame(maxWidth: 34).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .background(picked || (over == x.id && x.total > 0) ? Theme.accent.opacity(picked ? 0.16 : 0.08) : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(picked || (over == x.id && x.total > 0) ? (picked ? Theme.selection : Theme.hover) : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         .opacity(nav.slot == nil || picked ? 1 : 0.35)
                         .contentShape(Rectangle())
                         }
@@ -225,15 +217,15 @@ struct ActivityChart: View {
                     Spacer()
                     Text(range == "24h" ? "now" : "today")
                 }
-                .font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.soft).accessibilityHidden(true)
+                .font(.ui(size: 11)).monospacedDigit().foregroundStyle(Theme.soft).accessibilityHidden(true)
             }
         }
         .padding(16)
-        .glass(16, lifted: false)
+        .card()
     }
 
     private func legend(_ text: String, _ c: Color) -> some View {
-        HStack(spacing: 6) { RoundedRectangle(cornerRadius: 2.5).fill(c).frame(width: 9, height: 9); Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.soft) }
+        HStack(spacing: 6) { Rectangle().fill(c).frame(width: 8, height: 8); Text(text).font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.soft) }
             .lineLimit(1).fixedSize().accessibilityElement(children: .combine)
     }
     private func label(_ d: Date) -> String { range == "24h" ? d.formatted(date: .omitted, time: .shortened) : Fmt.short(d) }
@@ -255,19 +247,19 @@ struct TaskRow: View {
                 HStack(spacing: 11) {
                     ActorMark(actor: task.mark)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(task.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                        Text(task.title).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
                         HStack(spacing: 0) {
                             if let n = names.name(task.session) { Text("“\(n)”  ").foregroundStyle(Theme.ink) }
                             Text(task.summary).foregroundStyle(task.blocked.isEmpty ? Theme.soft : Theme.warn)
                             if task.isUse, !task.tokens.isEmpty { Text("  with " + task.tokens.prefix(2).joined(separator: ", ") + (task.tokens.count > 2 ? " and \(task.tokens.count - 2) more" : "")).foregroundStyle(Theme.soft) }
                         }
-                        .font(.system(size: 12)).lineLimit(1).frame(height: task.summary.isEmpty && names.name(task.session) == nil ? 0 : nil)
+                        .font(.ui(size: 12)).lineLimit(1).frame(height: task.summary.isEmpty && names.name(task.session) == nil ? 0 : nil)
                     }
                     Spacer(minLength: 8)
-                    Text(task.last.formatted(date: .omitted, time: .shortened)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).fixedSize()
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.soft).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
+                    Text(task.last.formatted(date: .omitted, time: .shortened)).font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).fixedSize()
+                    Image(systemName: "chevron.right").font(.ui(size: 10, weight: .bold)).foregroundStyle(Theme.soft).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
                 }
-                .padding(.horizontal, 10).frame(minHeight: 46).contentShape(Rectangle())
+                .padding(.horizontal, 8).frame(minHeight: S(46)).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
@@ -275,11 +267,11 @@ struct TaskRow: View {
             .accessibilityValue(open ? "open" : "closed")
             .accessibilityAction { nav.toggle(task.id) }
             if open {
-                TaskEntries(task: task).padding(.leading, 49).padding(.trailing, 14).padding(.bottom, 10)
+                TaskEntries(task: task).padding(.leading, 43).padding(.trailing, 14).padding(.bottom, 10)
             }
         }
-        .background(selected ? Theme.selection.opacity(open ? 0.45 : 0.8) : (over ? Theme.hover.opacity(0.6) : .clear), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onHover { over = $0 }
+        .background(selected ? Theme.selection : (over ? Theme.hover : .clear), in: Theme.shape)
+        .onHover { over = $0 }.padding(.horizontal, -8)
     }
 }
 
@@ -289,7 +281,7 @@ struct TaskEntries: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(all ? task.entries : Array(task.entries.prefix(12))) { EntryRow(e: $0) }
-            if task.entries.count > 12, !all { Button("\(task.entries.count - 12) more") { all = true }.buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent) }
+            if task.entries.count > 12, !all { Button("\(task.entries.count - 12) more") { all = true }.buttonStyle(LinkButton()) }
         }
     }
 }
@@ -300,22 +292,22 @@ struct EntryRow: View {
         let blocked = e.event == "denied"
         let failed = e.exit != nil && e.exit != "exit 0"
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: blocked ? "hand.raised.fill" : (failed ? "xmark" : "checkmark")).font(.system(size: 9.5, weight: .bold))
+            Image(systemName: blocked ? "hand.raised" : (failed ? "xmark" : "checkmark")).font(.ui(size: 9.5, weight: .bold))
                 .foregroundStyle(blocked || failed ? Theme.warn : Theme.good).frame(width: 14)
                 .accessibilityLabel(blocked ? "Blocked" : (failed ? "Failed" : "Done")).opacity(blocked || e.exit != nil || e.event != "access" ? 1 : 0)
             VStack(alignment: .leading, spacing: 2) {
                 if let c = e.command, !c.isEmpty {
-                    Text(c).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(3).textSelection(.enabled)
+                    Text(c).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(3).textSelection(.enabled)
                 } else if let t = e.tokens, !t.isEmpty {
-                    Text(t.joined(separator: ", ")).font(.system(size: 12.5)).foregroundStyle(Theme.ink).lineLimit(2)
+                    Text(t.joined(separator: ", ")).font(.ui(size: 12.5)).foregroundStyle(Theme.ink).lineLimit(2)
                 }
                 let d = detail(blocked)
-                if !d.isEmpty { Text(d).font(.system(size: 12)).foregroundStyle(blocked ? Theme.warn : Theme.soft).lineLimit(3) }
+                if !d.isEmpty { Text(d).font(.ui(size: 12)).foregroundStyle(blocked ? Theme.warn : Theme.soft).lineLimit(3) }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Text([failed ? e.exit : nil, (e.took ?? e.duration_ms).flatMap { $0 > 0 ? Fmt.took($0) : nil }, e.time.formatted(date: .omitted, time: .shortened)].compactMap { $0 }.joined(separator: "  "))
-                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).fixedSize().help(e.time.formatted(date: .abbreviated, time: .standard) + (e.parent.map { ", started by \($0)" } ?? ""))
+                .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).fixedSize().help(e.time.formatted(date: .abbreviated, time: .standard) + (e.parent.map { ", started by \($0)" } ?? ""))
         }
         .accessibilityElement(children: .combine)
     }
@@ -327,21 +319,5 @@ struct EntryRow: View {
         if let h = e.hidden, h > 0 { parts.append("The key showed up in the output \(h == 1 ? "once" : "\(h) times") and was hidden") }
         if let cwd = e.cwd, let f = Optional(Folder.short(cwd)), e.event == "access" || e.event == "denied", f.split(separator: "/").count > 3 { parts.append(f) }
         return parts.joined(separator: ". ")
-    }
-}
-
-/// A task found by searching on the Keys page.
-struct TaskPage: View {
-    let task: ActivityTask
-    var body: some View {
-        Scroll {
-            VStack(alignment: .leading, spacing: 18) {
-                PageHeader(title: task.title, text: [task.summary, Fmt.ago(task.last)].filter { !$0.isEmpty }.joined(separator: ", ")) { ActorMark(actor: task.mark, size: 46) } action: {
-                    Button("Show in Activity") { Nav.shared.open(.task(task.id)) }.buttonStyle(MainButton(strong: false))
-                }
-                TaskEntries(task: task)
-            }
-            .padding(.horizontal, 24).padding(.vertical, 20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
-        }
     }
 }
