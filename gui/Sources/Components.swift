@@ -186,6 +186,12 @@ struct ActorMark: View {
         case "devin": letters("D")
         case "copilot": mark("githubcopilot")
         case "vscode": letters("VS")
+        case "zed": mark("zedindustries")
+        case "junie": mark("jetbrains")
+        case "cline": mark("cline")
+        case "opencode": mark("opencode")
+        case "amp": letters("AM") // Simple Icons' "amp" is AMP the web page format
+        case "goose": letters("GO")
         default: symbol("sparkles", Theme.agent)
         }
     }

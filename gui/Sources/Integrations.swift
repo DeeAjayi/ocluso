@@ -48,6 +48,8 @@ struct ToolMark: View {
         case "gemini", "gemini-cli": ActorMark(actor: "gemini-cli", size: size)
         case "windsurf": ActorMark(actor: "windsurf", size: size)
         case "vscode", "vs-code": ActorMark(actor: "vscode", size: size)
+        case "jetbrains", "junie": ActorMark(actor: "junie", size: size)
+        case "zed", "cline", "opencode", "amp", "goose": ActorMark(actor: id, size: size)
         default: SymbolMark(symbol: "app", size: size)
         }
     }

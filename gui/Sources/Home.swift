@@ -73,7 +73,7 @@ extension TokenStore {
             if a.isYou != b.isYou { return b.isYou }
             if let x = a.last, let y = b.last { return x > y }
             if (a.last == nil) != (b.last == nil) { return a.last != nil }
-            return a.label < b.label
+            return a.label.localizedStandardCompare(b.label) == .orderedAscending // goose and opencode are written in lower case
         }
     }
 
