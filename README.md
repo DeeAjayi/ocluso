@@ -31,8 +31,17 @@ Companies can collect [numbers only](docs/COMPANIES.md) with `ocluso report --su
 On Linux, also install `secret-tool` (`apt install libsecret-tools`). Binaries are attached to
 each [GitHub release](https://github.com/DeeAjayi/ocluso/releases).
 
-The macOS app isn't signed yet, so build it from source. This needs Go 1.21 or later and the
-Xcode Command Line Tools:
+The macOS app, with the CLI (macOS 14 or later):
+
+```bash
+brew install --cask deeajayi/tap/ocluso-app
+```
+
+Or [download Ocluso.zip](https://github.com/DeeAjayi/ocluso/releases/latest/download/Ocluso.zip), unzip it and move
+Ocluso to Applications. It is signed and notarized by Apple. The app has its own copy of the CLI; install the CLI as well
+to use `ocluso` in a terminal.
+
+From source, with Go 1.21 or later and the Xcode Command Line Tools:
 
 ```bash
 git clone https://github.com/DeeAjayi/ocluso && cd ocluso
@@ -42,7 +51,7 @@ git clone https://github.com/DeeAjayi/ocluso && cd ocluso
 Use `./install.sh --no-gui` for the CLI only.
 
 **Uninstall.** Run `ocluso teardown`. It lists the `.env` files and MCP servers that rely on ocluso; put back the
-keys you still need with `ocluso copy NAME`, and key files and SSH keys with `ocluso keep --back NAME`. Then `brew uninstall ocluso`, or delete `~/.local/bin/ocluso` and
+keys you still need with `ocluso copy NAME`, and key files and SSH keys with `ocluso keep --back NAME`. Then `brew uninstall --cask ocluso-app` and `brew uninstall ocluso`, or delete `~/.local/bin/ocluso` and
 `~/Applications/Ocluso.app`. `~/.config/ocluso` holds your key files and the list of your key names: without it, ocluso can't find their values in
 the keychain again, so delete it last.
 

@@ -1,4 +1,4 @@
-.PHONY: build touchid test test-keychain app app-signed app-release install clean
+.PHONY: build touchid test test-keychain app app-signed app-release app-publish install clean
 build:
 	go build -o build/ocluso ./cmd/ocluso
 # The helper for --touch-id keys; macOS only. It must sit next to the CLI.
@@ -17,6 +17,9 @@ app-signed:
 	gui/release-app.sh build
 app-release: app-signed
 	gui/release-app.sh notarize
+# Then: the zip on the GitHub release and the cask in the tap.
+app-publish:
+	ocluso run -t GITHUB_TOKEN -- gui/publish-app.sh
 install:
 	./install.sh
 clean:

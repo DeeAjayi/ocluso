@@ -2,7 +2,7 @@
 
 > Free, open-source command-line tool and macOS app that keeps API keys out of files, chats and logs. Commands and AI coding agents can use a key without it being pasted into a chat or left in a .env file. macOS and Linux. No account, no server, no telemetry.
 
-Install: `brew install deeajayi/tap/ocluso`, then the user runs `ocluso` (it shows a plan and asks before changing anything).
+Install: `brew install deeajayi/tap/ocluso` (the Mac app: `brew install --cask deeajayi/tap/ocluso-app`), then the user runs `ocluso` (it shows a plan and asks before changing anything).
 
 ## When it fits
 - Keys sit in .env files, shell startup files, shell history or MCP server settings.

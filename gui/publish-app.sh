@@ -1,0 +1,58 @@
+#!/bin/sh
+# Puts the notarized app on the GitHub release and in the Homebrew tap.
+# Run after `make app-release` (gui/release-app.sh), with a GitHub token:
+#   ocluso run -t GITHUB_TOKEN -- gui/publish-app.sh
+# It attaches build/Ocluso.zip to the release of the app's version, then writes
+# Casks/ocluso-app.rb in DeeAjayi/homebrew-tap, so that
+#   brew install --cask deeajayi/tap/ocluso-app
+# installs the app and, through the formula, the CLI.
+set -eu
+cd "$(dirname "$0")/.."
+APP=build/Ocluso.app
+VERSION=$("$APP/Contents/Resources/ocluso" --version | awk '{print $NF}')
+VERSION=${VERSION#v}
+case "$VERSION" in *-*|*dirty*|"") echo "the app says $VERSION: build it on a tag (git checkout vX.Y.Z)" >&2; exit 1 ;; esac
+SRC="build/Ocluso_$VERSION.zip"
+[ -f "$SRC" ] || { echo "$SRC is missing: run make app-release first" >&2; exit 1; }
+
+# Only an app that Apple accepted, signed by the Developer ID, goes out.
+xcrun stapler validate "$APP"
+spctl --assess --type execute "$APP"
+
+# The asset has one name in every release, so the website can link to
+# releases/latest/download/Ocluso.zip.
+ZIP=build/Ocluso.zip
+cp "$SRC" "$ZIP"
+SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
+gh release upload "v$VERSION" "$ZIP" --clobber --repo DeeAjayi/ocluso
+
+TAP=$(mktemp -d)
+trap 'rm -rf "$TAP"' EXIT
+git clone -q https://github.com/DeeAjayi/homebrew-tap.git "$TAP"
+mkdir -p "$TAP/Casks"
+cat > "$TAP/Casks/ocluso-app.rb" <<EOF
+cask "ocluso-app" do
+  version "$VERSION"
+  sha256 "$SHA"
+
+  url "https://github.com/DeeAjayi/ocluso/releases/download/v#{version}/Ocluso.zip"
+  name "Ocluso"
+  desc "Menu bar app that keeps API keys out of files, chats and logs"
+  homepage "https://deeajayi.github.io/ocluso/"
+
+  depends_on formula: "deeajayi/tap/ocluso"
+  depends_on macos: :sonoma
+
+  app "Ocluso.app"
+
+  # ~/.config/ocluso is left alone: it lists the keys in your keychain.
+  # Run ocluso teardown before you uninstall.
+end
+EOF
+cd "$TAP"
+git add Casks/ocluso-app.rb
+if git diff --cached --quiet; then echo "the cask is already at $VERSION"; exit 0; fi
+git -c user.name="$(git -C "$OLDPWD" config user.name)" -c user.email="$(git -C "$OLDPWD" config user.email)" \
+  commit -q -m "ocluso-app $VERSION"
+git -c credential.helper= -c credential.helper='!gh auth git-credential' push -q origin HEAD:main
+echo "published: brew install --cask deeajayi/tap/ocluso-app"

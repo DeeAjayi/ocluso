@@ -145,8 +145,17 @@
         <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy
       </button>
     </div>
-    <h3 id="from-source">The macOS app, or from source</h3>
-    <p>The app is not signed yet, so it is built on your Mac. You need Go 1.21 or later and the Xcode Command Line Tools.</p>
+    <h3 id="install-app">The macOS app</h3>
+    <p>For macOS 14 or later. This installs the app and the CLI:</p>
+    <div class="cmd" role="group" aria-label="Install the app">
+      <code><span class="p" aria-hidden="true">$ </span>brew install --cask deeajayi/tap/ocluso-app</code>
+      <button class="copy" type="button" data-copy="brew install --cask deeajayi/tap/ocluso-app" aria-label="Copy the app's install command">
+        <svg class="icon i-copy" aria-hidden="true"><use href="#i-copy"/></svg><svg class="icon i-check" aria-hidden="true"><use href="#i-check"/></svg>Copy
+      </button>
+    </div>
+    <p>Or <a href="https://github.com/DeeAjayi/ocluso/releases/latest/download/Ocluso.zip">download Ocluso.zip</a>, unzip it and move Ocluso to Applications. It is signed and notarized by Apple. Install the CLI as well to use <code>ocluso</code> in a terminal.</p>
+    <h3 id="from-source">From source</h3>
+    <p>You need Go 1.21 or later and the Xcode Command Line Tools.</p>
     <figure class="code">
 <pre><code><span class="p">$ </span>git clone https://github.com/DeeAjayi/ocluso &amp;&amp; cd ocluso &amp;&amp; ./install.sh</code></pre>
     </figure>
@@ -154,16 +163,16 @@
     <ul>
       <li><code>./install.sh --no-gui</code> installs the CLI only.</li>
       <li><code>PREFIX=/some/dir ./install.sh</code> installs to <code>/some/dir/bin</code> instead of <code>~/.local/bin</code>.</li>
-      <li>Prebuilt CLI binaries for macOS and Linux are attached to each <a href="https://github.com/DeeAjayi/ocluso/releases">GitHub release</a>. The app is not signed or notarized yet, so build it from source.</li>
+      <li>Prebuilt CLI binaries for macOS and Linux are attached to each <a href="https://github.com/DeeAjayi/ocluso/releases">GitHub release</a>.</li>
     </ul>
     <h3 id="update">Update</h3>
     <figure class="code">
 <pre><code><span class="p">$ </span>brew update &amp;&amp; brew upgrade ocluso
 <span class="p">$ </span>ocluso setup     <span class="cm"># shows what changed for your shell and AI tools, if anything</span></code></pre>
     </figure>
-    <p>Then quit and reopen your AI tools, because they keep running the old version until you do. The Mac app is updated separately: run <code>git pull &amp;&amp; ./install.sh</code> in the folder you cloned, quit Ocluso from its menu bar icon and open it again.</p>
+    <p>Then quit and reopen your AI tools, because they keep running the old version until you do. For the Mac app, <code>brew upgrade --cask ocluso-app</code>, or download it again. Built from source: <code>git pull &amp;&amp; ./install.sh</code> in the folder you cloned. Then quit Ocluso from its menu bar icon and open it again.</p>
     <h3 id="uninstall">Uninstall</h3>
-    <p>Run <code>ocluso teardown</code> to remove the shell and agent integration, which also lists the <code>.env</code> files and MCP servers that rely on ocluso. Put back the keys you still need with <code>ocluso copy NAME</code>. Then <code>brew uninstall ocluso</code>, or delete <code>~/.local/bin/ocluso</code> and <code>~/Applications/Ocluso.app</code>. Delete <code>~/.config/ocluso</code> last: it holds the list of your key names. Values stay in your keychain until you remove them with <code>ocluso rm NAME</code>.</p>
+    <p>Run <code>ocluso teardown</code> to remove the shell and agent integration, which also lists the <code>.env</code> files and MCP servers that rely on ocluso. Put back the keys you still need with <code>ocluso copy NAME</code>. Then <code>brew uninstall --cask ocluso-app</code> and <code>brew uninstall ocluso</code>, or delete <code>~/.local/bin/ocluso</code> and <code>~/Applications/Ocluso.app</code>. Delete <code>~/.config/ocluso</code> last: it holds the list of your key names. Values stay in your keychain until you remove them with <code>ocluso rm NAME</code>.</p>
   </section>
 
   <!-- ================= QUICK START ================= -->
