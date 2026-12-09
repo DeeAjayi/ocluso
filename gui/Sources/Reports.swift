@@ -194,6 +194,12 @@ enum Folder {
         let q = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         return p.hasPrefix("~/") ? "~/" + q(String(p.dropFirst(2))) : q(p)
     }
+    /// A temporary folder, such as an agent's scratchpad, whose path says little.
+    static func isScratch(_ path: String) -> Bool {
+        let p = full(path)
+        if short(p).hasPrefix("~") { return false } // the home folder may itself be in one, as in a test
+        return ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"].contains { p.hasPrefix($0) }
+    }
     /// macOS asks the user before an app may look in these, so only go there when they ask.
     static func isPrivate(_ path: String) -> Bool {
         let p = short(full(path))

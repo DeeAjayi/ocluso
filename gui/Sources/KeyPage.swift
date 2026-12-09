@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Everything about one key, on one page.
+/// Everything about one key, on one page: where it was used on the left, what it is and its settings on the right.
 struct KeyPage: View {
     let token: Token
     @EnvironmentObject var store: TokenStore
@@ -10,26 +10,28 @@ struct KeyPage: View {
 
     var body: some View {
         let t = token
-        Scroll {
-            VStack(alignment: .leading, spacing: 18) {
-                header(t)
-                LifeCard(token: t)
-                unfinished(t)
-                SSHUnfinished(token: t)
-                KeyUse(token: t)
-                if t.hasValue { AgentAccess(token: t) }
-                if t.isElsewhere, t.needsAttention {
-                    Text("Change this key in \(t.storeLabel). Then press “I've changed it”, and Ocluso checks the new one.").font(.ui(size: 13)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+        GeometryReader { g in
+            let wide = min(g.size.width, S(1120)) - 56 > S(660)
+            Scroll {
+                VStack(alignment: .leading, spacing: 18) {
+                    header(t)
+                    unfinished(t)
+                    SSHUnfinished(token: t)
+                    if t.isElsewhere, t.needsAttention {
+                        Text("Change this key in \(t.storeLabel). Then press “I've changed it”, and Ocluso checks the new one.").font(.ui(size: 13)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+                    }
+                    let columns = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 28)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
+                    columns {
+                        used(t).frame(maxWidth: .infinity, alignment: .leading)
+                        KeyPanel(token: t).frame(width: wide ? S(300) : nil).frame(maxWidth: wide ? nil : .infinity)
+                    }
                 }
-                facts(t)
-                folders(t)
-                activity(t)
+                .page()
             }
-            .page()
         }
         .task(id: store.activityRevision) {
             guard today(t).isEmpty else { return }
-            if let log = await store.log([t.name, "-n", "30"]), !Task.isCancelled { earlier = Array(ActivityTask.group(log, roots: store.roots).prefix(4)) }
+            if let log = await store.log([t.name, "-n", "30"]), !Task.isCancelled { earlier = Array(ActivityTask.group(log, roots: store.roots).prefix(8)) }
         }
     }
 
@@ -78,94 +80,7 @@ struct KeyPage: View {
         }
     }
 
-    // MARK: Facts
-
-    private func facts(_ t: Token) -> some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 9) {
-            fact("Goes to") {
-                VStack(alignment: .leading, spacing: 5) {
-                    if let c = t.commands, !c.isEmpty {
-                        FlowLayout(spacing: 5) {
-                            ForEach(c, id: \.self) { Chip(text: $0) }
-                            if simpleName(t) { Text("as").foregroundStyle(Theme.soft).padding(.horizontal, 3).padding(.vertical, 1); Chip(text: t.envLabels[0]) }
-                        }
-                    } else { runHint(t) }
-                    if let shell = store.setupStatus["shell"], shell != "set up", t.commands?.isEmpty == false {
-                        HStack(spacing: 8) {
-                            Text("Your terminal isn't connected yet").foregroundStyle(Theme.warn)
-                            Button("Connect") { store.sheet = .agents }.buttonStyle(PillButton())
-                        }
-                    }
-                }
-            }
-            if let k = t.key_file {
-                fact("On disk") { Text(k.isSSH ? "Never. Ocluso signs for ssh" : "Only while a command runs") }
-                if let p = k.print, !p.isEmpty { fact("Fingerprint") { Text(p).font(.ui(size: 12, design: .monospaced)).textSelection(.enabled) } }
-                if (k.from as NSString?)?.lastPathComponent == "ocluso-\(t.name)" { fact("Came from") { Text("Made in Ocluso") } }
-                else if let f = k.from, !f.isEmpty { fact("Came from") { Text(Folder.short(f)).font(.ui(size: 12, design: .monospaced)).textSelection(.enabled).lineLimit(2).truncationMode(.middle) } }
-                if let b = k.backup, !b.isEmpty { fact("Spare copy") { Text(Folder.short(b)).font(.ui(size: 12, design: .monospaced)).textSelection(.enabled).lineLimit(2).truncationMode(.middle) } }
-            }
-            if !simpleName(t), t.key_file?.isSSH != true { fact("Arrives as") { if let p = t.aws_profile { Text("temporary sign-in for \(p)") } else { ChipRow(items: t.envLabels.map { $0.replacingOccurrences(of: " (", with: " for ").replacingOccurrences(of: ")", with: "") }) } } }
-            fact("Kept in") {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(t.hasValue ? t.storeLabel : "Nowhere. Each use signs in through your AWS profile")
-                    if let f = t.from, !f.isEmpty { Text(Outside.text(f, max: 200)).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).textSelection(.enabled).lineLimit(2) }
-                }
-            }
-            if let c = t.copies, !c.isEmpty {
-                fact("Copies in") {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(c, id: \.self) { x in
-                            HStack(spacing: 6) {
-                                Text(x.label).textSelection(.enabled)
-                                if t.oldCopies.contains(x) { Text("old key").foregroundStyle(Theme.warn) }
-                            }
-                        }
-                        if !t.oldCopies.isEmpty {
-                            Text("Bring them up to date in a terminal:").foregroundStyle(Theme.soft)
-                            CommandSnippet(command: "ocluso send \(t.name)")
-                        }
-                    }
-                }
-            }
-            if let s = t.last_check?.scopes, !s.isEmpty { fact("Allowed to") { ChipRow(items: s) } }
-            if let n = t.note, !n.isEmpty { fact("Note") { Text(n).textSelection(.enabled) } }
-        }
-        .font(.ui(size: 13)).foregroundStyle(Theme.ink)
-    }
-
-    /// One variable for every command, so it fits behind them.
-    private func simpleName(_ t: Token) -> Bool { t.hasValue && t.envLabels.count == 1 && t.commands?.isEmpty == false }
-
-    private func fact(_ label: String, @ViewBuilder value: () -> some View) -> some View {
-        GridRow {
-            Text(label).foregroundStyle(Theme.soft).fixedSize()
-            value().frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    @ViewBuilder private func runHint(_ t: Token) -> some View {
-        if t.key_file?.isSSH == true { Text("ssh and git, by themselves") } else { VStack(alignment: .leading, spacing: 5) {
-            Text("No command by itself. Use it like this:")
-            CommandSnippet(command: "ocluso run -t \(t.name) -- COMMAND" + (t.key_file == nil ? "" : " {}"))
-            if t.key_file != nil { Text("{} becomes the path of a temporary copy, which goes when the command ends.").font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
-        } }
-    }
-
-    // MARK: Folders
-
-    @ViewBuilder private func folders(_ t: Token) -> some View {
-        let all = store.folders(of: t.name)
-        if !all.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                Heading(text: "Used in").padding(.bottom, 3)
-                ForEach(allFolders ? all : Array(all.prefix(3))) { p in FolderRow(place: p) }
-                if all.count > 3, !allFolders { Button("\(all.count - 3) more") { allFolders = true }.buttonStyle(LinkButton()).padding(.top, 3) }
-            }
-        }
-    }
-
-    // MARK: Activity
+    // MARK: Where it was used
 
     /// The last 24 hours, including blocked commands that named this key.
     private func today(_ t: Token) -> [ActivityTask] {
@@ -175,27 +90,157 @@ struct KeyPage: View {
         }, roots: store.roots)
     }
 
-    @ViewBuilder private func activity(_ t: Token) -> some View {
+    /// One list of folders, each once, with who used the key there; blocked attempts above it, changes below.
+    @ViewBuilder private func used(_ t: Token) -> some View {
         let now = today(t)
-        let lines = (now.isEmpty ? earlier : now).flatMap { KeyLine.lines($0) }
-        VStack(alignment: .leading, spacing: 6) {
-            Heading(text: now.isEmpty && !lines.isEmpty ? "Earlier" : "Last 24 hours")
-            if lines.isEmpty {
-                Text("Not used yet. Every use through Ocluso and every blocked attempt shows up here.").font(.ui(size: 13)).foregroundStyle(Theme.soft)
-            }
-            ForEach(lines.prefix(6)) { l in
-                Button { nav.open(.task(l.task)) } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(l.text).foregroundStyle(l.blocked ? Theme.warn : Theme.ink).lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 8)
-                        Text(Fmt.ago(l.time)).foregroundStyle(Theme.soft).fixedSize()
-                    }
-                    .font(.ui(size: 13)).contentShape(Rectangle())
+        let tasks = now.isEmpty ? earlier : now
+        let places = store.folders(of: t.name)
+        let blocked = now.flatMap { KeyLine.lines($0) }.filter(\.blocked)
+        let uses = tasks.filter(\.isUse).flatMap { KeyLine.lines($0) }.filter { !$0.blocked }
+        let shown = 5
+        VStack(alignment: .leading, spacing: 20) {
+            if !blocked.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    Heading(text: "Blocked today", detail: blocked.count > 3 ? "\(blocked.count)" : "").padding(.bottom, 4)
+                    ForEach(blocked.prefix(3)) { l in line(l, open: true) }
                 }
-                .buttonStyle(.plain)
-                .disabled(now.isEmpty)
             }
-            if lines.count > 6 { Button("Show all") { nav.go(.activity); nav.query = t.name }.buttonStyle(LinkButton()) }
+            VStack(alignment: .leading, spacing: 0) {
+                Heading(text: "Where it was used").padding(.bottom, 4)
+                if !places.isEmpty {
+                    ForEach(Array((allFolders ? places : Array(places.prefix(shown))).enumerated()), id: \.element.id) { i, p in
+                        if i > 0 { Hairline() }
+                        FolderRow(place: p)
+                    }
+                    if places.count > shown, !allFolders { Button("\(places.count - shown) more") { allFolders = true }.buttonStyle(LinkButton()).padding(.top, 6) }
+                } else if !uses.isEmpty { // the folders aren't known yet
+                    ForEach(uses.prefix(shown)) { l in line(l, open: !now.isEmpty) }
+                } else {
+                    Text(blocked.isEmpty ? "Not used yet. Every use through Ocluso and every blocked attempt shows up here." : "Not used yet.").font(.ui(size: 13)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
+                }
+            }
+            changes(t, tasks, today: !now.isEmpty)
+        }
+    }
+
+    private func line(_ l: KeyLine, open: Bool) -> some View {
+        Button { nav.open(.task(l.task)) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(l.text).foregroundStyle(l.blocked ? Theme.warn : Theme.ink).lineLimit(2).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Text(Fmt.ago(l.time)).font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize()
+            }
+            .font(.ui(size: 13)).padding(.vertical, 5).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!open)
+    }
+
+    /// "You replaced it 2 hr ago · checked 3 times today, all fine", then a way to everything.
+    @ViewBuilder private func changes(_ t: Token, _ tasks: [ActivityTask], today: Bool) -> some View {
+        let other = tasks.filter { !$0.isUse }
+        let checks = other.filter { $0.entries[0].event == "check" }.flatMap(\.entries)
+        let failed = checks.filter { !($0.result ?? "").hasPrefix("valid") }.count
+        let change = other.first { $0.entries[0].event != "check" }
+        let when = today ? " today" : ""
+        let parts = [
+            change.map { $0.title.replacingOccurrences(of: t.name, with: "it") + " " + Fmt.ago($0.last) },
+            checks.isEmpty ? nil : (failed > 0 ? "\(failed) of \(Fmt.count(checks.count, "check"))\(when) didn't pass"
+                : (checks.count == 1 ? "checked once\(when), fine" : "checked \(checks.count) times\(when), all fine")),
+        ].compactMap { $0 }
+        if !tasks.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if !parts.isEmpty { Text(KeyWords.sentence(parts.joined(separator: " · "))).font(.ui(size: 12.5)).foregroundStyle(failed > 0 ? Theme.warn : Theme.soft).fixedSize(horizontal: false, vertical: true) }
+                Spacer(minLength: 8)
+                Button("All activity") { nav.go(.activity); nav.query = t.name }.buttonStyle(LinkButton())
+            }
+        }
+    }
+}
+
+/// The side of a key's page: how long it lasts, how to use it, what it is, and its settings.
+struct KeyPanel: View {
+    let token: Token
+    @EnvironmentObject var store: TokenStore
+
+    var body: some View {
+        let t = token
+        VStack(alignment: .leading, spacing: 0) {
+            LifeSummary(token: t).padding(14)
+            section(t.commands?.isEmpty == false ? "Given to" : "To use it") { use(t) }
+            if !simpleName(t), t.key_file?.isSSH != true {
+                section("Arrives as") {
+                    if let p = t.aws_profile { Text("temporary sign-in for \(p)") } else { ChipRow(items: t.envLabels.map { $0.replacingOccurrences(of: " (", with: " for ").replacingOccurrences(of: ")", with: "") }) }
+                }
+            }
+            section("Kept in") {
+                Text(t.hasValue ? t.storeLabel : "Nowhere. Each use signs in through your AWS profile").fixedSize(horizontal: false, vertical: true)
+                if let f = t.from, !f.isEmpty { Text(Outside.text(f, max: 200)).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).textSelection(.enabled).lineLimit(2) }
+            }
+            if let k = t.key_file { section("Key file") { keyFile(t, k) } }
+            if let c = t.copies, !c.isEmpty { section("Copies") { copies(t, c) } }
+            if let s = t.last_check?.scopes, !s.isEmpty { section("Allowed to") { ChipRow(items: s) } }
+            if let n = t.note, !n.isEmpty { section("Note") { Text(n).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) } }
+            if t.hasValue, !t.isElsewhere { Hairline(); KeyUse(token: t).padding(14) }
+            if t.hasValue { Hairline(); AgentAccess(token: t).padding(14) }
+        }
+        .font(.ui(size: 13)).foregroundStyle(Theme.ink)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    private func section(_ label: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Hairline()
+            VStack(alignment: .leading, spacing: 5) {
+                Text(label).font(.ui(size: 12)).foregroundStyle(Theme.faint).accessibilityAddTraits(.isHeader)
+                content()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+        }
+    }
+
+    /// One variable for every command, so it fits behind them.
+    private func simpleName(_ t: Token) -> Bool { t.hasValue && t.envLabels.count == 1 && t.commands?.isEmpty == false }
+
+    @ViewBuilder private func use(_ t: Token) -> some View {
+        if let c = t.commands, !c.isEmpty {
+            FlowLayout(spacing: 5) {
+                ForEach(c, id: \.self) { Chip(text: $0) }
+                if simpleName(t) { Text("as").foregroundStyle(Theme.soft).padding(.horizontal, 3).padding(.vertical, 1); Chip(text: t.envLabels[0]) }
+            }
+            if let shell = store.setupStatus["shell"], shell != "set up" {
+                HStack(spacing: 8) {
+                    Text("Your terminal isn't connected yet").font(.ui(size: 12)).foregroundStyle(Theme.warn)
+                    Button("Connect") { store.sheet = .agents }.buttonStyle(PillButton())
+                }
+            }
+        } else if t.key_file?.isSSH == true {
+            Text("ssh and git, by themselves")
+        } else {
+            CommandSnippet(command: "ocluso run -t \(t.name) -- COMMAND" + (t.key_file == nil ? "" : " {}"))
+            if t.key_file != nil { Text("{} becomes the path of a temporary copy, which goes when the command ends.").font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    @ViewBuilder private func keyFile(_ t: Token, _ k: KeyFileInfo) -> some View {
+        Text(k.isSSH ? "Never on disk. Ocluso signs for ssh" : "On disk only while a command runs").fixedSize(horizontal: false, vertical: true)
+        if let p = k.print, !p.isEmpty { Text(p).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
+        if (k.from as NSString?)?.lastPathComponent == "ocluso-\(t.name)" { Text("Made in Ocluso").foregroundStyle(Theme.soft) }
+        else if let f = k.from, !f.isEmpty { Text("From " + Folder.short(f)).font(.ui(size: 12)).foregroundStyle(Theme.soft).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
+        if let b = k.backup, !b.isEmpty { Text("Spare copy in " + Folder.short(b)).font(.ui(size: 12)).foregroundStyle(Theme.soft).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
+    }
+
+    @ViewBuilder private func copies(_ t: Token, _ c: [Token.Copy]) -> some View {
+        ForEach(c, id: \.self) { x in
+            HStack(spacing: 6) {
+                Text(x.label).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                if t.oldCopies.contains(x) { Text("old key").foregroundStyle(Theme.warn) }
+            }
+        }
+        if !t.oldCopies.isEmpty {
+            Text("Bring them up to date in a terminal:").font(.ui(size: 12)).foregroundStyle(Theme.soft)
+            CommandSnippet(command: "ocluso send \(t.name)")
         }
     }
 }
@@ -231,21 +276,33 @@ struct KeyLine: Identifiable {
     }
 }
 
+/// One folder where a key was used: its name, then who ran what and how often.
 struct FolderRow: View {
     let place: WhereResponse.Place
     var body: some View {
         Button { if !place.isUnknown { Nav.shared.open(.folder(Folder.short(place.folder))) } } label: {
             HStack(spacing: 10) {
                 Image(systemName: place.isUnknown ? "server.rack" : (place.isGone ? "questionmark.folder" : "folder")).font(.ui(size: 12)).foregroundStyle(Theme.soft).frame(width: 16).accessibilityHidden(true)
-                Text(place.isUnknown ? (place.mcp_servers?.joined(separator: ", ") ?? "No known folder") : Folder.name(place.folder)).fontWeight(.medium).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                Text(([Self.how(place)] + (place.isUnknown ? [] : [Folder.short((Folder.short(place.folder) as NSString).deletingLastPathComponent)])).filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(place.isUnknown ? (place.mcp_servers?.joined(separator: ", ") ?? "No known folder") : Folder.name(place.folder)).fontWeight(.medium).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                    let d = Self.detail(place)
+                    if !d.isEmpty { Text(d).font(.ui(size: 12)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.tail) }
+                }
                 Spacer(minLength: 6)
-                Text(place.last.map { Fmt.ago($0) } ?? "not used yet").foregroundStyle(Theme.soft).fixedSize()
+                Text(place.last.map { Fmt.ago($0) } ?? "not used yet").font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize()
             }
-            .font(.ui(size: 13)).frame(minHeight: S(24)).contentShape(Rectangle())
+            .font(.ui(size: 13)).padding(.vertical, 7).frame(minHeight: S(30)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(Folder.short(place.folder))
+        .help(place.isUnknown ? "" : Folder.short(place.folder))
+    }
+
+    /// "Claude Code · python3 · 2 runs · scratch folder"
+    static func detail(_ p: WhereResponse.Place) -> String {
+        let who = (p.agents ?? []).map { $0 == "human" ? "You" : Agents.label($0) }.formatted(.list(type: .and))
+        let runs = (p.uses ?? 0) > 0 ? Fmt.count(p.uses ?? 0, "run") : ""
+        let scratch = !p.isUnknown && !p.isGone && Folder.isScratch(p.folder) ? "scratch folder" : ""
+        return [who, how(p), runs, scratch].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     static func how(_ p: WhereResponse.Place) -> String {
@@ -259,29 +316,31 @@ struct FolderRow: View {
 }
 
 /// How long the key has left: in words, and as a bar from when it was made to when it runs out.
-struct LifeCard: View {
+struct LifeSummary: View {
     let token: Token
 
     var body: some View {
         let t = token
         let bad = t.isInvalid || (t.ends.map { $0 <= Date() && !t.endIsReminder } ?? false)
         let tint = bad ? Theme.bad : (t.needsAttention ? Theme.warn : Theme.soft)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(headline(t)).font(.ui(size: 18, weight: .semibold)).foregroundStyle(bad || t.needsAttention ? tint : Theme.ink).fixedSize()
-                Text(detail(t)).font(.ui(size: 13)).foregroundStyle(Theme.soft).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(headline(t)).font(.ui(size: 15, weight: .semibold)).foregroundStyle(bad || t.needsAttention ? tint : Theme.ink)
+                Text(detail(t)).font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
             }
-            VStack(spacing: 6) {
-                LifeBar(spent: t.isInvalid ? 1 : t.lifeSpent, tint: tint, height: 6)
-                HStack {
-                    Text(start(t))
-                    Spacer()
-                    Text(t.isInvalid ? "now" : (t.ends.map(Fmt.short) ?? ""))
+            if t.ends != nil || t.isInvalid {
+                VStack(spacing: 5) {
+                    LifeBar(spent: t.isInvalid ? 1 : t.lifeSpent, tint: tint, height: 4)
+                    HStack {
+                        Text(start(t))
+                        Spacer()
+                        Text(t.isInvalid ? "now" : (t.ends.map(Fmt.short) ?? ""))
+                    }
+                    .font(.ui(size: 11)).monospacedDigit().foregroundStyle(Theme.faint)
                 }
-                .font(.ui(size: 11.5)).monospacedDigit().foregroundStyle(Theme.faint)
             }
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading).card(tint: bad ? Theme.bad : (t.needsAttention ? Theme.warn : nil))
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
@@ -434,10 +493,9 @@ struct AgentAccess: View {
 
     var body: some View {
         let all = agents
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("AI agents").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
-                Text(summary).font(.ui(size: 12)).foregroundStyle(token.agents == nil ? Theme.soft : Theme.warn).lineLimit(1)
+                Text("AI agents").font(.ui(size: 12)).foregroundStyle(Theme.faint).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Menu {
                     Button("Every Agent Can Use It") { Task { await set(["--agents"]) } }.disabled(token.agents == nil)
@@ -445,19 +503,20 @@ struct AgentAccess: View {
                 } label: { Text("All or none").font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.accent) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
+            Text(summary).font(.ui(size: 13)).foregroundStyle(token.agents == nil ? Theme.ink : Theme.warn).fixedSize(horizontal: false, vertical: true)
+                .help("An agent can use the key in a command, but is never shown it")
             if !all.isEmpty {
-                FlowLayout(spacing: 7) {
+                FlowLayout(spacing: 6) {
                     ForEach(all, id: \.self) { a in
                         let on = allowed(a)
                         Button { Task { await toggle(a) } } label: {
-                            HStack(spacing: 6) {
-                                ActorMark(actor: a, size: 20).saturation(on ? 1 : 0)
-                                Text(Agents.label(a)).font(.ui(size: 12.5, weight: .medium)).foregroundStyle(Theme.ink).strikethrough(!on, color: Theme.soft)
-                                Image(systemName: on ? "checkmark" : "hand.raised").font(.ui(size: 9, weight: .bold)).foregroundStyle(on ? Theme.good : Theme.warn)
+                            HStack(spacing: 5) {
+                                ActorMark(actor: a, size: 16).saturation(on ? 1 : 0)
+                                Text(Agents.label(a)).font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.ink).strikethrough(!on, color: Theme.soft).lineLimit(1)
                             }
-                            .padding(.leading, 5).padding(.trailing, 10).frame(minHeight: S(30))
+                            .padding(.leading, 4).padding(.trailing, 8).frame(minHeight: S(26))
                             .background(Theme.raised, in: Theme.shape).overlay(Theme.shape.strokeBorder(on ? Theme.line : Theme.warn.opacity(0.5)))
-                            .opacity(on ? 1 : 0.75).contentShape(Rectangle())
+                            .opacity(on ? 1 : 0.7).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help(on ? "\(Agents.label(a)) can use it. Click to keep it out" : "\(Agents.label(a)) can't use it. Click to let it in")
@@ -466,15 +525,13 @@ struct AgentAccess: View {
                 }
             }
         }
-        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
         .disabled(working || store.loadState == .cliMissing)
     }
 
     private var summary: String {
-        guard let some = token.agents else { return "Can use it. None is ever shown it" }
-        return some.isEmpty ? "Off-limits to all of them" : "Only \(some.map(Agents.label).formatted(.list(type: .and)))"
+        guard let some = token.agents else { return "Every agent can use it" }
+        return some.isEmpty ? "No agent can use it" : "Only \(some.map(Agents.label).formatted(.list(type: .and)))"
     }
 
     private func toggle(_ a: String) async {
@@ -482,7 +539,7 @@ struct AgentAccess: View {
         if now.remove(a) == nil { now.insert(a) }
         let here = Set(agents)
         // "Every agent" also covers ones installed later; a list doesn't.
-        await set(now.isEmpty ? ["--no-agents"] : (now == here && token.agents?.isEmpty == true ? ["--agents"] : (now == here ? ["--agents"] : ["--agents=" + agents.filter(now.contains).joined(separator: ",")])))
+        await set(now.isEmpty ? ["--no-agents"] : (now == here ? ["--agents"] : ["--agents=" + agents.filter(now.contains).joined(separator: ",")]))
     }
 
     private func set(_ option: [String]) async {
