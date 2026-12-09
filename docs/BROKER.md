@@ -162,3 +162,40 @@ In increasing order of value and effort:
 
 Phase 2 is the pivot: before it, the broker is a nicer `standin`; after it, it is the only
 defense in the threat model that actually closes exfiltration-via-approved-command.
+
+## Phase 2: the separate-user install (macOS)
+
+The daemon runs as a service account `_ocluso`, and the token values live in a keychain only
+that account can read. The pieces:
+
+- **The account.** `_ocluso`, hidden, no shell, no login — created once with `sysadminctl`.
+- **A dedicated keychain**, not a login keychain. A launchd daemon has no GUI login session, so
+  there is no login keychain to unlock. The daemon instead uses its own keychain file at
+  `/Users/_ocluso/Library/Keychains/ocluso.keychain-db`, created with `security create-keychain`
+  and `set-keychain-settings` (no auto-lock). The keychain backend
+  (`keyring.OpenDaemonKeychain`) unlocks it before each operation, passing the password on
+  `security -i`'s stdin so it is never on `argv`.
+- **The unlock password** is 32 random bytes in `/Users/_ocluso/.ocluso-keychain-pw`, mode 0600,
+  owned by `_ocluso`. A process running as *you* can't read it (different user); a process
+  running as root can — which is fine, root is already out of scope. This is the honest crux: the
+  boundary is the UID, so its strength is exactly "the attacker is not root and not `_ocluso`".
+- **The daemon** is a root-owned LaunchDaemon (`/Library/LaunchDaemons/com.ocluso.broker.plist`)
+  with `UserName = _ocluso`, running `ocluso broker serve --owner <your-uid> --keychain … 
+  --keychain-password-file …`. `--owner` is the human uid the control socket accepts; the daemon
+  itself is `_ocluso`, so the Phase-1 "owner == my uid" assumption is replaced by an explicit,
+  different owner.
+
+**ocluso does not perform any of this.** Creating a user, a keychain and a system daemon are
+changes the person makes. `ocluso broker install` prints a reviewable script to run with `sudo`;
+`ocluso broker migrate` prints a script that copies your tokens from your login keychain into the
+daemon's (values read as you, written as `_ocluso` over stdin, never on `argv`); `ocluso broker
+uninstall` reverses it. Review them, then run them yourself.
+
+What this buys, mapped to the walkthrough's attacks: **B** (`security …-w`, directly or via
+`python -c`) now fails — the items are in `_ocluso`'s keychain, which your processes can't read.
+**D** (`lldb -p` / memory read of the holder) fails — the holder is `_ocluso`, cross-UID
+debugging is denied. **E** (replace the binary/plist) fails — both are root-owned. **A** (exfil
+via an approved command) was already closed in Phase 1 by the host allowlist; Phase 2 adds that
+the *value itself* is now unreachable, so even a gateways-are-same-user weakness is gone. What
+stays open is unchanged: an allowlisted host is still a destination, the confused-deputy choice is
+still the caller's, and root defeats everything.

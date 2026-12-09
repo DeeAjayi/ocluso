@@ -83,6 +83,17 @@ func PlatformDefault() string {
 // Open returns the platform's default backend.
 func Open(service string) (Backend, error) { return OpenNamed(PlatformDefault(), service, "") }
 
+// OpenDaemonKeychain opens a dedicated macOS keychain file, unlocking it with
+// pw before each use. It is for the broker daemon (internal/broker), which
+// runs as its own user with no GUI login and therefore cannot use the login
+// keychain. macOS only.
+func OpenDaemonKeychain(service, keychainPath, pw string) (Backend, error) {
+	if runtime.GOOS != "darwin" {
+		return nil, fmt.Errorf("a dedicated broker keychain is only supported on macOS, not %s", runtime.GOOS)
+	}
+	return newMacOSKeychain(service, keychainPath, pw), nil
+}
+
 // OpenNamed returns the backend called name. opVault applies to 1Password.
 func OpenNamed(name, service, opVault string) (Backend, error) {
 	switch name {
