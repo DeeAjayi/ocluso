@@ -34,6 +34,7 @@ each [GitHub release](https://github.com/DeeAjayi/ocluso/releases).
 The macOS app, with the CLI (macOS 14 or later):
 
 ```bash
+brew trust deeajayi/tap        # Homebrew 7 and later ask for this once
 brew install --cask deeajayi/tap/ocluso-app
 ```
 

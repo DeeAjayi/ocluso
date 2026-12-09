@@ -1,5 +1,7 @@
 # Ocluso 0.11.0
 
+- **The Mac app is a download now**, signed and notarized by Apple: `brew install --cask deeajayi/tap/ocluso-app`, or
+  [Ocluso.zip](https://github.com/DeeAjayi/ocluso/releases/latest/download/Ocluso.zip). No more building it yourself.
 - **Logs you can trace.** The new level `trace` also sends who used a key, on which computer, in which AI session, where the key
   went, and a fingerprint of long random keys. So a leaked key can be matched with the log, and with GitHub's own audit log. It is off
   until you or your company switch it on: `ocluso log --to ADDRESS --level trace`. The levels `names` and `full` send what
