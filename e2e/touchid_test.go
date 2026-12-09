@@ -98,7 +98,7 @@ func TestTouchIDWholeLife(t *testing.T) {
 	must(t, len(b.prompts()) == 2, "ask every time")
 	out, code = b.agent("run", "-t", "PROD_KEY", "--", "sh", "-c", "true # ” for a terminal\u202e")
 	p := b.prompts()
-	must(t, code == 0 && len(p) == 1 && strings.HasPrefix(p[0], "use PROD_KEY for the AI agent claude-code, to run “") && strings.HasSuffix(p[0], " in “~”"),
+	must(t, code == 0 && len(p) == 1 && strings.HasPrefix(p[0], "use PROD_KEY for the AI agent claude-code, to run “") && strings.Contains(p[0], " in “~”.") && strings.HasSuffix(p[0], "ocluso edit PROD_KEY --no-touch-id"),
 		"prompt: %d %s %q", code, out, p)
 	must(t, strings.Count(p[0], "”") == 2 && !strings.Contains(p[0], "\u202e"), "the agent's text must stay inside its quotes: %q", p)
 

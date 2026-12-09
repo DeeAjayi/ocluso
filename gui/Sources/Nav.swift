@@ -46,6 +46,8 @@ final class Nav: ObservableObject {
 
     @Published var page = Page.keys { didSet { if page != oldValue { query = ""; opened = nil } } }
     @Published var query = "" { didSet { if query != oldValue { chosen[page] = nil } } } // typing starts again at the first row
+    /// What the Keys page shows. It stays while you look at other pages.
+    @Published var keyFilter = KeyFilter() { didSet { if keyFilter != oldValue { chosen[.vault] = nil } } }
     /// The row last chosen on each page. The first row counts if it is gone.
     @Published private var chosen: [Page: Item] = [:]
     @Published var expanded: Set<String> = []
@@ -66,6 +68,9 @@ final class Nav: ObservableObject {
     // Activity page
     @Published var who = "all" // all | human | an agent's name
     @Published var kind = "all" // all | access | denied | other
+    @Published var project = "" // a folder as ActivityTask.folder spells it; "" is every folder
+    @Published var session = "" // an agent's own session id
+    @Published var keyName = ""
     @Published var range = "24h"
     /// The hour or day picked in the chart: only what happened then is listed.
     @Published var slot: Date?
@@ -80,7 +85,7 @@ final class Nav: ObservableObject {
         let all: [Group]
         switch page {
         case .keys: all = q.isEmpty ? keyGroups : results
-        case .vault: all = q.isEmpty ? [Group(title: "Keys", items: (store.tokens.filter(\.needsAttention) + working).map { .key($0.name) })] : Array(results.prefix(1))
+        case .vault: all = q.isEmpty ? [Group(title: "Keys", items: (store.tokens.filter(\.needsAttention) + working).filter { keyFilter.keeps($0, store) }.map { .key($0.name) })] : Array(results.prefix(1))
         case .activity: all = [Group(title: "Activity", items: shownTasks.map { .task($0.id) })]
         case .integrations: all = integrationGroups
         case .clean, .breakIn: all = q.isEmpty ? [] : results
@@ -197,21 +202,24 @@ final class Nav: ObservableObject {
     /// How many tasks a filter would leave, given the other one.
     /// "agents" stands for every actor but you.
     private func inWho(_ t: ActivityTask, _ w: String) -> Bool { w == "all" || (w == "agents" ? t.isAgent : t.actor == w) }
-    func count(who w: String? = nil, kind k: String? = nil) -> Int {
-        (loadedTasks ?? []).filter { inWho($0, w ?? who) }.filter { inKind($0, k ?? kind) }.count
+    private func keeps(_ t: ActivityTask, who w: String, kind k: String, project p: String, session s: String, key y: String) -> Bool {
+        inWho(t, w) && inKind(t, k) && (p.isEmpty || t.folder == p) && (s.isEmpty || t.session == s) && (y.isEmpty || t.tokens.contains(y))
+    }
+    func count(who w: String? = nil, kind k: String? = nil, project p: String? = nil, session s: String? = nil, key y: String? = nil) -> Int {
+        (loadedTasks ?? []).filter { keeps($0, who: w ?? who, kind: k ?? kind, project: p ?? project, session: s ?? session, key: y ?? keyName) }.count
     }
     /// The chart's bars are an hour wide for a day, and a day wide for longer.
     var slotEnd: Date? { slot.flatMap { Calendar.current.date(byAdding: range == "24h" ? .hour : .day, value: 1, to: $0) } }
     func pick(slot s: Date) { slot = slot == s ? nil : s }
     /// Everything the other filters leave: what the chart draws.
-    var chartTasks: [ActivityTask] { (loadedTasks ?? []).filter { inWho($0, who) && inKind($0, kind) && $0.matches(q) } }
+    var chartTasks: [ActivityTask] { (loadedTasks ?? []).filter { keeps($0, who: who, kind: kind, project: project, session: session, key: keyName) && $0.matches(q) } }
     var actors: [String] { Set((loadedTasks ?? []).map(\.actor)).sorted { ($0 != "human" ? 1 : 0, $0) < ($1 != "human" ? 1 : 0, $1) } }
     var shownTasks: [ActivityTask] {
         guard let from = slot, let to = slotEnd else { return chartTasks }
         return chartTasks.filter { t in t.entries.contains { $0.time >= from && $0.time < to } }
     }
-    var filtering: Bool { who != "all" || kind != "all" || !q.isEmpty || slot != nil }
-    func clearFilters() { who = "all"; kind = "all"; query = ""; slot = nil }
+    var filtering: Bool { who != "all" || kind != "all" || !project.isEmpty || !session.isEmpty || !keyName.isEmpty || !q.isEmpty || slot != nil }
+    func clearFilters() { who = "all"; kind = "all"; project = ""; session = ""; keyName = ""; query = ""; slot = nil }
 
     func loadOlder() async {
         guard range != "24h" else { return }

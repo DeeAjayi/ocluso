@@ -99,7 +99,8 @@ func (a *App) touchReason(name, what string) string {
 	if len(d) > 60 {
 		d = append([]rune{'…'}, d[len(d)-60:]...)
 	}
-	return fmt.Sprintf("use %s for %s, to run “%s” in “%s”", name, who, string(cmd), string(d))
+	// Someone asked too often wants to know how to stop it, and this is where they look.
+	return fmt.Sprintf("use %s for %s, to run “%s” in “%s”.\n\nTo stop asking each time: Each use, on the key's page in Ocluso, or: ocluso edit %s --no-touch-id", name, who, string(cmd), string(d), name)
 }
 
 // lockGone stops a new value from going into the open when ocluso's settings

@@ -20,7 +20,34 @@ private struct ActivityBar: View {
                     chip(k.1, n: nav.count(kind: k.0), on: nav.kind == k.0, tint: k.0 == "denied" ? Theme.blocked : Theme.accent) { nav.kind = k.0 }
                 }
             }
+            line("Where") {
+                let tasks = nav.loadedTasks ?? []
+                let folders = Dictionary(grouping: tasks.filter { $0.folder != nil }, by: { $0.folder! }).sorted { $0.value[0].last > $1.value[0].last }
+                FilterMenu(title: "Project", options: folders.map { f in (f.key, Outside.name(Folder.name(f.key), max: 40), nav.count(project: f.key)) }, selection: $nav.project)
+                let sessions = Dictionary(grouping: tasks.filter { $0.session != nil }, by: { $0.session! }).sorted { $0.value[0].last > $1.value[0].last }.prefix(40)
+                if !sessions.isEmpty || !nav.session.isEmpty {
+                    FilterMenu(title: "Session", options: sessions.map { s in (s.key, sessionName(s.key, s.value), nav.count(session: s.key)) }, selection: $nav.session,
+                               note: "Claude Code and Codex say which session a command came from")
+                }
+                let keys = Set(tasks.flatMap(\.tokens)).sorted()
+                FilterMenu(title: "Key", options: keys.map { k in (k, k, nav.count(key: k)) }, selection: $nav.keyName)
+                Text("Model").font(.ui(size: 12.5, weight: .medium)).foregroundStyle(Theme.faint).padding(.horizontal, 11).frame(minHeight: S(28))
+                    .overlay(Theme.shape.strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                    .help("Ocluso doesn't record which model an agent runs yet").accessibilityLabel("Model: not recorded yet")
+                if !nav.project.isEmpty || !nav.session.isEmpty || !nav.keyName.isEmpty {
+                    Button("Clear") { nav.project = ""; nav.session = ""; nav.keyName = "" }.buttonStyle(LinkButton()).frame(minHeight: S(28))
+                }
+            }
         }
+    }
+
+    /// "“Fix the login page” · Claude Code · 14:02–14:28", or its id when it has no title.
+    private func sessionName(_ id: String, _ tasks: [ActivityTask]) -> String {
+        let first = tasks.map { $0.entries.last!.time }.min() ?? Date(), last = tasks.map(\.last).max() ?? Date()
+        let day = Calendar.current.isDateInToday(first) ? "" : first.formatted(.dateTime.day().month(.abbreviated)) + " "
+        let span = day + first.formatted(date: .omitted, time: .shortened) + "–" + last.formatted(date: .omitted, time: .shortened)
+        let name = SessionNames.shared.name(id).map { "“\(Outside.shorten($0, 40))”" } ?? String(id.prefix(8))
+        return "\(name) · \(tasks[0].who) · \(span)"
     }
 
     private func line(_ title: String, @ViewBuilder chips: () -> some View) -> some View {

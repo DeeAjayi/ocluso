@@ -446,25 +446,191 @@ struct KeysPage: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
 
-    static func sorted(_ store: TokenStore, _ nav: Nav) -> [Token] { store.tokens.filter(\.needsAttention).sorted { ($0.rank, $0.name) < ($1.rank, $1.name) } + nav.working }
+    static func sorted(_ store: TokenStore, _ nav: Nav) -> [Token] { (store.tokens.filter(\.needsAttention).sorted { ($0.rank, $0.name) < ($1.rank, $1.name) } + nav.working).filter { nav.keyFilter.keeps($0, store) } }
 
     var body: some View {
         let keys = Self.sorted(store, nav)
+        let filtered = !nav.keyFilter.isEmpty
         GeometryReader { g in
             ScrollViewReader { proxy in
                 Scroll {
                     VStack(alignment: .leading, spacing: 18) {
-                        PageTop(title: Fmt.count(keys.count, "key"), text: "Kept in \(store.storesInUse)") {
+                        PageTop(title: filtered ? "\(keys.count) of \(Fmt.count(store.tokens.count, "key"))" : Fmt.count(keys.count, "key"), text: "Kept in \(store.storesInUse)") {
                             Button("New SSH Key") { store.sheet = .newSSH(old: nil, name: nil, resume: nil) }.buttonStyle(MainButton(strong: false)).disabled(store.loadState == .cliMissing)
-                            Button { Task { await store.check() } } label: { Label("Check all", systemImage: "arrow.clockwise") }.buttonStyle(MainButton(strong: false)).disabled(store.busy || keys.isEmpty || store.loadState == .cliMissing)
+                            Button { Task { await store.check() } } label: { Label("Check all", systemImage: "arrow.clockwise") }.buttonStyle(MainButton(strong: false)).disabled(store.busy || store.tokens.isEmpty || store.loadState == .cliMissing)
                         }
-                        KeyTable(keys: keys, selected: nav.selected, width: min(g.size.width, S(1120)) - 56)
+                        if store.tokens.count > 1 { KeyFilterBar() }
+                        if keys.isEmpty, filtered {
+                            Text("No key matches these filters.").font(.ui(size: 13)).foregroundStyle(Theme.soft).padding(.vertical, 8)
+                        } else {
+                            KeyTable(keys: keys, selected: nav.selected, width: min(g.size.width, S(1120)) - 56)
+                        }
                     }
                     .page()
                 }
                 .onChange(of: nav.selected) { _, s in if let s { withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.12)) { proxy.scrollTo(s) } } }
             }
         }
+    }
+}
+
+// MARK: - Filters
+
+/// Which keys the Keys page shows. An empty value means every key of that kind.
+@MainActor struct KeyFilter: Equatable {
+    var status = "" // needs | works | unchecked | stopped
+    var type = ""
+    var provider = ""
+    var used = ""   // today | week | idle | never
+    var ends = ""   // gone | week | month | none
+
+    var isEmpty: Bool { self == KeyFilter() }
+
+    static let statuses = [("needs", "Needs you"), ("works", "Works"), ("unchecked", "Not checked"), ("stopped", "Doesn't work")]
+    static let uses = [("today", "Today"), ("week", "This week"), ("idle", "Not in 30 days"), ("never", "Never")]
+    static let endings = [("gone", "Ran out"), ("week", "Within 7 days"), ("month", "Within 30 days"), ("none", "No end date")]
+
+    /// One state per key, the most pressing first.
+    static func status(_ t: Token) -> String {
+        if t.isInvalid { return "stopped" }
+        if t.needsAttention { return "needs" }
+        if t.last_check?.status == "valid" { return "works" }
+        return t.key_file == nil ? "unchecked" : "file"
+    }
+
+    /// What the key is: text, a kind of file, or a way to sign in.
+    static func type(_ t: Token) -> (id: String, name: String) {
+        if t.aws_profile != nil { return ("aws-login", "AWS sign-in") }
+        guard let k = t.key_file else { return ("text", "Text key") }
+        switch k.kind {
+        case "ssh", "putty": return ("ssh", "SSH key")
+        case "pem": return ("pem", "PEM file")
+        case "certificate": return ("certificate", "Certificate")
+        case "bundle": return ("bundle", ".p12 or .pfx file")
+        case "keystore": return ("keystore", "Java keystore")
+        case "apple": return ("apple", "Apple .p8 key")
+        case "github-app": return ("github-app", "GitHub App key")
+        case "google": return ("google", "Google service account")
+        default: return ("file", "Key file")
+        }
+    }
+
+    static func provider(_ t: Token) -> (id: String, name: String) {
+        KeyWords.providerName(t).map { (t.provider ?? "", $0) } ?? ("", "Other")
+    }
+
+    @MainActor func keeps(_ t: Token, _ store: TokenStore) -> Bool {
+        if !status.isEmpty, Self.status(t) != status { return false }
+        if !type.isEmpty, Self.type(t).id != type { return false }
+        if !provider.isEmpty, Self.provider(t).id != (provider == "other" ? "" : provider) { return false }
+        if !used.isEmpty {
+            let ago = store.lastUse(of: t.name).map { -$0.when.timeIntervalSinceNow }
+            switch used {
+            case "today": if !(ago.map { $0 < 86400 } ?? false) { return false }
+            case "week": if !(ago.map { $0 < 7 * 86400 } ?? false) { return false }
+            case "idle": if let a = ago, a < 30 * 86400 { return false }
+            default: if ago != nil { return false }
+            }
+        }
+        if !ends.isEmpty {
+            let left = t.ends.map { $0.timeIntervalSinceNow }
+            switch ends {
+            case "gone": if !(left.map { $0 <= 0 } ?? false) { return false }
+            case "week": if !(left.map { $0 > 0 && $0 <= 7 * 86400 } ?? false) { return false }
+            case "month": if !(left.map { $0 > 0 && $0 <= 30 * 86400 } ?? false) { return false }
+            default: if left != nil { return false }
+            }
+        }
+        return true
+    }
+}
+
+/// The filters over the Keys page: states as buttons, the rest as menus. Each count says what choosing it would leave.
+private struct KeyFilterBar: View {
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var nav = Nav.shared
+
+    var body: some View {
+        let f = nav.keyFilter
+        let types = Dictionary(grouping: store.tokens, by: { KeyFilter.type($0).id }).map { (id: $0.key, name: KeyFilter.type($0.value[0]).name) }.sorted { $0.name < $1.name }
+        let providers = Dictionary(grouping: store.tokens, by: { KeyFilter.provider($0).id }).map { (id: $0.key.isEmpty ? "other" : $0.key, name: KeyFilter.provider($0.value[0]).name) }
+            .sorted { ($0.id == "other" ? 1 : 0, $0.name) < ($1.id == "other" ? 1 : 0, $1.name) }
+        FlowLayout(spacing: 6) {
+            ForEach(KeyFilter.statuses, id: \.0) { s in
+                let n = count { $0.status = s.0 }
+                if store.tokens.contains(where: { KeyFilter.status($0) == s.0 }) || f.status == s.0 {
+                    chip(s.1, n: n, on: f.status == s.0, tint: s.0 == "needs" ? Theme.warn : (s.0 == "stopped" ? Theme.bad : Theme.accent)) { nav.keyFilter.status = f.status == s.0 ? "" : s.0 }
+                }
+            }
+            if types.count > 1 || !f.type.isEmpty { menu("Type", types, \.type) }
+            if providers.count > 1 || !f.provider.isEmpty { menu("Provider", providers, \.provider) }
+            menu("Last used", KeyFilter.uses.map { (id: $0.0, name: $0.1) }, \.used)
+            menu("Runs out", KeyFilter.endings.map { (id: $0.0, name: $0.1) }, \.ends)
+            if !f.isEmpty { Button("Clear") { nav.keyFilter = KeyFilter() }.buttonStyle(LinkButton()).frame(minHeight: S(28)) }
+        }
+    }
+
+    /// How many keys there would be with this change to the filters.
+    private func count(_ change: (inout KeyFilter) -> Void) -> Int {
+        var g = nav.keyFilter
+        change(&g)
+        return store.tokens.filter { g.keeps($0, store) }.count
+    }
+
+    private func chip(_ title: String, n: Int, on: Bool, tint: Color, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            HStack(spacing: 6) {
+                Text(title).font(.ui(size: 12.5, weight: on ? .semibold : .medium)).foregroundStyle(on ? Theme.ink : Theme.soft).lineLimit(1)
+                Text("\(n)").font(.ui(size: 11.5)).monospacedDigit().foregroundStyle(on ? tint : Theme.faint)
+            }
+            .padding(.horizontal, 11).frame(minHeight: S(28))
+            .background(on ? Theme.selection : Theme.raised, in: Theme.shape)
+            .overlay(Theme.shape.strokeBorder(on ? tint : Theme.line))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).opacity(n == 0 && !on ? 0.5 : 1)
+        .help(on ? "Show every key again" : "Show only these keys")
+        .accessibilityLabel("\(title), \(n)").accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func menu(_ title: String, _ options: [(id: String, name: String)], _ key: WritableKeyPath<KeyFilter, String>) -> some View {
+        FilterMenu(title: title, options: options.map { o in (o.id, o.name, count { $0[keyPath: key] = o.id }) },
+                   selection: Binding(get: { nav.keyFilter[keyPath: key] }, set: { nav.keyFilter[keyPath: key] = $0 }))
+    }
+}
+
+/// A filter that picks one of many: a chip that names the choice, with a menu of the others and what each would leave.
+struct FilterMenu: View {
+    let title: String
+    let options: [(id: String, name: String, count: Int)]
+    @Binding var selection: String
+    var note = "" // shown at the top of the menu
+
+    var body: some View {
+        let chosen = selection.isEmpty ? nil : (options.first { $0.id == selection }?.name ?? selection)
+        Menu {
+            if !note.isEmpty { Text(note) }
+            Button("Any") { selection = "" }
+            Divider()
+            ForEach(options, id: \.id) { o in
+                Button { selection = o.id } label: {
+                    if o.id == selection { Label("\(o.name)  \(o.count)", systemImage: "checkmark") } else { Text("\(o.name)  \(o.count)") }
+                }
+                .disabled(o.count == 0 && o.id != selection)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(chosen.map { "\(title): \($0)" } ?? title).font(.ui(size: 12.5, weight: chosen == nil ? .medium : .semibold)).foregroundStyle(chosen == nil ? Theme.soft : Theme.ink).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.ui(size: 9, weight: .semibold)).foregroundStyle(chosen == nil ? Theme.faint : Theme.accent)
+            }
+            .padding(.horizontal, 11).frame(minHeight: S(28)).frame(maxWidth: S(300))
+            .background(chosen == nil ? Theme.raised : Theme.selection, in: Theme.shape)
+            .overlay(Theme.shape.strokeBorder(chosen == nil ? Theme.line : Theme.accent))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help(chosen.map { "\(title): \($0)" } ?? "")
+        .accessibilityLabel(chosen.map { "\(title): \($0)" } ?? "\(title): any")
     }
 }
 

@@ -46,7 +46,7 @@ func main() {
 			out(map[string]any{"error": "other-mac"})
 		}
 		f, _ := os.OpenFile(filepath.Join(dir, "prompts"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		fmt.Fprintln(f, r.Reason)
+		fmt.Fprintln(f, strings.ReplaceAll(r.Reason, "\n", " ")) // one prompt per line
 		f.Close()
 		if say == "cancelled" || say == "timeout" {
 			out(map[string]any{"error": say})
