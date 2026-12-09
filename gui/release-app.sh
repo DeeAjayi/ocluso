@@ -19,7 +19,12 @@ finish() {
   VERSION=$("$APP/Contents/Resources/ocluso" --version | awk '{print $NF}')
   ZIP="build/Ocluso_${VERSION#v}.zip"
   # Fails unless Apple accepted it. Stapled, the app also opens on a Mac that is offline.
-  xcrun stapler staple "$APP"
+  # Right after Apple accepts it, the ticket may not be ready yet: try again for a few minutes.
+  n=0
+  until xcrun stapler staple "$APP"; do
+    n=$((n + 1)); [ "$n" -lt 10 ] || exit 1
+    echo "trying again in 30 seconds" >&2; sleep 30
+  done
   spctl --assess --type execute --verbose "$APP"
   rm -f "$ZIP" build/notarize.zip
   ditto -c -k --keepParent "$APP" "$ZIP"
