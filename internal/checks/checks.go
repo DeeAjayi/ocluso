@@ -36,7 +36,12 @@ type Result struct {
 	// Unsure marks an "invalid" that may only mean the token lacks permission
 	// for the endpoint used by the check (e.g. HTTP 403).
 	Unsure bool `json:"-"`
+	gone   bool // Unsure for other reasons, but the key itself is surely not accepted
 }
+
+// Dead reports whether r shows that the key is not accepted any more. A 403
+// doesn't: it can come from a proxy, or mean that only this request is refused.
+func (r Result) Dead() bool { return r.Status == "invalid" && (!r.Unsure || r.gone) }
 
 // BackgroundEnv marks a process nobody is waiting for.
 const BackgroundEnv = "OCLUSO_BACKGROUND"
@@ -176,7 +181,13 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
+// TestAPI answers for every provider in test builds, where it is set.
+var TestAPI string
+
 func api(t *store.Token) string {
+	if TestAPI != "" && t.APIURL == "" {
+		return TestAPI
+	}
 	if t.APIURL != "" {
 		return strings.TrimRight(t.APIURL, "/")
 	}

@@ -25,7 +25,8 @@ func IsAddress(s string) bool { return strings.Contains(s, "://") }
 // LooksLikeAddress reports whether s starts like an address ocluso knows.
 func LooksLikeAddress(s string) bool {
 	scheme, _, ok := strings.Cut(s, "://")
-	return ok && sources.ByID(strings.ToLower(scheme)) != nil
+	src := sources.ByID(strings.ToLower(scheme))
+	return ok && src != nil && !src.Fresh
 }
 
 // CheckAddress says why an address in a repository's file can't be used. The
@@ -43,7 +44,10 @@ func CheckAddress(s string) error {
 	if strings.Contains(s, "  ") {
 		return errors.New("the address has two spaces in a row")
 	}
-	_, err := sources.Parse(s)
+	src, err := sources.Parse(s)
+	if err == nil && src.Fresh {
+		return errors.New("a repository can't ask for that kind of key; add it yourself with ocluso add NAME --from")
+	}
 	return err
 }
 

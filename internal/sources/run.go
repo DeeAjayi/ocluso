@@ -31,6 +31,8 @@ type Options struct {
 	Extra   []string          // folders searched after PATH
 	Waiting func(name string) // called when a tool takes a while
 	Timeout time.Duration     // 0: the manager's own
+	// Mint makes the key for a source that has no tool of its own.
+	Mint func(ref string) (string, error)
 }
 
 // Backend reads the tokens kept in one manager. It implements
@@ -76,6 +78,12 @@ func (b *Backend) Read(ref string) (string, error) {
 	s, c, err := parse(ref)
 	if err != nil {
 		return "", err
+	}
+	if s.mint {
+		if b.o.Mint == nil {
+			return "", s.notInstalled()
+		}
+		return b.o.Mint(ref) // reads another key, so not under the lock
 	}
 	one.Lock()
 	defer one.Unlock()
@@ -397,7 +405,7 @@ func (s *Source) find(path []string) string {
 }
 
 // Installed reports whether the manager's tool is there. It runs nothing.
-func (s *Source) Installed(o Options) bool { return s.find(searchPath(o)) != "" }
+func (s *Source) Installed(o Options) bool { return s.mint || s.find(searchPath(o)) != "" }
 
 // baseEnv is what any tool may see. Everything else is left out, because
 // other tools' keys may be in the environment.
@@ -420,6 +428,7 @@ func (s *Source) environ(c *call, path []string) []string {
 			out = append(out, kv)
 		}
 	}
+	out = append(out, s.setEnv...)
 	return append(out, "PATH="+strings.Join(path, string(os.PathListSeparator)), awsprofile.NoInjectEnv+"=1", "AWS_PAGER=", "AWS_CLI_AUTO_PROMPT=off")
 }
 

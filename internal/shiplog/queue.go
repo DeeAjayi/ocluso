@@ -87,7 +87,7 @@ var (
 
 func result(e audit.Entry) string {
 	switch e.Event {
-	case "check", "log-to": // "valid: authenticated as somebody", "on: https://…"
+	case "check", "log-to", "approval": // "valid: authenticated as somebody", "on: https://…", "approved: by somebody"
 		if w, _, _ := strings.Cut(e.Result, ":"); word.MatchString(w) {
 			return w
 		}
@@ -96,6 +96,11 @@ func result(e audit.Entry) string {
 	case "denied":
 		if w, ok := strings.CutPrefix(e.Result, "guard: "); ok && word.MatchString(w) {
 			return e.Result
+		}
+		if w, ok := strings.CutPrefix(e.Result, "approval "); ok { // "approval declined: by somebody"
+			if w, _, _ = strings.Cut(w, ":"); word.MatchString(w) {
+				return "approval: " + w
+			}
 		}
 	}
 	return ""

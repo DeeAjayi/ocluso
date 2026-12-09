@@ -78,9 +78,9 @@ p code, li code, td code, dd code { background: var(--tint); border-radius: 5px;
 .sun { position: absolute; z-index: -1; left: 50%; top: -12%; width: min(94vw, 900px); translate: -50% 0; }
 .shot { display: block; border-radius: 14px; box-shadow: 0 0 0 1px rgb(28 20 51 / 0.14), 0 40px 90px -20px rgb(40 8 60 / 0.55); height: auto; }
 /* The pictures have the windows' own round corners; the outline and shadow follow them at any size. */
-.shot.win { border-radius: 2.46% / 3.84%; }
-.shot.menu { border-radius: 3.88% / 2.87%; }
-.shot.sheet { border-radius: 5.83% / 7.95%; }
+.shot.win { border-radius: 1.29% / 2.01%; }
+.shot.menu { border-radius: 3.13% / 2.5%; }
+.shot.sheet { border-radius: 2.02% / 2.89%; }
 .stage .a { position: absolute; left: 5%; top: 0; width: 78%; }
 .stage .b { position: absolute; right: 5%; top: 34%; width: 26%; }
 @media (prefers-reduced-motion: no-preference) {

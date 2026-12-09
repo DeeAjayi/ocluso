@@ -704,16 +704,28 @@ func (a *App) keepFind(p *args) error {
 	}
 	type item struct {
 		*keyfile.Found
-		Stored string `json:"stored,omitempty"`
+		Stored string  `json:"stored,omitempty"`
+		Use    *sshUse `json:"use,omitempty"`
 	}
-	out, closed := []item{}, []string{}
+	out, closed, texts := []item{}, []string{}, sshTexts()
 	for _, d := range dirs {
 		found, err := keyfile.Scan(d)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			closed = append(closed, d)
 		}
 		for _, x := range found {
-			out = append(out, item{x, storedAs(f, x)})
+			it := item{x, storedAs(f, x), nil}
+			if x.Kind == keyfile.SSH {
+				u := usesOf(x.Path, texts)
+				for _, c := range x.Copies {
+					u = u.with(usesOf(c, texts))
+				}
+				it.Use = &u
+				if fi, err := os.Stat(x.Path); err == nil && fi.ModTime().Before(x.Added) {
+					x.Added = fi.ModTime() // a key that came along from another computer is older than its file here
+				}
+			}
+			out = append(out, it)
 		}
 	}
 	if p.has("json") {

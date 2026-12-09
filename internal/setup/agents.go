@@ -135,7 +135,13 @@ func codexHooksRemove(d *jdoc, ck *keySet) bool {
 // --- MCP server registration (~/.claude.json, ~/.cursor/mcp.json) ----------
 
 func isOurMCP(v any) bool {
-	return strings.HasSuffix(strField(v, "command"), "ocluso")
+	cmd := strField(v, "command")
+	if o, ok := v.(*Obj); ok { // opencode writes the program and its arguments as one list
+		if l, ok := o.M["command"].([]any); ok && len(l) > 0 {
+			cmd, _ = l[0].(string)
+		}
+	}
+	return strings.HasSuffix(cmd, "ocluso")
 }
 
 func (d *jdoc) memberValue(path []string, key string) (any, bool) {
@@ -151,41 +157,39 @@ func (d *jdoc) memberValue(path []string, key string) (any, bool) {
 	return v, err == nil
 }
 
+// ourRoot finds where the file lists ocluso's server, if it does.
+func ourRoot(d *jdoc, kind string) (root []string, existing any, ok bool) {
+	for _, r := range mcpRoots(kind, d) {
+		if v, found := d.memberValue(r, "ocluso"); found {
+			return r, v, true
+		}
+	}
+	return mcpRoots(kind, d)[0], nil, false
+}
+
 func mcpAdd(d *jdoc, kind, bin, agentName string, ck *keySet) (string, error) {
-	root := mcpRoot(kind, d)
-	existing, ok := d.memberValue([]string{root}, "ocluso")
+	root, existing, ok := ourRoot(d, kind)
 	if ok && !isOurMCP(existing) {
 		return "an MCP server named \"ocluso\" already exists; left unchanged", nil
 	}
-	s := NewObj()
-	if agentName == "claude-code" || root == "servers" || kind == "json-mcp-copilot" {
-		s.Set("type", "stdio")
-	}
-	s.Set("command", bin)
-	s.Set("args", []any{"mcp"})
-	if agentName != "" { // otherwise the app says what it is called
-		env := NewObj()
-		env.Set("OCLUSO_AGENT", agentName)
-		s.Set("env", env)
-	}
-	if kind == "json-mcp-copilot" {
-		s.Set("tools", []any{"*"})
-	}
+	s := mcpEntry(kind, root, bin, agentName)
 	if ok && string(MarshalJSON(existing, "  ")) == string(MarshalJSON(s, "  ")) {
 		return "", nil
 	}
-	return "", d.setMember([]string{root}, "ocluso", s, ck.add)
+	return "", d.setMember(root, "ocluso", s, ck.add)
 }
 
 func mcpRemove(d *jdoc, kind string, ck *keySet) bool {
-	root := mcpRoot(kind, d)
-	v, ok := d.memberValue([]string{root}, "ocluso")
+	root, v, ok := ourRoot(d, kind)
 	if !ok || !isOurMCP(v) {
 		return false
 	}
-	d.removeMember([]string{root}, "ocluso")
-	if d.isEmptyObj(root) && ck.has(root) {
-		d.removeMember(nil, root)
+	d.removeMember(root, "ocluso")
+	for n := len(root); n > 0; n-- { // what we made and nothing else is in goes too
+		if !d.isEmptyObj(root[:n]...) || !ck.has(strings.Join(root[:n], ".")) {
+			break
+		}
+		d.removeMember(root[:n-1], root[n-1])
 	}
 	return true
 }

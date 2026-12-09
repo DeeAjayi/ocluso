@@ -260,7 +260,7 @@ struct MoveMCPView: View {
     private var canMove: Bool { plan?.contains { $0.action == "move" } == true }
 
     private func openApp() -> NSRunningApplication? {
-        let name = ["Claude Desktop": "Claude", "Cursor": "Cursor", "Windsurf": "Windsurf", "VS Code": "Code"][server.appName ?? ""]
+        let name = ["Claude Desktop": "Claude", "Cursor": "Cursor", "Windsurf": "Windsurf", "VS Code": "Code", "Zed": "Zed"][server.appName ?? ""]
         return NSWorkspace.shared.runningApplications.first { $0.activationPolicy == .regular && $0.localizedName == name }
     }
 

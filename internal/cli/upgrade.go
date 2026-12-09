@@ -23,6 +23,14 @@ func series(v string) string {
 	return p[0] + "." + p[1]
 }
 
+// noteVersion records the version a setup was made with, so that the first
+// command after it doesn't speak of an update.
+func noteVersion() {
+	if _, err := os.Stat(versionFile()); os.IsNotExist(err) {
+		_ = os.WriteFile(versionFile(), []byte(series(Version)+"\n"), 0o600)
+	}
+}
+
 // healShims repairs shims that an ocluso from before an upgrade rewrote: it
 // points them at its own file, which Homebrew keeps in a folder per version
 // and deletes. A shim without its ocluso runs the bare command, past the keys

@@ -22,7 +22,7 @@ func standIns(t *testing.T, s *sandbox) (set func(key, value string), runs func(
 	t.Helper()
 	dir := filepath.Join(s.krDir, "manager")
 	os.MkdirAll(dir, 0o700)
-	for _, n := range []string{"op", "vault", "bao", "aws", "gcloud", "az", "bw", "doppler", "infisical"} {
+	for _, n := range []string{"op", "vault", "bao", "aws", "gcloud", "az", "bw", "doppler", "infisical", "ksm", "pass-cli", "dcli", "lpass"} {
 		body := "#!/bin/sh\necho '" + n + "' >> '" + dir + "/runs'\n" +
 			"[ -z \"$GITHUB_TOKEN$DB_PASSWORD$OTHER_KEY\" ] || { echo 'someone else'\\''s key leaked in' >&2; exit 9; }\n"
 		switch n {
@@ -38,6 +38,9 @@ cat "$f"
 			body += `printf '{"SecretString":"{\\"password\\":\\"%s\\"}"}' "$(cat '` + dir + `/aws')"` + "\n"
 		case "op":
 			body += `cat '` + dir + `/op'` + "\n"
+		case "ksm", "pass-cli", "dcli", "lpass":
+			body += `[ -e '` + dir + `/signedout' ] && { echo 'Error: This operation requires an authenticated client. Could not find decryption key.' >&2; exit 1; }
+cat '` + dir + `/` + n + `'` + "\n"
 		default:
 			body += "exit 1\n"
 		}
@@ -459,8 +462,34 @@ func TestSourcesJSON(t *testing.T) {
 	var r struct {
 		Sources []map[string]any `json:"sources"`
 	}
-	must(t, code == 0 && json.Unmarshal([]byte(out), &r) == nil && len(r.Sources) == 9, "sources: %s", out)
+	must(t, code == 0 && json.Unmarshal([]byte(out), &r) == nil && len(r.Sources) == 15, "sources: %s", out)
 	for _, x := range r.Sources {
 		must(t, x["installed"] == true && x["name"] != "" && strings.HasPrefix(fmt.Sprint(x["example"]), fmt.Sprint(x["scheme"])) && x["scheme"] == fmt.Sprint(x["id"])+"://", "%v", x)
 	}
+}
+
+// Keeper, Proton Pass, Dashlane and LastPass: added, used, signed out.
+func TestFourMoreManagersWholeLife(t *testing.T) {
+	s := newSandbox(t)
+	set, _ := standIns(t, s)
+	v := randomToken("ghp_", 36)
+	for i, c := range []struct{ bin, ref, name string }{
+		{"ksm", "keeper://EG6KdJaaLG7esRZbMnfbFA/field/password", "Keeper"},
+		{"pass-cli", "pass://AbCd1234Ef5678Gh/IjKl9012Mn3456Op/password", "Proton Pass"},
+		{"dcli", "dl://3a1f6b2c-0d4e-4f5a-9b8c-7d6e5f4a3b2c/password", "Dashlane"},
+		{"lpass", "lastpass://1234567890/password", "LastPass"},
+	} {
+		set(c.bin, v+"\n")
+		name := fmt.Sprintf("GITHUB_TOKEN_%d", i)
+		out, errb, code := s.tw("", nil, "add", name, "--from", c.ref)
+		must(t, code == 0 && strings.Contains(out, "stays in "+c.name), "%s add: %s %s", c.name, out, errb)
+		out, errb, code = s.tw("", []string{"CLAUDECODE=1"}, "run", "-t", name, "--", "sh", "-c", `echo "key=$`+name+`"`)
+		must(t, code == 0 && strings.Contains(out, "key=[REDACTED:"+name+"]") && !strings.Contains(out+errb, v), "%s run: %s %s", c.name, out, errb)
+		set("signedout", "1")
+		out, errb, code = s.tw("", nil, "run", "-t", name, "--", "echo", "STARTED")
+		must(t, code != 0 && !strings.Contains(out, "STARTED") && strings.Contains(errb, "from "+c.name) && !strings.Contains(out+errb, v), "%s signed out: %s %s", c.name, out, errb)
+		set("signedout", "")
+	}
+	_, errb, code := s.tw("", nil, "add", "X", "--from", "keeper://My Title/field/password")
+	must(t, code != 0 && strings.Contains(errb, "Keeper reference"), "title accepted: %s", errb)
 }

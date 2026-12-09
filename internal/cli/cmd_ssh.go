@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/DeeAjayi/ocluso/internal/config"
 )
@@ -63,6 +64,9 @@ func sshOn() bool {
 }
 
 func (a *App) cmdSSH(in []string) error {
+	if len(in) > 0 && contains([]string{"new", "add", "test", "use", "sign", "unadd"}, in[0]) {
+		return a.sshWork(in[0], in[1:])
+	}
 	p, err := parse(in, []spec{{"json", "", kBool}, {"yes", "y", kBool}}, false)
 	if err != nil {
 		return err
@@ -324,6 +328,17 @@ func sshElsewhere(paths []string) string {
 // link (dotfiles) stays a link. Each check sees a text first: ok the new one,
 // before the one without ocluso.
 func editSSHConfig(fn func(string) string, ok func(string) error, before ...func(string) error) error {
+	if err := config.EnsureDir(); err != nil {
+		return err
+	}
+	l, err := os.OpenFile(filepath.Join(config.Dir(), "ssh-config.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer l.Close() // one change at a time
+	if err := syscall.Flock(int(l.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
 	path := sshConfig()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -354,6 +369,9 @@ func editSSHConfig(fn func(string) string, ok func(string) error, before ...func
 	}
 	if now == string(old) {
 		return nil
+	}
+	if b, err := os.ReadFile(path); string(b) != string(old) || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("~/.ssh/config was changed by another program just now, so it was left alone. Try again")
 	}
 	if err := replaceFile(path, []byte(now)); err != nil {
 		return err
@@ -396,6 +414,17 @@ func signThroughOcluso(pub string, paths []string) error {
 	if !contains(paths, at) && !(len(literal) > 1 && strings.Contains(pub, literal[1])) {
 		return nil
 	}
+	if err := writeSignProgram(); err != nil {
+		return err
+	}
+	gitGlobal("gpg.ssh.program", signProgram())
+	if gitGlobal("--get", "gpg.ssh.program") != signProgram() {
+		return errors.New("git's settings could not be changed")
+	}
+	return nil
+}
+
+func writeSignProgram() error {
 	if _, err := sshLines(); err != nil { // the same rules for paths
 		return err
 	}
@@ -407,14 +436,7 @@ func signThroughOcluso(pub string, paths []string) error {
 	if err := replaceFile(signProgram(), []byte(script)); err != nil {
 		return err
 	}
-	if err := os.Chmod(signProgram(), 0o700); err != nil {
-		return err
-	}
-	gitGlobal("gpg.ssh.program", signProgram())
-	if gitGlobal("--get", "gpg.ssh.program") != signProgram() {
-		return errors.New("git's settings could not be changed")
-	}
-	return nil
+	return os.Chmod(signProgram(), 0o700)
 }
 
 func dropSigning() {

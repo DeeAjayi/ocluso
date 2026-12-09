@@ -68,7 +68,7 @@ func randomToken(prefix string, n int) string {
 		x, _ := rand.Int(rand.Reader, big.NewInt(int64(len(alnum))))
 		b[i] = alnum[x.Int64()]
 	}
-	b[n-1] = '7' // a key without any digit would be treated as a word
+	b[n/2], b[n-1] = '4', '7' // letters with one number at the end would be treated as a word
 	return prefix + string(b)
 }
 

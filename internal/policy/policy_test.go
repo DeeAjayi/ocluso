@@ -56,7 +56,9 @@ func TestBadFileIsAnError(t *testing.T) {
 	asOwner(t, dir)
 	p := filepath.Join(dir, "p.json")
 	for _, s := range []string{"", "{", `{}`, `{"version":2}`, `{"version":1,"new_rule":true}`, `{"version":1} x`, `{"version":1,"outgoing":"off"}`, `{"version":1,"no_agents":["["]}`,
-		`{"version":1,"allowed_upstreams":["http://x"]}`, `{"version":1,"allowed_upstreams":["https://u:p@x"]}`, `{"version":1,"ca_file":"x"}`} {
+		`{"version":1,"allowed_upstreams":["http://x"]}`, `{"version":1,"allowed_upstreams":["https://u:p@x"]}`, `{"version":1,"ca_file":"x"}`,
+		`{"version":1,"approve":["*"]}`, `{"version":1,"approve_token":"x"}`, `{"version":1,"approve":["["],"approve_at":"https://x"}`, `{"version":1,"approve":["*"],"approve_at":"http://x"}`,
+		`{"version":1,"approve":["*"],"approve_at":"https://u:p@x"}`, `{"version":1,"approve":["*"],"approve_at":"https://x","approve_token":"a\nb"}`} {
 		os.WriteFile(p, []byte(s), 0o644)
 		if _, st := Read(p); st.Err == nil {
 			t.Errorf("accepted %s", s)

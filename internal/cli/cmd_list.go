@@ -288,7 +288,7 @@ func (a *App) noteFetched(name, value string) {
 		return
 	}
 	t := f.Get(name)
-	if t == nil || t.From == "" && t.Store != keyring.OnePasswordName || f.Seen(t, value) {
+	if t == nil || t.From == "" && t.Store != keyring.OnePasswordName || fresh(t) || f.Seen(t, value) {
 		return
 	}
 	from, where, now := t.From, t.Store, a.Now().UTC()
@@ -299,7 +299,7 @@ func (a *App) noteFetched(name, value string) {
 			return store.ErrUnchanged
 		}
 		if changed, _ = f.Note(t, value, now); changed {
-			t.RotatedAt, t.LastCheck = &now, nil
+			t.RotatedAt, t.LastCheck, t.CancelledAt = &now, nil, nil
 			if t.ExpirySource != "manual" {
 				t.ExpiresAt, t.ExpirySource = nil, ""
 			}

@@ -54,17 +54,22 @@ struct WindowContent: NSViewRepresentable {
 struct MainLayout: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
-    @State private var welcomed = false // stay on the first screen until its work is done
+    @ObservedObject private var setup = SetupRun.shared
 
-    private var firstRun: Bool { (store.tokens.isEmpty || store.settingUp && welcomed) && store.asks.isEmpty && store.loadState == .loaded && nav.page == .keys && nav.q.isEmpty }
+    /// The setup has the window to itself until the user leaves it.
+    private var firstRun: Bool { (store.tokens.isEmpty && !setup.skipped || setup.active) && store.asks.isEmpty && store.loadState == .loaded && nav.page == .keys && nav.opened == nil && nav.q.isEmpty }
 
     var body: some View {
         GeometryReader { _ in
             HStack(spacing: 0) {
-                Sidebar()
-                VStack(spacing: 0) {
-                    CommandBar()
-                    content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if firstRun {
+                    Welcome()
+                } else {
+                    Sidebar()
+                    VStack(spacing: 0) {
+                        CommandBar()
+                        content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
             .padding(.top, nav.topInset)
@@ -91,8 +96,6 @@ struct MainLayout: View {
     @ViewBuilder private var content: some View {
         if store.tokens.isEmpty, store.loadState != .loaded {
             LoadStateView()
-        } else if firstRun {
-            Welcome().onAppear { welcomed = true }.onDisappear { welcomed = false }
         } else if let item = nav.opened, nav.q.isEmpty {
             VStack(spacing: 0) {
                 BackBar()
@@ -106,6 +109,8 @@ struct MainLayout: View {
             AgentsBoard()
         } else if nav.page == .clean {
             PlainPage()
+        } else if nav.page == .breakIn {
+            BreakInPage()
         } else if nav.page == .vault {
             KeysPage()
         } else {
@@ -162,6 +167,9 @@ struct SheetContent: View {
         case .start: StartSheet()
         case .moveMCP(let s): MoveMCPView(server: s)
         case .convert(let url): ConvertView(url: url)
+        case .cleanUp(let trash): CleanUpSheet(trash: trash)
+        case .sendKube(let t): SendKubeView(token: t)
+        case .newSSH(let old, let name, let resume): NewSSHView(old: old, oldName: name, resume: resume)
         case .keep(let path, let t): KeepView(path: path, replacing: t)
         case .addFor(let n, let url): TokenForm(mode: .add, suggestedName: n, convert: url)
         }
@@ -182,6 +190,7 @@ struct Sidebar: View {
         case .activity: return "waveform.path.ecg"
         case .integrations: return "cpu"
         case .clean: return "eye"
+        case .breakIn: return "exclamationmark.triangle"
         }
     }
 
@@ -189,8 +198,9 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 9) { Mark(size: 20); Text("Ocluso").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Theme.ink) }
                 .padding(.horizontal, 8).padding(.bottom, 14).accessibilityHidden(true)
-            ForEach(Nav.Page.allCases, id: \.self) { item($0) }
+            ForEach(Nav.Page.allCases.filter { $0 != .breakIn }, id: \.self) { item($0) }
             Spacer(minLength: 8)
+            item(.breakIn).padding(.bottom, 6)
             VStack(alignment: .leading, spacing: 2) {
                 Text(store.storesInUse).font(.ui(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
                 Text(store.tokens.isEmpty ? "No keys yet" : "Holds your \(Fmt.count(store.tokens.count, "key"))").font(.ui(size: 12)).foregroundStyle(Theme.soft)
@@ -234,7 +244,8 @@ struct Sidebar: View {
         case .vault: return (n(store.tokens.count), false, "All your keys (⌘2)")
         case .activity: let b = store.newBlockedCount; return (n(b), b > 0, b > 0 ? "\(b) stopped since you last looked (⌘3)" : "Who used which key (⌘3)")
         case .integrations: return (n(store.tools.filter { $0.id != "shell" && $0.status == "connected" }.count), false, "Your AI agents and what they did (⌘4)")
-        case .clean: let p = store.plainKeys; return (n(p.shell + p.env + p.mcp + p.files), false, "Keys still in plain text (⌘5)")
+        case .clean: let p = store.plainKeys; return (n(p.shell + p.env + p.mcp + p.files + Logins.shared.open.count), false, "Keys still in plain text (⌘5)")
+        case .breakIn: return ("", false, "Think someone got in? Revoke your keys (⌘6)")
         }
     }
 }
@@ -278,7 +289,7 @@ struct CommandBar: View {
 
     private var prompt: String {
         switch nav.page {
-        case .keys, .vault, .clean: return "Find, or paste a key to add it"
+        case .keys, .vault, .clean, .breakIn: return "Find, or paste a key to add it"
         case .activity: return "Find in activity"
         case .integrations: return "Find an agent or MCP server"
         }

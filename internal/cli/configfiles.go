@@ -762,12 +762,17 @@ func (a *App) fileValues(f *store.File, names []string, own map[string]string, f
 		if t.AWSProfile != "" {
 			return nil, fmt.Errorf("%s is an AWS profile, which can't fill one value; use `ocluso run -t %s`", t.Name, t.Name)
 		}
+		if shortLived(f, t) {
+			return nil, fmt.Errorf("%s is short-lived, which can't fill one value in a file", t.Name)
+		}
 		if wantsStandIn(t) {
 			return nil, fmt.Errorf("programs only get a stand-in for %s, and a file would give them the real key. Take it out of the file: the program finds the stand-in in its usual variable with `ocluso run -t %s`", t.Name, t.Name)
 		}
-		v, err := kr.Fetch(t.Name)
-		if err != nil {
-			return nil, fmt.Errorf("cannot read %s from %s: %v", t.Name, storeLabel(kr.StoreName(t.Name)), err)
+		v := a.held(t)
+		if v == "" {
+			if v, err = kr.Fetch(t.Name); err != nil {
+				return nil, firstErr(approvalErr(err), fmt.Errorf("cannot read %s from %s: %v", t.Name, storeLabel(kr.StoreName(t.Name)), err))
+			}
 		}
 		if policyNeeds(t, v) {
 			return nil, copyRefused(t, v)

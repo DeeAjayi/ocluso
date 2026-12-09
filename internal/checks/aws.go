@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DeeAjayi/ocluso/internal/redact"
 	"github.com/DeeAjayi/ocluso/internal/store"
@@ -22,10 +24,21 @@ type AWSCreds struct{ ID, Secret, Session string }
 // awsKey checks an access key. It is two tokens: t is either half, and the
 // other is found by its usual variable name (or the first --with token).
 func awsKey(ctx context.Context, t *store.Token, value string, e Env) Result {
-	if e.Lookup == nil {
-		return Result{Status: "error", Message: "cannot load the other half of the key"}
+	c, secrets, problem := AWSPair(t, value, e)
+	if problem != nil {
+		return *problem
 	}
-	var secrets []redact.Secret
+	r := AWSIdentity(ctx, api(t), c, e)
+	r.Unsure = true // the other half may need replacing too
+	r.Message = redact.String(r.Message, secrets)
+	return r
+}
+
+// AWSPair finds the whole access key that value is one half of.
+func AWSPair(t *store.Token, value string, e Env) (c AWSCreds, secrets []redact.Secret, problem *Result) {
+	if e.Lookup == nil {
+		return c, nil, &Result{Status: "error", Message: "cannot load the other half of the key"}
+	}
 	half := func(env string) (string, error) {
 		v, o, err := e.Lookup(env)
 		if err == nil {
@@ -43,7 +56,8 @@ func awsKey(ctx context.Context, t *store.Token, value string, e Env) Result {
 			}
 		}
 	}
-	c, other := AWSCreds{Secret: value}, idName+tail
+	c = AWSCreds{Secret: value}
+	other := idName + tail
 	if strings.HasPrefix(value, "AKIA") || strings.HasPrefix(value, "ASIA") {
 		c, other = AWSCreds{ID: value}, secretName+tail
 	}
@@ -52,7 +66,7 @@ func awsKey(ctx context.Context, t *store.Token, value string, e Env) Result {
 	}
 	v, err := half(other)
 	if err != nil {
-		return Result{Status: "skipped", Message: "an AWS key has two halves; store the other one as " + other + " to check it"}
+		return c, nil, &Result{Status: "skipped", Message: "an AWS key has two halves; store the other one as " + other + " to check it"}
 	}
 	if c.ID == "" {
 		c.ID = v
@@ -61,22 +75,60 @@ func awsKey(ctx context.Context, t *store.Token, value string, e Env) Result {
 	}
 	if strings.HasPrefix(c.ID, "ASIA") {
 		if c.Session, err = half("AWS_SESSION_TOKEN" + tail); err != nil {
-			return Result{Status: "skipped", Message: "a temporary AWS key also needs AWS_SESSION_TOKEN"}
+			return c, nil, &Result{Status: "skipped", Message: "a temporary AWS key also needs AWS_SESSION_TOKEN"}
 		}
 	}
-	r := AWSIdentity(ctx, api(t), c, e)
-	r.Unsure = true // the other half may need replacing too
-	r.Message = redact.String(r.Message, secrets)
-	return r
+	return c, secrets, nil
 }
 
 // AWSIdentity asks AWS who the credentials belong to (sts:GetCallerIdentity,
 // which needs no permissions).
 func AWSIdentity(ctx context.Context, base string, c AWSCreds, e Env) Result {
-	const body = "Action=GetCallerIdentity&Version=2011-06-15"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/", strings.NewReader(body))
+	doc, code, err := awsCall(ctx, base, "sts", "Action=GetCallerIdentity&Version=2011-06-15", c, e)
 	if err != nil {
 		return Result{Status: "error", Message: err.Error()}
+	}
+	if code == 200 {
+		arn := jsonAt(doc, "GetCallerIdentityResponse.GetCallerIdentityResult.Arn")
+		return Result{Status: "valid", Identity: truncate(arn, 200), Message: "accepted by AWS"}
+	}
+	if msg := jsonAt(doc, "Error.Message"); strings.Contains(msg, "Signature expired") || strings.Contains(msg, "Signature not yet current") {
+		return Result{Status: "error", Message: "AWS refused the request because this computer's clock is wrong"}
+	}
+	switch why := jsonAt(doc, "Error.Code"); why {
+	case "InvalidClientTokenId", "SignatureDoesNotMatch", "ExpiredToken", "AuthFailure", "UnrecognizedClientException":
+		// A wrong signature may only mean that one half was replaced.
+		return Result{Status: "invalid", Message: "AWS says: " + why, gone: why == "InvalidClientTokenId" || why == "ExpiredToken"}
+	default:
+		return Result{Status: "error", Message: fmt.Sprintf("unexpected answer from AWS: HTTP %d %s", code, truncate(why, 60))}
+	}
+}
+
+// AWSSession trades a long-lived access key for one that ends by itself
+// (sts:GetSessionToken, which needs no permissions). What comes back can't use
+// IAM, and of STS little more than AssumeRole and GetCallerIdentity.
+func AWSSession(ctx context.Context, t *store.Token, c AWSCreds, d time.Duration, e Env) (AWSCreds, time.Time, error) {
+	doc, code, err := awsCall(ctx, api(t), "sts", fmt.Sprintf("Action=GetSessionToken&DurationSeconds=%d&Version=2011-06-15", int(d.Seconds())), c, e)
+	if err != nil {
+		return AWSCreds{}, time.Time{}, err
+	}
+	const at = "GetSessionTokenResponse.GetSessionTokenResult.Credentials."
+	n := AWSCreds{jsonAt(doc, at+"AccessKeyId"), jsonAt(doc, at+"SecretAccessKey"), jsonAt(doc, at+"SessionToken")}
+	if code != 200 || n.ID == "" || n.Secret == "" || n.Session == "" {
+		return AWSCreds{}, time.Time{}, fmt.Errorf("AWS gave no temporary key (HTTP %d %s)", code, truncate(jsonAt(doc, "Error.Code"), 60))
+	}
+	until := e.Now().Add(d)
+	if secs, err := strconv.ParseFloat(jsonAt(doc, at+"Expiration"), 64); err == nil && secs > 0 { // JSON has seconds since 1970
+		until = time.Unix(int64(secs), 0)
+	}
+	return n, until.UTC(), nil
+}
+
+// awsCall sends one signed request to an AWS query API.
+func awsCall(ctx context.Context, base, service, body string, c AWSCreds, e Env) (doc any, code int, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/", strings.NewReader(body))
+	if err != nil {
+		return nil, 0, err
 	}
 	u, _ := url.Parse(base)
 	region := "us-east-1"
@@ -100,29 +152,16 @@ func AWSIdentity(ctx context.Context, base string, c AWSCreds, e Env) Result {
 		m.Write([]byte(s))
 		return m.Sum(nil)
 	}
-	scope := day + "/" + region + "/sts/aws4_request"
+	scope := day + "/" + region + "/" + service + "/aws4_request"
 	toSign := "AWS4-HMAC-SHA256\n" + stamp + "\n" + scope + "\n" + sum("POST\n/\n\n"+headers+"\n"+signed+"\n"+sum(body))
-	key := mac(mac(mac(mac([]byte("AWS4"+c.Secret), day), region), "sts"), "aws4_request")
+	key := mac(mac(mac(mac([]byte("AWS4"+c.Secret), day), region), service), "aws4_request")
 	req.Header.Set("Authorization", fmt.Sprintf("AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s", c.ID, scope, signed, hex.EncodeToString(mac(key, toSign))))
 	resp, err := e.HTTP.Do(req)
 	if err != nil {
-		return Result{Status: "error", Message: unreachable(err).Error()}
+		return nil, 0, unreachable(err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var doc any
 	_ = json.Unmarshal(raw, &doc)
-	if resp.StatusCode == 200 {
-		arn := jsonAt(doc, "GetCallerIdentityResponse.GetCallerIdentityResult.Arn")
-		return Result{Status: "valid", Identity: truncate(arn, 200), Message: "accepted by AWS"}
-	}
-	if msg := jsonAt(doc, "Error.Message"); strings.Contains(msg, "Signature expired") || strings.Contains(msg, "Signature not yet current") {
-		return Result{Status: "error", Message: "AWS refused the request because this computer's clock is wrong"}
-	}
-	switch why := jsonAt(doc, "Error.Code"); why {
-	case "InvalidClientTokenId", "SignatureDoesNotMatch", "ExpiredToken", "AuthFailure", "UnrecognizedClientException":
-		return Result{Status: "invalid", Message: "AWS says: " + why}
-	default:
-		return Result{Status: "error", Message: fmt.Sprintf("unexpected answer from AWS: HTTP %d %s", resp.StatusCode, truncate(why, 60))}
-	}
+	return doc, resp.StatusCode, nil
 }

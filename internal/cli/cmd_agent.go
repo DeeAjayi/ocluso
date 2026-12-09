@@ -111,6 +111,7 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 				a.printf("Nothing to remove: no ocluso changes found.\n")
 				a.noteWrappedMCP()
 				a.noteConverted()
+				a.noteLogins()
 			}
 			return nil
 		}
@@ -119,6 +120,7 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 			a.printf("\n")
 			a.noteWrappedMCP()
 			a.noteConverted()
+			a.noteLogins()
 		}
 		if p.has("diff") {
 			a.printSetupDiff(changes)
@@ -156,6 +158,9 @@ func (a *App) cmdSetup(in []string, isSetup bool) error {
 	}
 	if err := setup.Apply(o, changes, isSetup); err != nil {
 		return err
+	}
+	if isSetup {
+		noteVersion()
 	}
 	a.audit(audit.Entry{Event: verb, Via: "cli", Result: fmt.Sprintf("%d file(s) changed", len(changes))})
 	if p.has("json") {
@@ -372,7 +377,7 @@ func evaluateWrite(path, cwd string, in map[string]any) agent.Decision {
 	}
 	base, parent := filepath.Base(path), filepath.Base(filepath.Dir(path))
 	if !(parent == ".claude" && (base == "settings.json" || base == "settings.local.json") || base == "hooks.json" && (parent == ".codex" || parent == ".cursor") ||
-		base == "settings.json" && parent == ".gemini" || base == "ocluso.json" && parent == "hooks" || base == "config.json" && parent == "devin") {
+		base == "settings.json" && parent == ".gemini" || base == "ocluso.json" && parent == "hooks" || base == "config.json" && (parent == "devin" || parent == ".junie")) {
 		return agent.Decision{}
 	}
 	b, _ := os.ReadFile(path)
@@ -417,6 +422,8 @@ func (a *App) agentBriefing() string {
 			line += " [OFF-LIMITS to agents: ask the user]"
 		} else if why := a.barred(t); why != "" {
 			line += " [" + why + ": ask the user]"
+		} else if a.needsApproval(t.Name) {
+			line += " [a person at the company must approve each use; the command waits up to 5 minutes for that]"
 		}
 		r := health.Evaluate(t, a.Now(), f.EffectiveWarnDays(t))
 		if r.Level != health.OK {
@@ -765,6 +772,9 @@ func (a *App) cmdShims(in []string) error {
 		for _, c := range shims.List(config.ShimDir()) {
 			var by []string
 			for _, t := range f.Tokens {
+				if c == dockerHelper && strings.HasPrefix(t.Login, loginDocker+":") {
+					by = append(by, t.Name)
+				}
 				for _, x := range t.Commands {
 					if x == c {
 						by = append(by, t.Name)

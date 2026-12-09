@@ -26,9 +26,10 @@ import (
 // `ocluso send` puts a key into GitHub's secrets and remembers every place
 // outside this machine that has it, so that a replaced key is replaced there
 // too. GitHub's own tool does the encryption and the sending; it gets the key
-// through a pipe, never as an argument or in a file.
+// through a pipe, never as an argument or in a file. The other places are in
+// sendplaces.go.
 
-var sendSpecs = []spec{{"as", "", kString}, {"app", "", kString}, {"env", "", kString}, {"by-hand", "", kString}, {"forget", "", kString}, {"force", "f", kBool}, {"yes", "y", kBool}}
+var sendSpecs = []spec{{"as", "", kString}, {"app", "", kString}, {"env", "", kString}, {"login", "", kString}, {"all-branches", "", kBool}, {"by-hand", "", kString}, {"forget", "", kString}, {"force", "f", kBool}, {"dry-run", "n", kBool}, {"json", "", kBool}, {"server", "", kString}, {"yes", "y", kBool}}
 
 func (a *App) cmdSend(in []string) error {
 	if err := a.refuseAgent("sending a key to another place"); err != nil {
@@ -47,13 +48,18 @@ func (a *App) cmdSend(in []string) error {
 		return nil
 	}
 	if len(p.pos) == 0 || len(p.pos) > 2 {
-		return usagef("usage: ocluso send NAME github:OWNER/REPO")
+		return usagef("usage: ocluso send NAME github:OWNER/REPO. Other places: ocluso send --help")
 	}
 	t := f.Get(p.pos[0])
 	if t == nil {
 		return noToken(f, p.pos[0])
 	}
 	github := p.has("as") || p.has("app") || p.has("env")
+	if p.has("login") || p.has("all-branches") {
+		if len(p.pos) != 2 || siteOf(p.pos[1]) == nil {
+			return usagef("--login and --all-branches go with a place such as gitlab:GROUP/PROJECT: ocluso send --help")
+		}
+	}
 	switch {
 	case p.has("by-hand") && p.has("forget"), (p.has("by-hand") || p.has("forget")) && len(p.pos) == 2, p.has("by-hand") && github:
 		return usagef("give one place: github:OWNER/REPO, --by-hand PLACE or --forget PLACE")
@@ -61,6 +67,12 @@ func (a *App) cmdSend(in []string) error {
 		return a.forgetCopy(t, p)
 	case p.has("by-hand"):
 		return a.noteCopy(t, p.str("by-hand"))
+	case (p.has("dry-run") || p.has("json") || p.has("server")) && (len(p.pos) != 2 || !isK8s(p.pos[1])):
+		return usagef("--dry-run is for Kubernetes: ocluso send %s k8s:CONTEXT/NAMESPACE/SECRET --dry-run", t.Name)
+	case len(p.pos) == 2 && isK8s(p.pos[1]):
+		return a.sendK8s(t, p)
+	case len(p.pos) == 2 && siteOf(p.pos[1]) != nil:
+		return a.sendSite(f, t, p)
 	case len(p.pos) == 2:
 		return a.sendNew(f, t, p)
 	case github:
@@ -79,6 +91,9 @@ func sendable(t *store.Token) error {
 	}
 	if t.KeyFile != nil {
 		return notPlain(t)
+	}
+	if t.ShortLived {
+		return fmt.Errorf("%s is only for making temporary keys. GitHub Actions can sign in to AWS without a key (OIDC). To send it anyway: ocluso edit %s --no-short-lived", t.Name, t.Name)
 	}
 	return copyRefused(t, "")
 }
@@ -101,12 +116,18 @@ func (a *App) valueToSend(t *store.Token, where string) (string, time.Time, erro
 	if err := copyRefused(t, v); err != nil {
 		return "", time.Time{}, err
 	}
+	if isK8s(where) { // takes anything
+		if v == "" {
+			return "", time.Time{}, errors.New("its value is empty")
+		}
+		return v, a.Now().UTC(), nil
+	}
 	return v, a.Now().UTC(), validateSent(v)
 }
 
 func validateSent(v string) error {
 	if strings.TrimRight(v, "\r\n") != v { // gh cuts these off
-		return errors.New("its value ends with an empty line, which GitHub's tool would cut off")
+		return errors.New("its value ends with an empty line, which can get lost there")
 	}
 	if strings.Contains(v, "\n") || v == "" { // keys in other managers can have several lines
 		if v == "" {
@@ -139,6 +160,8 @@ func (a *App) listCopies(f *store.File) {
 	tw.Flush()
 	if n == 0 {
 		a.printf("No copies are noted. Put a key into GitHub's secrets: ocluso send NAME github:OWNER/REPO\n" +
+			"Into a Kubernetes Secret: ocluso send NAME k8s:CONTEXT/NAMESPACE/SECRET\n" +
+			"Into Vercel, Cloudflare, GitLab and others: ocluso send --help\n" +
 			"Note one you pasted somewhere yourself: ocluso send NAME --by-hand Cursor\n")
 		return
 	}
@@ -156,7 +179,7 @@ func (a *App) noteCopy(t *store.Token, place string) error {
 		return usagef("that looks like a key. Give the name of the place, such as Cursor")
 	case place == "" || len(place) > 60 || printable(place) != place:
 		return usagef("--by-hand needs the name of the place, such as Cursor (at most 60 characters)")
-	case strings.HasPrefix(strings.ToLower(place), "github:"):
+	case strings.HasPrefix(strings.ToLower(place), "github:"), isK8s(strings.ToLower(place)):
 		return usagef("ocluso can do that one for you: ocluso send %s %s", t.Name, place)
 	}
 	c := store.Copy{Place: place, At: a.Now().UTC()}
@@ -175,6 +198,9 @@ func (a *App) noteCopy(t *store.Token, place string) error {
 		return err
 	}
 	a.audit(audit.Entry{Event: "send", Via: "cli", Tokens: []string{t.Name}, Result: "noted: " + place})
+	if s, at, err := parseSite(place); s != nil && err == nil && !known {
+		a.printf("Ocluso can also send it there itself and keep it in step: ocluso send %s %s\n", t.Name, shellQuoteIf(at))
+	}
 	if known {
 		a.printf("Noted: %s has the current %s.\n", place, t.Name)
 		return nil
@@ -187,6 +213,9 @@ func (a *App) forgetCopy(t *store.Token, p *args) error {
 	want := strings.TrimSpace(p.str("forget"))
 	if g, err := parseGitHub(want); err == nil && g.repo != "" {
 		want = g.place()
+	}
+	if s, at, err := parseSite(want); s != nil && err == nil {
+		want = at
 	}
 	var gone []store.Copy
 	if err := a.update(func(f *store.File) error {
@@ -244,7 +273,7 @@ var (
 // parseGitHub reads github:OWNER/REPO, github:HOST/OWNER/REPO, "github" (this
 // folder's repository) and a repository's web address.
 func parseGitHub(s string) (ghRepo, error) {
-	bad := errors.New("ocluso can only send keys to GitHub: github:OWNER/REPO. For a place you change yourself: --by-hand PLACE")
+	bad := errors.New("ocluso can't send keys there. It knows github:OWNER/REPO, k8s:CONTEXT/NAMESPACE/SECRET and places at " + siteNames() + ": ocluso send --help. For a place you change yourself: --by-hand PLACE")
 	rest, ok := strings.CutPrefix(s, "github:")
 	switch {
 	case s == "github":
@@ -303,7 +332,7 @@ func (a *App) ghCLI(f *store.File) (*ghCLI, error) {
 	g := &ghCLI{path: path, env: map[string]string{"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1",
 		"GH_DEBUG": runner.Unset, "DEBUG": runner.Unset, "GODEBUG": runner.Unset, "GH_FORCE_TTY": runner.Unset, "CLICOLOR_FORCE": runner.Unset}}
 	// Only what signs gh in, not every key that is linked to it.
-	names, aliases := implicitTokens(f, nil, "gh")
+	names, aliases := implicitTokens(f, nil, "gh", nil)
 	sel := applyUses(f, ".", "gh", names, aliases, false, false)
 	for _, v := range sel.clear {
 		if contains(ghLogins, v) {
@@ -457,22 +486,33 @@ func (g *ghCLI) put(r ghRepo, c store.Copy, before, value string, read time.Time
 // putCopy sends value, which was t's at the time read, and notes the copy. One
 // at a time: otherwise an old value could arrive last and pass for the new one.
 func (a *App) putCopy(g *ghCLI, r ghRepo, name string, c store.Copy, before, value string, read time.Time) (store.Copy, error) {
+	sent, err := a.whileCurrent(name, read, func() (store.Copy, error) { return g.put(r, c, before, value, read) })
+	if err != nil && sent.Place == "" {
+		return c, err
+	}
+	return sent, err
+}
+
+// whileCurrent sends what was the key's value at the time read, if it still is,
+// and notes the copy.
+func (a *App) whileCurrent(name string, read time.Time, send func() (store.Copy, error)) (store.Copy, error) {
 	unlock, err := lockFile("send.lock")
 	if err != nil {
-		return c, err
+		return store.Copy{}, err
 	}
 	defer unlock()
 	f, err := a.load()
 	if err != nil {
-		return c, err
+		return store.Copy{}, err
 	}
 	if t := f.Get(name); t == nil || t.LastRotated().After(read) {
-		return c, errors.New("the key was changed by another command just now")
+		return store.Copy{}, errors.New("the key was changed by another command just now")
 	}
-	sent, err := g.put(r, c, before, value, read)
+	sent, err := send()
 	if err != nil {
-		return c, err
+		return store.Copy{}, err
 	}
+	sent.At = read
 	return sent, a.recordCopy(name, sent)
 }
 
@@ -611,15 +651,36 @@ func (a *App) sendNew(f *store.File, t *store.Token, p *args) error {
 	return nil
 }
 
-// refreshCopies replaces the old copies of t on GitHub with value. It only
+// refreshCopies replaces the old copies of t with value. It only
 // reports problems: by then the new value is stored. left are the copies that
 // still have an old value.
 func (a *App) refreshCopies(f *store.File, t *store.Token, value string, read time.Time) (left []store.Copy) {
 	var g *ghCLI
 	var stop error
+	signedIn := map[string]*siteAPI{}
 	for _, c := range t.Old() {
 		if c.ByHand() {
 			left = append(left, c)
+			continue
+		}
+		if isK8s(c.Place) {
+			if changed, err := a.refreshK8s(t.Name, c, value, read); err != nil {
+				again := "ocluso send " + t.Name
+				if changed {
+					again = sendAgainCmd(t.Name, c) + "   Or stop tracking it: " + forgetCmd(t.Name, c)
+				}
+				a.eprintf("ocluso: warning: the copy in %s was not updated: %v\n  Send it: %s\n", printable(c.String()), err, again)
+				left = append(left, c)
+			}
+			continue
+		}
+		if siteOf(c.Place) != nil {
+			if when, again, err := a.refreshSite(f, t, c, value, read, signedIn); err != nil {
+				a.eprintf("ocluso: warning: the copy in %s was not updated: %v\n  Send it: %s\n", printable(c.String()), err, again)
+				left = append(left, c)
+			} else {
+				a.printf("Updated the copy in %s. %s\n", printable(c.String()), printable(when))
+			}
 			continue
 		}
 		if g == nil && stop == nil {
@@ -661,18 +722,24 @@ func (a *App) refreshCopies(f *store.File, t *store.Token, value string, read ti
 
 func copyOpts(c store.Copy) string {
 	s := " --as " + c.Secret
+	if isK8s(c.Place) {
+		return s
+	}
 	if c.Env != "" {
 		return s + " --env " + shellQuote(c.Env)
+	}
+	if siteOf(c.Place) != nil {
+		return s
 	}
 	return s + " --app " + firstNonEmpty(c.App, "actions")
 }
 
 func sendAgainCmd(name string, c store.Copy) string {
-	return "ocluso send " + name + " " + c.Place + copyOpts(c)
+	return "ocluso send " + name + " " + shellQuoteIf(c.Place) + copyOpts(c)
 }
 
 func forgetCmd(name string, c store.Copy) string {
-	return "ocluso send " + name + " --forget " + c.Place + copyOpts(c)
+	return "ocluso send " + name + " --forget " + shellQuoteIf(c.Place) + copyOpts(c)
 }
 
 // afterRotation brings the copies elsewhere in step with a new value, which was
@@ -703,7 +770,7 @@ func (a *App) afterRotation(name, value string, read time.Time, send bool) {
 // sendAgain is `ocluso send NAME`: what is old is brought up to date.
 func (a *App) sendAgain(f *store.File, t *store.Token) error {
 	if len(t.Copies) == 0 {
-		a.printf("No copies of %s are noted. Put it into GitHub's secrets: ocluso send %s github:OWNER/REPO\n", t.Name, t.Name)
+		a.printf("No copies of %s are noted. Put it into GitHub's secrets: ocluso send %s github:OWNER/REPO. Other places: ocluso send --help\n", t.Name, t.Name)
 		return nil
 	}
 	old := t.Old()

@@ -39,8 +39,10 @@ struct Token: Codable, Identifiable, Hashable {
     var command_env: [String: [String]]?
     var store: String?
     var store_label: String? // what to call it, if the CLI says so
+    var login: String? // the program this is the own login of: gh, npm, aws:PROFILE
     var from: String? // a reference such as "vault://…" if the value stays in another secret manager
     var aws_profile: String? // temporary credentials for this AWS profile; nothing stored
+    var short_lived: Bool? // AWS: commands get a temporary key made from it
     var agent_denied: Bool?
     var agents_allowed: [String]? // if set, only these agents (with agent_denied)
     var note: String?
@@ -59,7 +61,7 @@ struct Token: Codable, Identifiable, Hashable {
     /// A place outside this Mac that has the key too (`ocluso send`).
     struct Copy: Codable, Hashable {
         var place: String
-        var secret: String? // on GitHub; nil = the user put it there
+        var secret: String? // its name there; nil = the user put it there
         var app: String?
         var env: String?
         var at: Date?
@@ -100,6 +102,10 @@ struct Token: Codable, Identifiable, Hashable {
         case "bw": return "Bitwarden"
         case "doppler": return "Doppler"
         case "infisical": return "Infisical"
+        case "keeper": return "Keeper"
+        case "pass": return "Proton Pass"
+        case "dl": return "Dashlane"
+        case "lastpass": return "LastPass"
         default: return "another secret manager"
         }
     }
@@ -177,6 +183,7 @@ struct CheckResponse: Codable {
         var name: String
         var result: Outcome
         var health: HealthReport
+        var dead: Bool? // surely not accepted any more; "invalid" alone can have other reasons
     }
     var results: [Item]
 
@@ -341,7 +348,7 @@ struct ImportResponse: Codable {
 struct BackendResponse: Codable { var `default`: String }
 
 enum SheetKind: Identifiable {
-    case add, edit(Token), rotate(Token), agents, connect(IntegrationsResponse.Tool), importRC, awsProfile, importFile(URL), start, moveMCP(IntegrationsResponse.Server), convert(URL), addFor(name: String, file: URL), keep(path: String, replacing: Token?)
+    case add, edit(Token), rotate(Token), agents, connect(IntegrationsResponse.Tool), importRC, awsProfile, importFile(URL), start, moveMCP(IntegrationsResponse.Server), convert(URL), addFor(name: String, file: URL), keep(path: String, replacing: Token?), cleanUp(trash: Bool), newSSH(old: String?, name: String?, resume: String?), sendKube(Token)
     var id: String {
         switch self {
         case .add: return "add"
@@ -357,13 +364,16 @@ enum SheetKind: Identifiable {
         case .addFor(let n, _): return "add-\(n)"
         case .moveMCP(let s): return "mcp-\(s.id)"
         case .keep(let p, _): return "keep-\(p)"
+        case .sendKube(let t): return "k8s-\(t.name)"
+        case .newSSH(let o, _, let r): return "ssh-\(o ?? r ?? "new")"
+        case .cleanUp(let trash): return trash ? "clean-trash" : "clean-keep"
         }
     }
 }
 
 enum Agents {
     /// The agents `ocluso setup` connects.
-    static let known = ["claude-code", "codex", "cursor", "claude-desktop", "gemini-cli", "windsurf", "vscode"]
+    static let known = ["claude-code", "codex", "cursor", "claude-desktop", "gemini-cli", "windsurf", "vscode", "opencode", "junie", "zed", "cline", "amp", "goose"]
     static func label(_ name: String) -> String {
         switch name {
         case "claude-code": return "Claude Code"
@@ -375,6 +385,12 @@ enum Agents {
         case "devin": return "Devin"
         case "vscode": return "VS Code"
         case "copilot": return "Copilot"
+        case "opencode": return "opencode"
+        case "junie": return "Junie"
+        case "zed": return "Zed"
+        case "cline": return "Cline"
+        case "amp": return "Amp"
+        case "goose": return "goose"
         case "mcp-client": return "Unknown MCP app"
         default: return name.hasPrefix("mcp:") ? "\(name.dropFirst(4)) (MCP)" : name
         }
@@ -612,7 +628,7 @@ final class TokenStore: ObservableObject {
     /// "1Password", "macOS Keychain" or both, for the tokens there are.
     var storesInUse: String {
         let used = Set(tokens.filter(\.hasValue).map(\.storeLabel))
-        return used.isEmpty ? Token.storeLabel(defaultStore) : used.sorted().reversed().joined(separator: " and ")
+        return used.isEmpty ? Token.storeLabel(defaultStore) : used.sorted().reversed().formatted(.list(type: .and))
     }
 
     /// Opens the main window at `item`, optionally with a sheet. An open sheet
@@ -654,6 +670,7 @@ final class TokenStore: ObservableObject {
         Task {
             await CLI.loadVersions()
             AskListener.shared.start()
+            AlertWatch.shared.start()
             await refresh()
             await CLI.loadPath()
             await refreshSetup()
@@ -743,6 +760,7 @@ final class TokenStore: ObservableObject {
         if newDoctor != doctor { doctor = newDoctor }
         sources = newSources?.sources ?? []
         await refreshKeyFiles()
+        await Logins.shared.refresh()
         let newLogTo = await l
         if newLogTo != logTo { logTo = newLogTo }
         await CLI.loadVersions()
@@ -970,13 +988,14 @@ enum Notifier {
         guard available else { return }
         UNUserNotificationCenter.current().setNotificationCategories([
             UNNotificationCategory(identifier: "token", actions: [UNNotificationAction(identifier: "rotate", title: "Replace…", options: .foreground)], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "alert", actions: [UNNotificationAction(identifier: "fine", title: "That's Fine"), UNNotificationAction(identifier: "revoke", title: "Not Me\u{2026}", options: .foreground)], intentIdentifiers: []),
             UNNotificationCategory(identifier: "file", actions: [UNNotificationAction(identifier: "keep", title: "Store and Clean Up"), UNNotificationAction(identifier: "review", title: "Review…", options: .foreground)], intentIdentifiers: []),
         ])
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
     /// The same `id` replaces an earlier notification. `token` is a name, never a value.
-    static func post(id: String, title: String, body: String, token: String? = nil, ask: String? = nil, file: String? = nil) {
+    static func post(id: String, title: String, body: String, token: String? = nil, ask: String? = nil, file: String? = nil, alert: String? = nil) {
         guard available else { return }
         let c = UNMutableNotificationContent()
         c.title = title
@@ -986,6 +1005,10 @@ enum Notifier {
             c.userInfo = ["token": token]
         }
         if let ask { c.userInfo = ["ask": ask] }
+        if let alert {
+            c.categoryIdentifier = id.hasPrefix("alert-") ? "alert" : ""
+            c.userInfo = ["alert": alert]
+        }
         if let file {
             c.categoryIdentifier = "file"
             c.userInfo = ["file": file]

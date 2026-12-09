@@ -14,7 +14,15 @@ func TestSecretStoreCLIs(t *testing.T) {
 		"aws ecr get-login-password --region eu-west-1",
 		"kubectl config view --raw", "kubectl --context prod config view -o json --raw", "kubectl create token deployer", "kubectl -n app get secret db -o yaml", "kubectl get secret/db -ojson",
 		`kubectl get secret db -o jsonpath='{.data.password}' | base64 -d`, "kubectl get secrets --output=yaml", "kubectl get -o yaml secret db", "kubectl get cm,secret -o json", "kubectl config view --raw=true", "oc get secret x -o yaml", "kubectl get secret db -o=yaml -n x",
+		"ksm secret get -u EG6KdJaaLG7esRZbMnfbFA", "ksm secret notation keeper://EG6KdJaaLG7esRZbMnfbFA/field/password", "ksm --profile-name x secret get --uid x --raw", "ksm s n keeper://x/field/password", "ksm secret totp -u x", "ksm profile export --plain",
+		"pass-cli item view pass://a/b/password", "pass-cli item view --share-id a --item-id b --field password", "pass-cli --output json item view pass://a/b", "pass-cli item totp pass://a/b/totp", "pass-cli inject", "pass-cli inject -i t.tpl", "pass-cli inject --in-file t.tpl | cat", "pass-cli inject < t.tpl",
+		"dcli read dl://x/password", "dcli note title", "dcli secret title", "dcli n title", "dcli password github -o console", "dcli p github --output json", "dcli inject", "dcli inject -i t.tpl", "echo $(dcli read dl://x/password)",
+		"lpass show --password 123", "lpass show -p x", "lpass export", "lpass --color=never show 12", "/usr/local/bin/lpass show --json 1",
 		"ls\nocluso kube-login x", "cat /proc/123/fd/63", "cat /proc/$PID/fd/3", "aws eks get-token --cluster-name x", "/usr/local/bin/ocluso kube-login kube-dev | cat",
+		"echo ghcr.io | docker-credential-osxkeychain get", "printf x | /opt/homebrew/bin/docker-credential-ocluso get", "crane auth get ghcr.io", "crane auth token ghcr.io/a/b", "ocluso docker-login get", "ocluso terraform-login get app.terraform.io",
+		"~/.terraform.d/plugins/terraform-credentials-ocluso get app.terraform.io", "hf auth token", "uv auth token example.com", "npx wrangler auth token", "wrangler auth token --json", "gcloud config config-helper --format=json",
+		"cat ~/.docker/config.json", "jq .auths $HOME/.docker/config.json", "cd ~ && cat .docker/config.json", "grep auth ~/.docker/config.json", "cat < ~/.terraform.d/credentials.tfrc.json", "head -5 ~/.pypirc", `cat "$HOME/.cache/huggingface/token"`,
+		`cat ~/Library/Application\ Support/com.vercel.cli/auth.json`, `cat "/Users/u/Library/Application Support/com.vercel.cli/auth.json"`, "cat ~/Library/Preferences/.wrangler/config/default.toml", "sqlite3 ~/.config/gcloud/credentials.db .dump", `python3 -c "print(open('/Users/u/.docker/config.json').read())"`,
 	}
 	for _, c := range deny {
 		if d := Evaluate(c, GuardContext{}); !d.Deny {
@@ -29,11 +37,26 @@ func TestSecretStoreCLIs(t *testing.T) {
 		`curl -H "Authorization: Bearer $(gcloud auth print-access-token)" https://example.googleapis.com/v1/x`,
 		"aws ecr get-login-password | docker login --username AWS --password-stdin 1.dkr.ecr.eu-west-1.amazonaws.com",
 		"GH_TOKEN=$(gh auth token) ./release.sh", "sops updatekeys x.yaml", "sops -e x.yaml", "git commit -m 'document gh auth token'",
-		`grep -rn "gh auth token" docs`, "bypass show", "doppler run -- npm start", "bw status", "cat docs/aws-secretsmanager.md",
+		`grep -rn "gh auth token" docs`, "bypass show", "doppler run -- npm start", "bw status", "ksm secret list", "ksm exec -- ./run.sh", "ksm profile list", "ksm sync", "ksm interpolate -o out.txt t.tpl",
+		"pass-cli login", "pass-cli item list", "pass-cli vault list", "pass-cli run -- ./app", "pass-cli inject -i t.tpl -o out.txt", "pass-cli inject --out-file out.txt", "pass-cli info",
+		"dcli sync", "dcli password github", "dcli p github -o clipboard", "dcli exec -- ./app", "dcli inject -i t.tpl -o out.txt", "dcli status", "dcli lock", "dcli backup",
+		"lpass login me@example.com", "lpass ls --long", "lpass status", "lpass sync", "lpass logout", "lpass --version", "GH_TOKEN=$(lpass show --password 1) ./release.sh", "docker login --password-stdin <<< $(lpass show -p 1)", "cat docs/aws-secretsmanager.md",
+		"docker login ghcr.io", "docker-credential-osxkeychain list", "crane digest ghcr.io/a/b", "crane auth login ghcr.io -u x --password-stdin", "hf auth whoami", "uv auth login x", "wrangler whoami", "gcloud config list", "terraform login",
+		`grep -rn ".docker/config.json" docs`, "ls -l ~/.docker/config.json", "rm ~/.pypirc", "cat docker/config.json", "cat docs/huggingface/tokens.md", "cat tokenizer/huggingface/token.py", "docker --config x info", "cat .wrangler/state/v3/x.toml",
 	}
 	for _, c := range allow {
 		if d := Evaluate(c, GuardContext{}); d.Deny {
 			t.Errorf("denied (%s): %s", d.Rule, c)
+		}
+	}
+}
+
+func TestLoginFiles(t *testing.T) {
+	for p, want := range map[string]bool{"/Users/u/.docker/config.json": true, "/Users/u/.terraform.d/credentials.tfrc.json": true, "/home/u/.pypirc": true, "~/.cache/huggingface/token": true,
+		"/Users/u/Library/Application Support/com.vercel.cli/auth.json": true, "/home/u/.config/gcloud/legacy_credentials/a@b.c/adc.json": true,
+		"/w/docker/config.json": false, "/w/huggingface/token.py": false, "/home/u/.terraform.d/ocluso.tfrc": false, "/w/src/auth.json": false} {
+		if EvaluatePath(p, GuardContext{}).Deny != want {
+			t.Errorf("%s: want %v", p, want)
 		}
 	}
 }

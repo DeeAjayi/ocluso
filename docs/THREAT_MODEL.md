@@ -30,6 +30,11 @@
 | **A key that came with a repository** | `convert` names it after the folder, so it never becomes the user's general key of that name |
 | **Dependencies' install scripts** | Shims added for an app's runner (`npm`, `uv`, `docker`…) give no repository keys to install-type commands |
 | Tokens you don't want any agent to use (prod, billing) | `--no-agents`: never injected into agent processes, explicit use refused |
+| **Logins that gh, npm, aws, docker and terraform keep themselves**, which the npm worms of 2025 and 2026 took from `~/.npmrc`, `~/.aws/credentials`, `gh auth token` and `git credential fill` | `ocluso logins move`. `gh auth token` is masked by the shim and signed out without it. `git-login` answers only `git-remote-https` (or git-lfs) about github.com. npm gets its token for registry commands, never for installs, in a setting tied to registry.npmjs.org. `aws-login` hands out one-hour keys only. `docker-login` and `terraform-login` answer only programs that talk to registries, or terraform and tofu, and only for the host a login was set up for |
+| A stolen key that works for months | `--short-lived`, `gcloud://` and `github-app://`: commands get a key that ends within the hour. If none can be made, they get nothing |
+| Production and admin keys open to whatever asks | Typed into `ocluso add`, they get Touch ID, a stand-in or `--no-agents` by themselves. `ocluso protect` for the others |
+| Something new starts using a key | `ocluso alerts` and a notification in the Mac app: a program or agent that never used this key, anything a package install or a program in a temporary folder starts, and refused requests |
+| Hours lost cancelling keys after a break-in | `ocluso hacked --cancel` has seven providers cancel their keys at once and checks that they are dead |
 | Silent expiry or forgotten rotation | Expiry read from GitHub/GitLab/JWT, rotation policy, warnings, cron exit codes, menu-bar count and notifications |
 | `TF_VAR_*` copies in plan files and state | Provider-native env vars are injected instead (see README) |
 
@@ -125,11 +130,23 @@ Other limits:
 - **A copy made with `ocluso send` is outside ocluso.** Whoever can push to the repository can use it in a workflow, and
   code the workflow runs can read it. The key goes to the `gh` on your PATH (not ocluso's own shim), so a program that
   takes its place gets the key. `tokens.json` says where copies go after a rotation; a program running as you could add
-  a place there.
+  a place there. To places other than GitHub, ocluso sends the key itself, only to the vendor's address or the GitLab server in
+  your token's settings, and follows no redirect. Whoever can deploy code there can read it.
 - **The search for keys in requests is a safety net.** It finds stored keys as text, in JSON and in
   base64, and well-known formats. A program that wants to send a key out can change its form or send it
   elsewhere.
-- **`kube-login` hands a Kubernetes login to kubectl.** It is the only command that outputs a
+- **Taking over a login stops what reads or asks for it, not what uses it.** A program running as you can still run
+  `gh api`, `git push` and `aws` with your rights. `git-login` outputs the GitHub login, and goes by the program that asks: it refuses a git
+  that was told to print its login, or whose command, environment or repository turns off the check of certificates or brings its own. Your own git settings can still say that, and a program in a folder of its own can be called `git-remote-https`.
+  `aws-login` gives a one-hour key to any program. `docker-login` and `terraform-login` output the login itself and also go by the program that asks, so a
+  program in a folder of its own can be called `docker`. docker sends the login to the docker service that does the work: an agent that points docker at another one
+  with an option or a variable is refused, but a remote buildx builder or a changed docker context is not noticed, nor is a `host` block in your own terraform settings. The scripts `npm publish` runs can read npm's token.
+- **Alerts are clues.** They come after the key was handed out, only for requests through ocluso, and go by the names and places of
+  programs, which malware can imitate. `alerts.json` is a file you own, so a program running as you can edit it.
+- **`hacked --cancel` goes by the provider's word and one check.** Sessions and other keys a thief made meanwhile stay. A
+  temporary AWS key made from a key that was switched off can go on working until it ends.
+- **Which keys count as production or admin** is decided by name, format and known rights. Others aren't noticed.
+- **`kube-login` hands a Kubernetes login to kubectl.** Besides `git-login`, `aws-login`, `docker-login` and `terraform-login`, it is the only command that outputs a
   value, and only for logins that `kube move` took out of a kubeconfig. It looks at the program
   asking and at the cluster that program wants to reach. A determined agent can get round that:
   with a kubeconfig whose command is a shell that turns into ocluso and sends the answer
@@ -148,6 +165,11 @@ next time ocluso looks. In the output, the key's own lines and the file as base6
 **Signatures from ocluso's SSH agent.** It never gives a key away, but programs running as you can ask it to sign, as
 with every SSH agent. Keeping AI agents out relies on recognising them, like everywhere else in ocluso. With
 `ocluso edit NAME --touch-id`, each signature asks you.
+
+**A company's approval rule (`approve`, from 0.10).** A person says yes before an AI agent gets certain keys; anything but a
+clear yes is a no. It stops an agent that goes through ocluso, and leaves a record. Like `no_agents`, it relies on recognising
+agents and doesn't guard the keychain against programs running as you. The token for the approval server is readable on the
+laptop, so others there could send made-up requests; it must not be able to approve. See [APPROVALS.md](APPROVALS.md).
 
 ## A stronger setup
 

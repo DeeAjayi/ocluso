@@ -15,6 +15,8 @@ struct KeyPage: View {
                 header(t)
                 LifeCard(token: t)
                 unfinished(t)
+                SSHUnfinished(token: t)
+                KeyUse(token: t)
                 if t.hasValue { AgentAccess(token: t) }
                 if t.isElsewhere, t.needsAttention {
                     Text("Change this key in \(t.storeLabel). Then press “I've changed it”, and Ocluso checks the new one.").font(.ui(size: 13)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
@@ -99,7 +101,8 @@ struct KeyPage: View {
             if let k = t.key_file {
                 fact("On disk") { Text(k.isSSH ? "Never. Ocluso signs for ssh" : "Only while a command runs") }
                 if let p = k.print, !p.isEmpty { fact("Fingerprint") { Text(p).font(.ui(size: 12, design: .monospaced)).textSelection(.enabled) } }
-                if let f = k.from, !f.isEmpty { fact("Came from") { Text(Folder.short(f)).font(.ui(size: 12, design: .monospaced)).textSelection(.enabled).lineLimit(2).truncationMode(.middle) } }
+                if (k.from as NSString?)?.lastPathComponent == "ocluso-\(t.name)" { fact("Came from") { Text("Made in Ocluso") } }
+                else if let f = k.from, !f.isEmpty { fact("Came from") { Text(Folder.short(f)).font(.ui(size: 12, design: .monospaced)).textSelection(.enabled).lineLimit(2).truncationMode(.middle) } }
                 if let b = k.backup, !b.isEmpty { fact("Spare copy") { Text(Folder.short(b)).font(.ui(size: 12, design: .monospaced)).textSelection(.enabled).lineLimit(2).truncationMode(.middle) } }
             }
             if !simpleName(t), t.key_file?.isSSH != true { fact("Arrives as") { if let p = t.aws_profile { Text("temporary sign-in for \(p)") } else { ChipRow(items: t.envLabels.map { $0.replacingOccurrences(of: " (", with: " for ").replacingOccurrences(of: ")", with: "") }) } } }

@@ -450,6 +450,9 @@ func (d *doctor) keys() {
 	case bad == 0:
 		d.ok("keys", "Keys", "none has expired, failed its last check or is due for replacement")
 	}
+	if n := len(openSensitive(d.f)); n > 0 {
+		d.ok("protect", "Production and admin keys", plural(n, "key")+" can be used by any program that asks. To change that: ocluso protect")
+	}
 }
 
 // --- programs ----------------------------------------------------------------
@@ -830,7 +833,15 @@ func (d *doctor) policy() {
 	case st.Ignored != "":
 		d.warn(id, title, "it is ignored, so its rules don't apply: "+st.Ignored, ask+". The file and its folders must belong to root, and only root may change them")
 	case st.Exists:
-		d.ok(id, title, "in force (ocluso policy shows it)")
+		text := "in force (ocluso policy shows it)"
+		if len(pol.Approve) > 0 {
+			text += "; AI agents need a person's approval for " + printable(strings.Join(pol.Approve, ", "))
+			if _, err := pol.CA(); err != nil {
+				d.warn(id, title, "AI agents can't get approvals: "+printable(err.Error()), ask)
+				return
+			}
+		}
+		d.ok(id, title, text)
 	}
 }
 

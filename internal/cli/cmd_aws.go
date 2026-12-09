@@ -67,6 +67,9 @@ func (a *App) addAWSProfile(p *args, name string) error {
 
 // awsCreds gets temporary credentials for an AWS profile token.
 func (a *App) awsCreds(t *store.Token) (*awsprofile.Creds, error) {
+	if err := a.allow(t.Name); err != nil {
+		return nil, err
+	}
 	c, err := awsprofile.Get(context.Background(), config.Home(), config.ShimDir(), t.AWSProfile)
 	var signIn awsprofile.ErrSignIn
 	if errors.As(err, &signIn) {

@@ -101,7 +101,7 @@ func (a *App) cmdMCPAdd(in []string) error {
 
 func toolID(s string) string {
 	s = strings.ToLower(strings.NewReplacer(" ", "-", "_", "-").Replace(strings.TrimSpace(s)))
-	if id := map[string]string{"claude-code": "claude", "vs-code": "vscode", "code": "vscode", "copilot": "vscode", "gemini-cli": "gemini", "devin": "windsurf"}[s]; id != "" {
+	if id := map[string]string{"claude-code": "claude", "vs-code": "vscode", "code": "vscode", "copilot": "vscode", "gemini-cli": "gemini", "devin": "windsurf", "junie": "jetbrains", "jetbrains-junie": "jetbrains"}[s]; id != "" {
 		return id
 	}
 	if s != "shell" && setup.ToolNames[s] != "" {
@@ -114,7 +114,7 @@ func (a *App) howToConnect(o setup.Options, first string) {
 	if first != "" {
 		a.printf("%s\n\n", first)
 	}
-	a.printf("`ocluso setup` connects Claude Code, Codex, Cursor, Claude Desktop, Gemini CLI, Windsurf and VS Code.\n\n"+
+	a.printf("`ocluso setup` connects Claude Code, Codex, Cursor, Claude Desktop, Gemini CLI, Windsurf, VS Code, opencode, JetBrains (Junie), Zed, Cline, Amp and goose.\n\n"+
 		"Any other app that takes MCP servers:\n"+
 		"  ocluso mcp add --file SETTINGS.json\n\n"+
 		"Or paste this inside \"mcpServers\" in its settings:\n  %s\n\n"+

@@ -8,11 +8,12 @@ Install: `brew install deeajayi/tap/ocluso`, then the user runs `ocluso` (it sho
 - Keys sit in .env files, shell startup files, shell history or MCP server settings.
 - A command needs a key the user would otherwise paste into a chat.
 - Someone wants to know which keys still work, when they expire and where they are used.
+- A laptop was broken into and the keys on it must be revoked quickly (`ocluso hacked`, run by the user).
 - A team wants a new member to run a project without sending .env files around.
 
 ## When it doesn't
-- Inside CI: use the provider's short-lived logins (OIDC) or the CI's own secrets. `ocluso send NAME github:OWNER/REPO` can put a key into GitHub's secrets and replace it there when it is rotated.
-- Servers and clusters: use a secret manager. Ocluso can read from 1Password, Vault, AWS, Google Cloud, Azure, Bitwarden, Doppler and Infisical on a developer's machine.
+- Inside CI: use the provider's short-lived logins (OIDC) or the CI's own secrets. `ocluso send NAME github:OWNER/REPO` can put a key into GitHub's secrets and replace it there when it is rotated. It also writes to Vercel, Cloudflare Workers, GitLab, Netlify, Fly.io, Railway and Supabase. `ocluso send NAME k8s:CONTEXT/NAMESPACE/SECRET` does the same for a Kubernetes Secret.
+- Servers and clusters: use a secret manager. Ocluso can read from 1Password, Vault, AWS, Google Cloud, Azure, Bitwarden, Doppler, Infisical, Keeper, Proton Pass, Dashlane and LastPass on a developer's machine.
 - Stopping determined malware: a program running as the user can still reach the keychain.
 
 ## Docs

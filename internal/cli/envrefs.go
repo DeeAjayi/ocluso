@@ -286,6 +286,9 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 		// key, unless the variable was changed on the way here: that is a choice.
 		if old := f.Get(t); old != nil && old.AWSProfile == "" && a.barred(old) == "" {
 			read := kr.Fetch
+			if a.needsApproval(old.Name) { // only compared, not handed out
+				read = kr.Get
+			}
 			if isTouch(old) { // recognised by its fingerprint, not worth a prompt
 				read = func(string) (string, error) {
 					if f.Locked(now) == old {
@@ -359,6 +362,7 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 				}
 			}
 			r.add(u.names, u.secrets)
+			r.held = append(r.held, u.held...)
 		}
 	}
 
@@ -421,7 +425,7 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 	}
 	values := map[string]string{}
 	for _, s := range r.secrets { // don't ask twice for one command
-		if isTouch(f.Get(s.Name)) {
+		if t := f.Get(s.Name); isTouch(t) && !shortLived(f, t) {
 			values[s.Name] = s.Value
 		}
 	}
@@ -431,6 +435,10 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 			continue
 		}
 		val, ok := values[t.Name]
+		if h := a.held(t); h != "" && t.KeyFile == nil && a.barred(t) == "" {
+			r.keep(t, h, nil)
+			val, ok = h, true
+		}
 		if !ok {
 			var err error
 			why := a.barred(t)
@@ -439,12 +447,14 @@ func (a *App) addEnvRefs(f *store.File, r *resolved, g envGate, typed, shim bool
 				err = notPlain(t)
 			case t.AWSProfile != "":
 				err = fmt.Errorf("%s is an AWS profile, which can't fill one variable; use `ocluso run -t %s`", t.Name, t.Name)
+			case shortLived(f, t):
+				err = fmt.Errorf("%s is short-lived, which takes three variables; use `ocluso run -t AWS_ACCESS_KEY_ID -t AWS_SECRET_ACCESS_KEY`", t.Name)
 			case why != "":
 				err = fmt.Errorf("token %s is %s; ask the user to run this command", t.Name, why)
 				a.audit(audit.Entry{Event: "denied", Via: "cli", Tokens: []string{t.Name}, Command: cmdline(), Result: why})
 			default:
 				if val, err = kr.Fetch(t.Name); err != nil {
-					err = fmt.Errorf("cannot read %s from %s: %v", t.Name, storeLabel(kr.StoreName(t.Name)), err)
+					err = firstErr(approvalErr(err), fmt.Errorf("cannot read %s from %s: %v", t.Name, storeLabel(kr.StoreName(t.Name)), err))
 				} else if val == "" || dotenv.IsRef(val) {
 					err = fmt.Errorf("%s holds no key; store it again: ocluso rotate %s", t.Name, t.Name)
 				}

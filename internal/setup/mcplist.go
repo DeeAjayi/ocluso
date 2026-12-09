@@ -40,6 +40,16 @@ func MCPConfigs(home string) []MCPConfig {
 		h("Windsurf", ".codeium", "windsurf", "mcp_config.json"),
 		h("Devin", ".config", "devin", "mcp_config.json"), // what Windsurf's successor reads
 		h("GitHub Copilot", ".copilot", "mcp-config.json"),
+		h("opencode", ".config", "opencode", "opencode.json"),
+		h("opencode", ".config", "opencode", "opencode.jsonc"),
+		h("Junie", ".junie", "mcp", "mcp.json"),
+		h("Zed", ".config", "zed", "settings.json"),
+		h("Amp", ".config", "amp", "settings.json"),
+		h("Amp", ".config", "amp", "settings.jsonc"),
+		h("goose", ".config", "goose", "config.yaml"),
+	}
+	for _, f := range ClineFiles(home) {
+		out = append(out, MCPConfig{App: "Cline", Path: f})
 	}
 	for _, d := range VSCodeDirs(home) {
 		out = append(out, MCPConfig{App: "VS Code", Path: filepath.Join(d, "mcp.json")})
@@ -66,7 +76,8 @@ func VSCodeDirs(home string) []string {
 func ProjectMCPConfigs(dir string) []MCPConfig {
 	var out []MCPConfig
 	for _, x := range [][2]string{{"Claude Code", ".mcp.json"}, {"Cursor", ".cursor/mcp.json"}, {"VS Code", ".vscode/mcp.json"}, {"Gemini CLI", ".gemini/settings.json"},
-		{"Codex", ".codex/config.toml"}, {"Devin", ".devin/mcp_config.json"}, {"Devin", ".devin/mcp_config.local.json"}} {
+		{"Codex", ".codex/config.toml"}, {"Devin", ".devin/mcp_config.json"}, {"Devin", ".devin/mcp_config.local.json"},
+		{"opencode", "opencode.json"}, {"opencode", "opencode.jsonc"}, {"Junie", ".junie/mcp/mcp.json"}, {"Amp", ".amp/settings.json"}, {"Amp", ".amp/settings.jsonc"}} {
 		out = append(out, MCPConfig{App: x[0], Path: filepath.Join(dir, x[1]), Folder: dir})
 	}
 	return out
@@ -193,8 +204,17 @@ func relaxJSON(src string) (string, error) {
 
 func listMCP(c MCPConfig, src string) ([]MCPEntry, error) {
 	toml, comments := strings.HasSuffix(c.Path, ".toml"), strings.Builder{}
+	yaml := strings.HasSuffix(c.Path, ".yaml")
 	if toml {
 		o, text, err := parseTOML(src)
+		if err != nil {
+			return nil, err
+		}
+		comments.WriteString(text)
+		src = string(MarshalJSON(o, ""))
+	}
+	if yaml {
+		o, text, err := parseYAML(src)
 		if err != nil {
 			return nil, err
 		}
@@ -236,12 +256,15 @@ func listMCP(c MCPConfig, src string) ([]MCPEntry, error) {
 		}
 		dup = dup || dupKey(obj)
 		for _, m := range obj.members {
+			if skipEntry(d, c.App, m) {
+				continue
+			}
 			e := look(d, root, m.val)
 			e.MCPConfig, e.Name, e.For = c, m.key, folder
 			why := ""
 			switch {
-			case toml:
-				why = "ocluso can't change Codex's settings file"
+			case toml || yaml:
+				why = "ocluso can't change " + c.App + "'s settings file"
 			case !strict:
 				why = "the file has comments or extra commas, so ocluso won't change it"
 			case dup:
@@ -259,8 +282,19 @@ func listMCP(c MCPConfig, src string) ([]MCPEntry, error) {
 	dup := dupKey(root)
 	for _, m := range root.members { // with a doubled setting, look at both
 		switch {
-		case m.key == "mcpServers" && !toml, m.key == "servers" && !toml, m.key == "mcp_servers" && toml:
+		case m.key == "mcpServers" && !toml && !yaml, m.key == "servers" && !toml && !yaml, m.key == "mcp_servers" && toml:
 			list(m.val, "", dup)
+		case m.key == "context_servers" && c.App == "Zed", m.key == "amp.mcpServers" && c.App == "Amp", m.key == "extensions" && yaml:
+			list(m.val, "", dup)
+		case m.key == "mcp" && c.App == "opencode" && m.val.kind == '{':
+			// mcp.<name>, and in a newer opencode mcp.servers.<name>; the other
+			// settings in mcp ("timeout") are not servers
+			for _, x := range m.val.members {
+				if x.key == "servers" && x.val.kind == '{' && child(x.val, "type") == nil {
+					list(x.val, "", dup || dupKey(m.val))
+				}
+			}
+			list(&jnode{kind: '{', start: m.val.start, end: m.val.end, members: opencodeServers(m.val)}, "", dup || dupKey(m.val))
 		case m.key == "projects" && !toml && c.Folder == "": // ~/.claude.json: servers added for one folder
 			for _, p := range m.val.members {
 				for _, x := range p.val.members {
@@ -272,6 +306,36 @@ func listMCP(c MCPConfig, src string) ([]MCPEntry, error) {
 		}
 	}
 	return out, nil
+}
+
+// opencodeServers are the members of "mcp" that are servers, as an older
+// opencode reads them.
+func opencodeServers(mcp *jnode) []jmember {
+	var out []jmember
+	for _, m := range mcp.members {
+		if m.key == "timeout" && m.val.kind == '{' || m.key == "servers" && m.val.kind == '{' && child(m.val, "type") == nil {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// skipEntry: what is in the list of servers but is not one. goose lists its own
+// extensions there, and opencode takes {"enabled": false} for a server that is
+// defined in another file.
+func skipEntry(d *jdoc, app string, m jmember) bool {
+	if m.val.kind != '{' {
+		return false
+	}
+	switch app {
+	case "goose":
+		t, _ := text(d, child(m.val, "type"))
+		return t == "builtin" || t == "platform" || t == "frontend" || t == "inline_python"
+	case "opencode":
+		return len(m.val.members) == 1 && m.val.members[0].key == "enabled"
+	}
+	return false
 }
 
 // ClaudeFolders are the folders Claude Code remembers having worked in.
@@ -577,6 +641,8 @@ func (l *looker) member(parent string, m jmember) {
 	l.walk(m.key, m.val)
 }
 
+func firstText(d *jdoc, n *jnode) string { s, _ := text(d, n.elems[0]); return s }
+
 func look(d *jdoc, root, n *jnode) MCPEntry {
 	e := MCPEntry{Env: map[string]string{}}
 	l := &looker{d, &e, map[string]bool{}, map[string]string{}, map[string]bool{}}
@@ -596,19 +662,30 @@ func look(d *jdoc, root, n *jnode) MCPEntry {
 		l.doubt("its entry has the same setting twice")
 	}
 	cmd, _ := text(d, child(n, "command"))
+	var list *jnode // opencode: the program and its arguments in one list
+	if c := child(n, "command"); c != nil && c.kind == '[' && len(c.elems) > 0 {
+		list, cmd = c, firstText(d, c)
+	}
+	if c, ok := text(d, child(n, "cmd")); ok && cmd == "" { // goose
+		cmd = c
+	}
 	ours := filepath.Base(cmd) == "ocluso"
 	for _, m := range n.members {
 		odd := false
 		switch m.key {
-		case "command":
-			odd = m.val.kind != '"'
-			l.walk("", m.val)
+		case "command", "cmd":
+			odd = m.val.kind != '"' && !(list != nil && m.val == list)
+			if list != nil && m.val == list {
+				l.args(&jnode{kind: '[', start: list.start, end: list.end, elems: list.elems[1:]}, child(n, "environment"), ours)
+			} else {
+				l.walk("", m.val)
+			}
 		case "args":
 			if odd = m.val.kind != '[' && m.val.kind != 'l'; odd {
 				l.walk("", m.val)
 			}
 			l.args(m.val, child(n, "env"), ours)
-		case "env":
+		case "env", "environment", "envs":
 			odd = m.val.kind != '{' && m.val.kind != 'l'
 			for _, v := range m.val.members {
 				if s, ok := text(d, v.val); ok && PlaceholderRe.MatchString(s) {
@@ -619,7 +696,7 @@ func look(d *jdoc, root, n *jnode) MCPEntry {
 				}
 			}
 			l.walk("", m.val)
-		case "url", "serverUrl", "httpUrl":
+		case "url", "serverUrl", "httpUrl", "uri":
 			s, _ := text(d, m.val)
 			e.Remote = e.Remote || s != ""
 			l.walk("", m.val)
@@ -639,7 +716,11 @@ func look(d *jdoc, root, n *jnode) MCPEntry {
 	}
 	if ours {
 		e.Bin, e.Args = cmd, []string{}
-		if args := child(n, "args"); args != nil {
+		args := child(n, "args")
+		if list != nil {
+			args = &jnode{kind: '[', elems: list.elems[1:]}
+		}
+		if args != nil {
 			for _, a := range args.elems {
 				s, _ := l.scalar(a)
 				e.Args = append(e.Args, s)
@@ -651,6 +732,9 @@ func look(d *jdoc, root, n *jnode) MCPEntry {
 		e.Move, e.Why = len(sites) > 0 && why == "", why
 		if len(sites) == 0 && why == "" {
 			e.Why = "the key is in a place ocluso can't move it from; edit the file by hand"
+		}
+		if list != nil || child(n, "cmd") != nil { // opencode and goose write the entry in their own way
+			e.Move, e.Why = false, "ocluso can't move keys in this app's settings; edit the file by hand"
 		}
 	} else if e.Remote && cmd == "" && e.Note == "" {
 		e.Note = "remote; if it asks you to sign in, the app keeps that"

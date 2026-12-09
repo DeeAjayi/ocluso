@@ -294,7 +294,7 @@ func (a *App) keyInPrompt(prompt, app string) string {
 
 // --- hooks of the newer tools ---------------------------------------------------------
 
-var hookAgents = map[string]string{"claude-": "claude-code", "codex-": "codex", "cursor-": "cursor", "gemini-": "gemini-cli", "devin-": "devin", "copilot-": "copilot"}
+var hookAgents = map[string]string{"claude-": "claude-code", "codex-": "codex", "cursor-": "cursor", "gemini-": "gemini-cli", "devin-": "devin", "copilot-": "copilot", "junie-": "junie"}
 
 // moreHooks answers the hooks that aren't in cmdHook. They never fail: a
 // broken hook must not stop anyone's work.
@@ -357,7 +357,7 @@ func (a *App) moreHooks(name string, in map[string]any) error {
 			return say(map[string]any{"decision": "deny", "reason": d.Reason})
 		}
 		return say(map[string]any{})
-	case "devin-pre-tool-use":
+	case "devin-pre-tool-use", "junie-pre-tool-use": // both take {"decision":"block"} for a command (docs.devin.ai, junie.jetbrains.com junie-cli-hooks)
 		if d := a.evaluate(str(ti, "command")); d.Deny {
 			denied(d, str(ti, "command"))
 			return say(map[string]any{"decision": "block", "reason": d.Reason})

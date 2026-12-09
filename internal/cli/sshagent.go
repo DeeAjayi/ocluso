@@ -21,6 +21,7 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/agent"
 	"github.com/DeeAjayi/ocluso/internal/audit"
 	"github.com/DeeAjayi/ocluso/internal/config"
+	"github.com/DeeAjayi/ocluso/internal/policy"
 	"github.com/DeeAjayi/ocluso/internal/store"
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
@@ -87,6 +88,7 @@ func (a *App) cmdSSHReady(in []string) int {
 	for try := 0; try < 2; try++ {
 		out, err := callSSHAgent(extReady, msg)
 		if err == nil && bytes.Equal(out, []byte("ok")) {
+			a.sshNote(f, facts)
 			return 0
 		}
 		if err == nil { // another version of ocluso
@@ -161,14 +163,21 @@ func startSSHAgent() error {
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// It works for everybody, not for whoever started it: none of that
-	// command's keys, and none of its choices of programs.
+	// command's keys, and none of its choices of programs. Its proxy only if a
+	// person has to be asked for approvals.
+	pol, _ := policy.Current()
 	for _, kv := range cleanEnv(os.Environ()) {
 		k, _, _ := strings.Cut(kv, "=")
-		drop := k == "PATH" || k == "PWD" || k == "CI" || strings.HasSuffix(strings.ToLower(k), "_proxy")
+		drop := k == "PATH" || k == "PWD" || k == "CI" || k == approveByEnv || strings.HasSuffix(strings.ToLower(k), "_proxy") && len(pol.Approve) == 0
 		for _, m := range agent.Markers {
 			drop = drop || m.Env == k
 		}
 		if !drop {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); testEnv(k) { // never in a release
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
@@ -281,6 +290,7 @@ type sshSession struct {
 	up       sshagent.ExtendedAgent
 	upConn   net.Conn
 	withheld []string // keys this agent may not use
+	given    approvals
 	signed   bool
 }
 
@@ -290,6 +300,7 @@ func (x *sshSession) app() *App {
 	a.kr, a.Stdin, a.Stdout, a.Stderr = nil, nil, io.Discard, io.Discard
 	a.Agent, a.AgentName, a.parent, a.byParent = x.name != "", x.name, nil, false
 	a.askFor, a.askDir = x.command(), firstNonEmpty(x.facts.Dir, "/")
+	a.use = keyUse{program: "ssh", via: "ssh", entry: x.entry, given: &x.given}
 	return &a
 }
 
@@ -444,10 +455,16 @@ func (x *sshSession) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagen
 	}
 	for _, t := range ts {
 		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(t.KeyFile.Pub))
-		if err != nil || !bytes.Equal(pub.Marshal(), want) {
+		if err != nil || string(pub.Marshal()) != bare(want) {
 			continue
 		}
-		return x.sign(t, data, flags)
+		if bytes.Equal(pub.Marshal(), want) {
+			return x.sign(t, data, flags)
+		}
+		// A certificate for it, which the other agent has: no way round either.
+		if err := x.allow(x.app(), t); err != nil {
+			return nil, err
+		}
 	}
 	if x.isWithheld(want) {
 		return nil, errors.New("this key is off-limits to AI agents")
@@ -459,16 +476,39 @@ func (x *sshSession) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagen
 	return nil, errors.New("no such key")
 }
 
+// allow asks a person, if the company's rule says so, until that ssh ends.
+func (x *sshSession) allow(a *App, t *store.Token) error {
+	if !a.needsApproval(t.Name) {
+		return nil // if the rules can't be read, reading the key says so
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if time.Sleep(time.Second); syscall.Kill(x.pid, 0) == syscall.ESRCH {
+				cancel()
+			}
+		}
+	}()
+	a.use.ctx, a.use.by = ctx, time.Now().Add(approveSSH)
+	return a.allow(t.Name)
+}
+
 func (x *sshSession) sign(t *store.Token, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
 	a := x.app()
 	if err := logRequired(); err != nil {
 		return nil, err
 	}
-	k, err := a.openBox(t, t.KeyFile.Box)
+	var k fileBox
+	err := x.allow(a, t)
+	if err == nil {
+		k, err = a.openBox(t, t.KeyFile.Box)
+	}
 	if err != nil {
 		// Whoever started this process may have had less access than others (a
 		// sandbox, a remote login). The next ssh starts a new one.
-		if !isTouch(t) {
+		var no notApproved
+		if !isTouch(t) && !errors.As(err, &no) || no.away {
 			x.s.once.Do(func() { close(x.s.stop) })
 		}
 		return nil, err

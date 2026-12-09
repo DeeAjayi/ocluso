@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,6 +38,7 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/config"
 	"github.com/DeeAjayi/ocluso/internal/dialog"
 	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/policy"
 	"github.com/DeeAjayi/ocluso/internal/project"
 	"github.com/DeeAjayi/ocluso/internal/runner"
 	"github.com/DeeAjayi/ocluso/internal/store"
@@ -70,6 +72,7 @@ type mcpServer struct {
 	sem      chan struct{}
 	wg       sync.WaitGroup
 	dmu      sync.Mutex           // one dialog at a time
+	open     openAsks             // approvals that calls did not wait for
 	declined map[string]time.Time // request key -> when the user last declined
 	started  bool                 // a request that uses a's identity has begun; read loop only
 }
@@ -364,6 +367,7 @@ func (s *mcpServer) call(ctx context.Context, name string, raw json.RawMessage, 
 	sub := *s.a
 	sub.kr = nil
 	sub.Stdout, sub.Stderr = &buf, &buf
+	sub.use = keyUse{via: "mcp", given: &approvals{}}
 	a := &sub
 	switch name {
 	case "list_tokens":
@@ -479,6 +483,16 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 		}
 	}
 	sel := applyUses(f, firstNonEmpty(args.Cwd, "."), "", names, aliases, explicit, false)
+	by := time.Now().Add(approveMCP)
+	var ticks atomic.Int64 // progress must grow, also when the command starts
+	a.use = keyUse{program: "sh", via: "mcp", by: by, ctx: ctx, open: &s.open, given: a.use.given,
+		tick: func(_ float64, m string) { progress(float64(ticks.Add(1))/100, m) }}
+	started := false
+	defer func() {
+		if !started {
+			a.keepOpen()
+		}
+	}()
 	a.lendFiles = true // guardLent removes them if this server is stopped
 	r, err := a.resolveTokens(f, sel.names, sel.aliases, explicit, "")
 	if r != nil {
@@ -498,6 +512,12 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 	// Shimmed commands inside the snippet still get their bound tokens.
 	r.env["PATH"] = config.ShimDir() + string(filepath.ListSeparator) + desktopPath(os.Getenv("PATH"))
 	r.env["OCLUSO_AGENT"] = a.AgentName
+	if pol, _ := policy.Current(); len(pol.Approve) > 0 {
+		a.markApproved(f, r)
+		r.env[approveByEnv] = strconv.FormatInt(by.Unix(), 10)
+	}
+	started = true
+	r.names = r.used()
 	timeout := 300 * time.Second
 	if args.Timeout > 0 {
 		timeout = time.Duration(min(args.Timeout, 3600)) * time.Second

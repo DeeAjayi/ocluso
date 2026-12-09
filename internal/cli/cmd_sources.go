@@ -22,7 +22,7 @@ import (
 // reference (Token.From) and reads the value when a command needs it.
 
 func (a *App) sourceOptions() sources.Options {
-	o := sources.Options{Home: config.Home(), ShimDir: config.ShimDir(), Extra: a.toolDirs}
+	o := sources.Options{Home: config.Home(), ShimDir: config.ShimDir(), Extra: a.toolDirs, Mint: a.mint}
 	if f, ok := a.Stderr.(interface{ Fd() uintptr }); ok && term.IsTerminal(int(f.Fd())) {
 		o.Waiting = func(name string) { a.eprintf("ocluso: waiting for %s…\n", name) }
 	}
@@ -87,10 +87,12 @@ func (a *App) cmdSources(in []string) error {
 	a.printf("Ocluso can read a key from these secret managers each time a command needs it:\n\n")
 	for _, v := range vs {
 		tool := "installed"
-		if !v.Installed {
+		if v.ID == "github-app" {
+			tool = "no CLI needed"
+		} else if !v.Installed {
 			tool = "no CLI here"
 		}
-		a.printf("  %-22s %-12s %s\n", v.Name, tool, v.Example)
+		a.printf("  %-22s %-14s %s\n", v.Name, tool, v.Example)
 	}
 	a.printf("\nUse one: ocluso add NAME --from '%s'   (keep the quotes)\n", vs[0].Example)
 	a.printf("For 1Password you can also paste an item's private link, or give op://VAULT/ITEM.\n")
@@ -215,7 +217,11 @@ func (a *App) addFrom(p *args, name string) error {
 	}
 	a.kr = nil // reopen: it was built without this token
 	a.audit(audit.Entry{Event: "add", Via: "cli", Tokens: []string{name}, Result: "kept in " + s.Name})
-	a.printf("Added %s. Its value stays in %s; ocluso reads it there each time a command needs it.\n", name, s.Name)
+	if s.Fresh {
+		a.printf("Added %s. Each command gets a new key from %s, which ends by itself within about an hour.\n", name, s.Name)
+	} else {
+		a.printf("Added %s. Its value stays in %s; ocluso reads it there each time a command needs it.\n", name, s.Name)
+	}
 	a.printf("  injected as: $%s", strings.ReplaceAll(t.EnvSummary(), ", ", ", $"))
 	if len(t.Commands) > 0 {
 		a.printf(" into: %s (automatic via shims)", strings.Join(t.Commands, ", "))
@@ -306,7 +312,7 @@ func (m *movedKey) apply(f *store.File, t *store.Token, now time.Time) error {
 		f.Note(t, m.value, now)
 	}
 	if !same {
-		t.LastCheck = nil
+		t.LastCheck, t.CancelledAt = nil, nil
 		if t.ExpirySource != "manual" {
 			t.ExpiresAt, t.ExpirySource = nil, ""
 		}
@@ -379,7 +385,7 @@ func (a *App) rotateFrom(t *store.Token, p *args) error {
 		if !changed {
 			return nil
 		}
-		x.RotatedAt, x.LastCheck = &now, nil
+		x.RotatedAt, x.LastCheck, x.CancelledAt = &now, nil, nil
 		if x.ExpirySource != "manual" {
 			x.ExpiresAt, x.ExpirySource = nil, ""
 		}

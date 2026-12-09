@@ -206,8 +206,14 @@ func TestIntegrationsTools(t *testing.T) {
 	s := newSandbox(t)
 	tools, servers, _ := s.integrations()
 	must(t, tools["shell"] == "missing" && len(servers) == 0, "fresh: %v %v", tools, servers)
-	for _, id := range []string{"claude", "codex", "cursor", "claude-desktop", "gemini", "windsurf", "vscode"} {
+	for _, id := range []string{"claude", "codex", "cursor", "claude-desktop", "gemini", "windsurf", "vscode", "opencode", "jetbrains", "zed", "cline", "amp", "goose"} {
 		must(t, tools[id] == "not_installed", "%s: %s", id, tools[id])
+	}
+	older := func(tools map[string]string) { // the tools of this test; the newer ones have no folder here
+		for _, id := range []string{"opencode", "jetbrains", "zed", "cline", "amp", "goose"} {
+			must(t, tools[id] == "not_installed", "%s: %s", id, tools[id])
+			delete(tools, id)
+		}
 	}
 	for _, d := range []string{".claude", ".codex", ".cursor", ".config/Claude", ".codeium/windsurf", ".config/Code/User"} {
 		os.MkdirAll(filepath.Join(s.home, d), 0o755)
@@ -217,6 +223,7 @@ func TestIntegrationsTools(t *testing.T) {
 	// ocluso's name in a file is not a connection.
 	s.write(".cursor/mcp.json", `{"mcpServers": {"x": {"command": "/gone/ocluso", "args": ["mcp-run", "--", "srv"]}}}`)
 	tools, servers, _ = s.integrations()
+	older(tools)
 	for id, st := range tools {
 		must(t, st == "missing", "%s: %s", id, st)
 	}
@@ -227,6 +234,7 @@ func TestIntegrationsTools(t *testing.T) {
 	_, errb, code := s.tw("", nil, "setup", "--yes")
 	must(t, code == 0, "setup: %s", errb)
 	tools, servers, raw := s.integrations()
+	older(tools)
 	for id, st := range tools {
 		must(t, st == "connected", "after setup %s: %s", id, st)
 	}

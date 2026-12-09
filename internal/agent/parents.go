@@ -41,6 +41,7 @@ type process struct {
 var cliAgents = map[string]string{
 	"claude": "claude-code", "codex": "codex", "cursor-agent": "cursor", "gemini": "gemini-cli",
 	"aider": "aider", "opencode": "opencode", "amp": "amp", "goose": "goose", "qwen": "qwen-code", "crush": "crush",
+	"junie": "junie", "cline": "cline",
 }
 
 // npmAgents are the same programs started by path inside their npm package.
@@ -137,4 +138,11 @@ func DetectAll() (bool, string, *Parent) {
 		return true, p.Agent, p
 	}
 	return ok, name, p
+}
+
+// Above returns the process that started pid and the words pid was started
+// with. ok is false when the system doesn't say.
+func Above(pid int) (parent int, argv []string, ok bool) {
+	p, ok := inspect(pid)
+	return p.parent, p.argv, ok
 }

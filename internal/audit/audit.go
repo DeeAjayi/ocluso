@@ -35,7 +35,7 @@ import (
 type Entry struct {
 	Time    time.Time `json:"time"`
 	ID      string    `json:"id,omitempty"`     // links an "access" to its "end"
-	Event   string    `json:"event"`            // access | end | denied | check | copy | add | rotate | edit | remove | setup | teardown
+	Event   string    `json:"event"`            // access | end | denied | check | copy | add | rotate | cancel | edit | remove | setup | teardown
 	Actor   string    `json:"actor"`            // "human" or the agent's name (claude-code, codex, cursor, mcp-client…)
 	Client  string    `json:"client,omitempty"` // what an MCP client calls itself, e.g. "Zed 1.2"
 	Via     string    `json:"via,omitempty"`    // run | shim | mcp | check | cli | gui | hook
@@ -44,6 +44,7 @@ type Entry struct {
 	Cwd     string    `json:"cwd,omitempty"`
 	PID     int       `json:"pid,omitempty"`
 	Parent  string    `json:"parent,omitempty"` // parent process name and pid, e.g. "zsh[123]"
+	Chain   []string  `json:"chain,omitempty"`  // the programs behind it, nearest first: sh, node, npm install, zsh, Terminal
 	// Session is the agent's own id for the conversation it runs in, when it
 	// says so. It tells two sessions of one agent apart; it is never sent on.
 	Session    string `json:"session,omitempty"`

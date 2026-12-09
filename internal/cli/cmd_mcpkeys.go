@@ -18,6 +18,7 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/config"
 	"github.com/DeeAjayi/ocluso/internal/dotenv"
 	"github.com/DeeAjayi/ocluso/internal/keyring"
+	"github.com/DeeAjayi/ocluso/internal/policy"
 	"github.com/DeeAjayi/ocluso/internal/project"
 	"github.com/DeeAjayi/ocluso/internal/rcscan"
 	"github.com/DeeAjayi/ocluso/internal/runner"
@@ -520,11 +521,21 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 			a.audit(audit.Entry{Event: "denied", Via: "mcp-server", Tokens: names, Command: logged, Result: "not an approved MCP server"})
 			return exitErr, errors.New("this is not an MCP server you approved, or its settings changed. Review it yourself with: ocluso mcp-keys approve")
 		}
+		// Whoever started it, an agent uses it, for days: no single yes covers that.
+		for _, n := range names {
+			if pol, _ := policy.Current(); pol.NeedsApproval(n) {
+				why := "an AI agent may use " + n + " only after a person approved it, and an MCP server would keep it" + pol.Ask()
+				a.audit(audit.Entry{Event: "denied", Via: "mcp-server", Tokens: []string{n}, Command: logged, Result: "approval impossible: " + why})
+				return exitErr, errors.New(why + ". Give the server a key of its own")
+			}
+		}
 		for _, n := range names {
 			if t := f.Get(n); t == nil || t.AWSProfile != "" {
 				return exitErr, fmt.Errorf("this MCP server needs the token %s, which is not stored; add it: ocluso add %s", n, n)
 			} else if err := copyRefused(t, ""); err != nil {
 				return exitErr, fmt.Errorf("%w, and MCP servers need the real key. Give the server a key of its own", err)
+			} else if shortLived(f, t) {
+				return exitErr, fmt.Errorf("this MCP server needs the real %s, but commands only get temporary keys made from it. Give the server its own key, or allow it: ocluso edit %s --no-short-lived", n, n)
 			} else if wantsStandIn(t) {
 				return exitErr, fmt.Errorf("this MCP server needs the real %s, but that key is only used through a stand-in here. Give the server its own key, or allow it: ocluso edit %s --no-stand-in", n, n)
 			}

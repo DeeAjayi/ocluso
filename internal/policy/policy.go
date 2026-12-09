@@ -20,6 +20,7 @@ import (
 	"syscall"
 
 	"github.com/DeeAjayi/ocluso/internal/shiplog"
+	"github.com/DeeAjayi/ocluso/internal/standin"
 )
 
 // Policy is the file. Every rule only takes something away.
@@ -36,6 +37,11 @@ type Policy struct {
 	// Key names, with * as wildcard, that AI agents may not use.
 	NoAgents     []string `json:"no_agents,omitempty"`
 	ForbidNoMask bool     `json:"forbid_no_mask,omitempty"`
+	// Key names, with * as wildcard, that AI agents get only after a person
+	// said yes at ApproveAt (docs/APPROVALS.md).
+	Approve      []string `json:"approve,omitempty"`
+	ApproveAt    string   `json:"approve_at,omitempty"`
+	ApproveToken string   `json:"approve_token,omitempty"`
 	// Extra root certificates for the company's gateway.
 	CAFile string `json:"ca_file,omitempty"`
 	// Where activity is sent (https:// or syslog+tls://), how much of it
@@ -119,7 +125,7 @@ func (x *Policy) check() error {
 	if x.Outgoing != "" && x.Outgoing != "redact" && x.Outgoing != "block" {
 		return errors.New(`"outgoing" must be redact or block`)
 	}
-	for _, l := range [][]string{x.RequireStandIn, x.NoAgents} {
+	for _, l := range [][]string{x.RequireStandIn, x.NoAgents, x.Approve} {
 		for _, p := range l {
 			if _, err := path.Match(p, ""); err != nil || p == "" {
 				return errors.New("a name pattern is not valid")
@@ -147,6 +153,17 @@ func (x *Policy) check() error {
 	}
 	if strings.ContainsFunc(x.LogToken, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return errors.New(`"log_token" has a character that is not allowed`)
+	}
+	if x.ApproveAt == "" && (len(x.Approve) > 0 || x.ApproveToken != "") {
+		return errors.New(`"approve" and "approve_token" need "approve_at"`)
+	}
+	if x.ApproveAt != "" {
+		if _, err := standin.ParseBase(x.ApproveAt); err != nil {
+			return errors.New(`"approve_at" must look like https://approve.example.com, without a user name, ? or #`)
+		}
+	}
+	if strings.ContainsFunc(x.ApproveToken, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return errors.New(`"approve_token" has a character that is not allowed`)
 	}
 	if x.CAFile != "" && !filepath.IsAbs(x.CAFile) {
 		return errors.New(`"ca_file" must be a full path`)
@@ -244,6 +261,10 @@ func (x *Policy) NeedsStandIn(name, provider string) bool {
 
 // NotForAgents reports whether AI agents may not use the key.
 func (x *Policy) NotForAgents(name string) bool { return match(x.NoAgents, name) }
+
+// NeedsApproval reports whether AI agents get the key only after a person
+// said yes.
+func (x *Policy) NeedsApproval(name string) bool { return match(x.Approve, name) }
 
 // Allows reports whether stand-ins may send to the https address u.
 func (x *Policy) Allows(u *url.URL) bool {

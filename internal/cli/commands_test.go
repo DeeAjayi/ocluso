@@ -58,6 +58,11 @@ func TestTableMatchesCommands(t *testing.T) {
 		if code := a.Run(append(args, "--zzzz")); code != exitUsage || !strings.Contains(errb.String(), "unknown option --zzzz") {
 			t.Errorf("%s --zzzz: exit %d: %s", c.name, code, errb)
 		}
+		if c.name == "ssh" { // each of its verbs has options of its own
+			for _, l := range sshSpecs {
+				got = append(got, l...)
+			}
+		}
 		have := map[string]bool{}
 		for _, s := range got {
 			have[s.long] = true
@@ -216,5 +221,14 @@ func TestManPage(t *testing.T) {
 		if strings.HasPrefix(l, "'") || strings.HasPrefix(l, ".") && !regexp.MustCompile(`^\.(TH|SH|SS|TP|PP|B|RI|nf|fi)\b`).MatchString(l) {
 			t.Errorf("not text and not a macro: %q", l)
 		}
+	}
+}
+
+// `keep --find` has a column without a heading, which crashed a narrow terminal.
+func TestStackedWithoutHeading(t *testing.T) {
+	a, out, _ := testApp(t)
+	a.stacked([]string{"FILE", "WHAT", "", "ENDS"}, [][]cell{{{"~/.ssh/id", ""}, {"SSH key", ""}, {"any program can read it", yellow}, {"no end date", dim}}}, 60)
+	if want := "~/.ssh/id\n  What: SSH key\n  any program can read it\n  Ends: no end date\n"; out.String() != want {
+		t.Errorf("got %q, want %q", out, want)
 	}
 }

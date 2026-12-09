@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the Touch ID helper for both kinds of Mac.
 # Usage: touchid/build.sh [OUTPUT] [extra swiftc options]
+# SIGN names the certificate to sign with, if any.
 set -eu
 cd "$(dirname "$0")/.."
 OUT=${1:-build/ocluso-touch-id}
@@ -13,6 +14,6 @@ for arch in arm64 x86_64; do
 done
 lipo -create -output "$T/out" "$T/arm64" "$T/x86_64"
 # Hardened runtime: other programs can't load code into it or attach to it.
-codesign --force --sign - --options runtime --identifier dev.ocluso.touch-id "$T/out"
+codesign --force --sign "${SIGN:--}" ${SIGN:+--timestamp} --options runtime --identifier dev.ocluso.touch-id "$T/out"
 mv "$T/out" "$OUT"
 echo "built $OUT"

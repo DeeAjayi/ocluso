@@ -16,7 +16,7 @@ Intune…) can collect it. There is no Ocluso server, and Ocluso sends nothing i
 | `removed_keys` | Keys Ocluso has taken out of such files on this laptop, counted from version 0.6 on. A key that lay in several files counts once, until it is replaced |
 | `places` | Where: shell files, shell history, `.env` files, other project config files (from 0.6: tfvars, `.npmrc`, `.yarnrc.yml`, compose), MCP settings, other programs' sign-in files. One key can count in several |
 | `overdue_keys` | Keys in Ocluso that have expired, were rejected or are past their replacement date |
-| `ai_agents`, `ai_agents_guarded` | AI tools with a guard (Claude Code, Codex, Cursor, Gemini CLI, VS Code with Copilot, Devin): installed, and fully connected to Ocluso |
+| `ai_agents`, `ai_agents_guarded` | `ai_agents`: AI tools that run commands and are installed. `ai_agents_guarded`: those with a guard (Claude Code, Codex, Cursor, Gemini CLI, VS Code with Copilot, Devin, JetBrains Junie) that are fully connected to Ocluso. opencode, Zed, Cline, Amp and goose count in the first number only: they have no guard |
 | `folders_skipped` | Projects in Documents, Desktop, Downloads, Library or on other disks, where macOS would ask the user |
 
 ## What is never in it
@@ -57,8 +57,11 @@ A file that only root can write sets rules the user can't switch off in Ocluso:
 | `allowed_upstreams` | The only addresses stand-ins send to. Include `https://api.anthropic.com` if that is allowed |
 | `outgoing` | Keys found in requests: `redact` or `block` |
 | `no_agents` | Key names AI agents may not use |
+| `approve` | Key names, with `*`, that AI agents get only after a person said yes. From ocluso 0.10; older versions refuse a policy with it, so update first. See [APPROVALS.md](APPROVALS.md) |
+| `approve_at` | The https address of the server that asks that person. Needed with `approve`. For each use it is sent the key's name, the user name, the agent, the program's name, the time and the device's id |
+| `approve_token` | That server's token. Everybody on the laptop can read this file, so it must only allow making requests and reading one by its id |
 | `forbid_no_mask` | No unmasked output |
-| `ca_file` | Extra root certificates for your gateway and log receiver, in a file only root can write |
+| `ca_file` | Extra root certificates for your gateway, log receiver and approval server, in a file only root can write |
 | `log_to` | Send activity there: `https://…` or `syslog+tls://host:6514`. From ocluso 0.5; older versions refuse a policy with it, so update first. See [LOGS.md](LOGS.md) |
 | `log_level` | `names` (time, key name, who, result) or `full` (also the program's name and the folder, not its arguments) |
 | `log_token` | The receiver's token. Everybody on the laptop can read this file, so it must only allow adding lines |

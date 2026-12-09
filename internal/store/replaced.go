@@ -34,6 +34,13 @@ func (f *File) fingerprint(v string) string {
 	return hex.EncodeToString(m.Sum(nil)[:10])
 }
 
+// Fingerprint recognises a value that is kept somewhere else. "" if it is too
+// simple, or if EnsurePrintKey was never called.
+func (f *File) Fingerprint(v string) string { return f.fingerprint(v) }
+
+// EnsurePrintKey makes this machine's key for fingerprints if there is none.
+func (f *File) EnsurePrintKey() { f.ensureKey() }
+
 // Retire remembers that old was t's value until now.
 func (f *File) Retire(t *Token, old string, now time.Time) {
 	f.ensureKey()

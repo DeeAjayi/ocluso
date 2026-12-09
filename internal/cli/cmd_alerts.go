@@ -1,0 +1,110 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/DeeAjayi/ocluso/internal/alerts"
+)
+
+// cmdAlerts shows what was new or refused, and takes the user's answer.
+func (a *App) cmdAlerts(in []string) error {
+	if err := a.refuseAgent("alerts"); err != nil {
+		return err
+	}
+	p, err := parse(in, []spec{{"json", "", kBool}, {"all", "a", kBool}}, false)
+	if err != nil {
+		return err
+	}
+	if len(p.pos) > 0 && p.pos[0] != "ok" {
+		return usagef("usage: ocluso alerts [--all] [--json], or: ocluso alerts ok [ID...]")
+	}
+	s, err := alerts.Load(alertsFile())
+	if err != nil {
+		return errors.New("the alerts can't be read; they start again with the next use of a key")
+	}
+	if s == nil {
+		s = &alerts.State{}
+	}
+	if len(p.pos) > 0 {
+		n := 0
+		if err := alerts.Update(alertsFile(), a.firstAlerts, func(s *alerts.State) bool {
+			for i := range s.Items {
+				if it := &s.Items[i]; it.Open && (len(p.pos) == 1 || contains(p.pos[1:], it.ID)) {
+					it.Open = false
+					n++
+				}
+			}
+			return n > 0
+		}); err != nil {
+			return err
+		}
+		a.printf("%s marked as seen.\n", plural(n, "alert"))
+		return nil
+	}
+	items := []alerts.Item{}
+	for i := len(s.Items) - 1; i >= 0; i-- { // newest first
+		if s.Items[i].Open || p.has("all") {
+			items = append(items, s.Items[i])
+		}
+	}
+	if p.has("json") {
+		return json.NewEncoder(a.Stdout).Encode(map[string]any{"alerts": items})
+	}
+	if len(items) == 0 {
+		a.printf("Nothing new has used your keys, and nothing was refused.\n")
+		return nil
+	}
+	for _, it := range items {
+		a.printf("%s  %s\n", it.At.Local().Format("2 Jan 15:04"), alertLine(it))
+		if it.Kind == "new" && it.Why != "" {
+			a.printf("              Look at this one: %s\n", it.Why)
+		}
+		if it.Command != "" {
+			a.printf("              %s\n", shortenText(printable(it.Command), 100))
+		}
+		if len(it.Chain) > 1 {
+			a.printf("              started by %s\n", strings.Join(it.Chain, " < "))
+		}
+	}
+	a.printf("\nAll fine: ocluso alerts ok   Not you: ocluso hacked\n")
+	return nil
+}
+
+func alertLine(it alerts.Item) string {
+	who := it.From
+	if it.Who != "human" && it.Who != "" {
+		who = agentLabel(it.Who, it.Client)
+	}
+	keys := strings.Join(it.Tokens, ", ")
+	if it.Kind == "refused" {
+		s := who + " was refused " + firstNonEmpty(keys, "something") + ": " + printable(it.Why)
+		if it.Count > 1 {
+			s += ", " + times(it.Count)
+		}
+		return s
+	}
+	return who + " used " + keys + " for the first time"
+}
+
+func agentLabel(who, client string) string {
+	if client != "" {
+		return printable(client)
+	}
+	return printable(who)
+}
+
+// openAlerts counts uses by something new that the user has not answered.
+func openAlerts() (n int) {
+	s, err := alerts.Load(alertsFile())
+	if err != nil || s == nil {
+		return 0
+	}
+	for _, it := range s.Items {
+		if it.Open && it.Kind == "new" {
+			n++
+		}
+	}
+	return n
+}

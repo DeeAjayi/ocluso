@@ -12,6 +12,8 @@ import (
 type Router struct {
 	// Fetched, if set, is told each value read from another secret manager.
 	Fetched func(name, value string)
+	// Allow, if set, is asked before Fetch reads a value, and can refuse.
+	Allow func(name string) error
 	// NewName is where new tokens go (settings), Legacy where tokens with no
 	// recorded store live (the platform keychain).
 	NewName, Legacy string
@@ -124,6 +126,11 @@ func (r *Router) Get(name string) (string, error) {
 
 // Fetch reads a value because a command, or the user, needs it now.
 func (r *Router) Fetch(name string) (string, error) {
+	if r.Allow != nil {
+		if err := r.Allow(name); err != nil {
+			return "", err
+		}
+	}
 	if r.Background {
 		return r.Get(name)
 	}

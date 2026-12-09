@@ -1,0 +1,320 @@
+import SwiftUI
+
+/// Mirrors `ocluso hacked --json`: every key, the most dangerous first.
+struct HackedResponse: Codable {
+    struct Key: Codable, Hashable, Identifiable {
+        var id: String { name }
+        var name: String
+        var provider: String?
+        var risk: String
+        var rank: Int
+        var page: String?
+        var cancel: String? // what revoking it from here does; nil = only by hand
+        var touch_id: Bool?
+        var other_half: String? // an AWS key is two entries
+        var cancelled_at: Date?
+        var rejected: Bool? // it worked before, and its provider surely rejects it now
+        var replaced_at: Date?
+        var renewed_at: Date? // replaced at any time
+        var added_at: Date?
+        var stamp: String? // changes with the value
+        var since: String { renewed_at.map { "Replaced \(Fmt.ago($0))" } ?? added_at.map { "Added \(Fmt.ago($0))" } ?? "" }
+    }
+    var keys: [Key]
+}
+
+/// Mirrors `ocluso hacked --cancel --yes --json`.
+struct CancelResponse: Codable {
+    struct Item: Codable { var name: String; var status: String; var message: String }
+    var results: [Item]
+}
+
+/// The worst day: which keys a thief could still use, and the button that ends it.
+@MainActor final class BreakIn: ObservableObject {
+    static let shared = BreakIn()
+    static let ranges: [(id: String, name: String)] = [("24h", "Today"), ("7d", "7 days"), ("30d", "30 days")]
+
+    enum State: Equatable {
+        case live, locked, byHand, working, dead, replaced
+        case doubt // replaced, but the break-in may have been later than that
+        case trouble(String, works: Bool) // why it isn't dead, and whether it surely still works
+    }
+
+    @Published private(set) var keys: [HackedResponse.Key] = []
+    @Published private(set) var loaded = false
+    @Published private(set) var problem = ""
+    @Published var since = "24h" { didSet { if since != oldValue { asking = false; Task { await load() } } } }
+    @Published var asking = false // the button was pressed once
+    @Published private var working: Set<String> = []
+    @Published private var trouble: [String: (why: String, works: Bool)] = [:]
+    /// Pages that were opened, and keys without a check that the user says are gone.
+    @Published private(set) var visited: Set<String> = []
+    @Published private var said: Set<String> = []
+    private var order: [String] = [] // rows don't jump when a key dies
+
+    var busy: Bool { !working.isEmpty }
+
+    func load() async {
+        let wanted = since
+        let r = await CLI.run(["hacked", "--json", "--since", wanted])
+        guard wanted == since else { return }
+        loaded = true
+        guard let d = r.json(HackedResponse.self) else { problem = r.message; return }
+        problem = ""
+        // One row for an AWS key: the half that is the secret.
+        let rows = d.keys.filter { k in !(k.other_half != nil && k.name.hasPrefix("AWS_ACCESS_KEY_ID")) }
+        for k in rows { if let was = keys.first(where: { $0.name == k.name }), was.stamp != k.stamp { trouble[k.name] = nil; said.remove(k.name); visited.remove(k.name) } } // that was about the old one
+        order += rows.map(\.name).filter { !order.contains($0) }
+        keys = rows.sorted { (order.firstIndex(of: $0.name) ?? 0) < (order.firstIndex(of: $1.name) ?? 0) }
+    }
+
+    /// A new visit: the order and what went wrong last time are forgotten.
+    func start() async {
+        if !busy { order = []; trouble = [:]; asking = false }
+        await load()
+    }
+
+    func state(_ k: HackedResponse.Key) -> State {
+        if working.contains(k.name) { return .working }
+        if k.cancelled_at != nil || said.contains(k.name) { return .dead }
+        if let t = trouble[k.name] { return .trouble(t.why, works: t.works) }
+        // A longer period must not make more keys look safe: only what was replaced in the last day counts as the answer to a break-in.
+        if let d = k.replaced_at { return d > Date().addingTimeInterval(-86400) ? .replaced : .doubt }
+        if k.rejected == true { return .dead }
+        if k.cancel == nil { return .byHand }
+        return k.touch_id == true ? .locked : .live
+    }
+    func token(_ k: HackedResponse.Key) -> Token? { TokenStore.shared.tokens.first { $0.name == k.name } }
+    func all(_ s: State...) -> [HackedResponse.Key] { keys.filter { s.contains(state($0)) } }
+
+    /// Each key on its own, so the board shows them die one by one.
+    func revoke(_ list: [HackedResponse.Key]) async {
+        asking = false
+        working.formUnion(list.map(\.name))
+        await withTaskGroup(of: Void.self) { g in
+            for k in list { g.addTask { await self.revoke(k) } }
+        }
+        await load()
+        await TokenStore.shared.refresh()
+    }
+    private func revoke(_ k: HackedResponse.Key) async {
+        trouble[k.name] = nil
+        // Only the very key on the screen: it may have been replaced in a terminal meanwhile.
+        let r = await TokenStore.shared.perform(["hacked", "--cancel", k.name] + (k.other_half.map { [$0] } ?? []) + (k.stamp.map { ["--stamp", "\(k.name)=\($0)"] } ?? []) + ["--yes", "--json"])
+        let mine = r.json(CancelResponse.self)?.results.first { $0.name == k.name }
+        if let m = mine, m.status == "cancelled" || m.status == "invalid" {
+            if let i = keys.firstIndex(where: { $0.name == k.name }) { keys[i].cancelled_at = Date() }
+        } else {
+            trouble[k.name] = (KeyWords.sentence(mine?.message ?? r.message), mine?.status == "refused")
+        }
+        working.remove(k.name)
+    }
+
+    func visit(_ k: HackedResponse.Key) {
+        guard let p = k.page, let u = URL(string: p), u.scheme == "https" else { return }
+        NSWorkspace.shared.open(u)
+        visited.insert(k.name)
+    }
+    /// After the user revoked it by hand: ask the provider, or take their word.
+    func gone(_ k: HackedResponse.Key) async {
+        guard let t = token(k), KeyWords.hasCheck(t), !t.isElsewhere else { said.insert(k.name); return }
+        working.insert(k.name)
+        let (r, error) = await TokenStore.shared.runCheck(k.name)
+        working.remove(k.name)
+        let first = r?.results.first
+        switch first?.result.status {
+        case "invalid" where first?.dead == true: trouble[k.name] = nil; said.insert(k.name)
+        case "valid": trouble[k.name] = ("\(ProviderStyle.info(k.provider).label) still accepts it", true)
+        default: trouble[k.name] = (first?.result.message.map(KeyWords.sentence) ?? error, false)
+        }
+    }
+}
+
+struct BreakInPage: View {
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var board = BreakIn.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let live = board.all(.live), hand = board.keys.filter { [.byHand, .locked, .doubt].contains(board.state($0)) || isTrouble($0) }
+        let dead = board.all(.dead, .replaced).count, open = board.keys.count - dead
+        GeometryReader { g in
+            let width = min(g.size.width, S(1120)) - 56
+            Scroll {
+                VStack(alignment: .leading, spacing: 18) {
+                    PageTop(title: title(open, dead), text: open == 0 && !board.keys.isEmpty ? "Make new ones on a computer you trust." : "The most dangerous first. Revoking from here is safe, even if this Mac isn't.") {
+                        Segments(options: BreakIn.ranges.map { ($0.id, $0.name) }, selection: $board.since).disabled(board.busy).help("When it may have happened. Keys replaced since then are only revoked one by one")
+                    }
+                    if !board.keys.isEmpty {
+                        GeometryReader { g in
+                            let n = CGFloat(board.keys.count)
+                            HStack(spacing: 0) {
+                                Theme.good.frame(width: g.size.width * CGFloat(dead) / n)
+                                Theme.bad.frame(width: g.size.width * CGFloat(board.keys.count - dead - hand.count) / n)
+                                Theme.warn
+                            }
+                        }
+                        .frame(height: 4).accessibilityHidden(true)
+                    }
+                    if !board.problem.isEmpty { InlineError(text: board.problem) }
+                    if !live.isEmpty || board.busy { main(live, wide: width > S(620)) }
+                    if !board.keys.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(board.keys.enumerated()), id: \.element.id) { i, k in
+                                if i > 0 { Hairline() }
+                                BreakInRow(key: k, state: board.state(k), wide: width > S(640))
+                            }
+                        }
+                        .card()
+                        Text("Also sign out everywhere: GitHub, Google, your cloud. Passwords and browser sessions aren't in Ocluso.").font(.ui(size: 12.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+                    } else if board.loaded, board.problem.isEmpty {
+                        Text("There are no keys in Ocluso yet, so there is nothing to revoke here.").font(.ui(size: 13)).foregroundStyle(Theme.soft)
+                    }
+                }
+                .page()
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: dead)
+            }
+        }
+        .task { await board.start() }
+    }
+
+    private func keep(_ n: Int) -> some View {
+        Button { board.asking = false } label: { Text(n == 1 ? "Keep it" : "Keep them").frame(minWidth: S(84)) }.buttonStyle(MainButton(strong: false))
+    }
+
+    private func isTrouble(_ k: HackedResponse.Key) -> Bool { if case .trouble = board.state(k) { return true }; return false }
+
+    private func title(_ open: Int, _ dead: Int) -> String {
+        if board.keys.isEmpty || dead == 0 { return "Think someone got in?" }
+        return open == 0 ? "No key is left to steal" : "\(open) of \(board.keys.count) keys may still work"
+    }
+
+    /// The one button, and the question it asks before it does anything.
+    private func main(_ live: [HackedResponse.Key], wide: Bool) -> some View {
+        let n = live.count
+        let aws = live.contains { $0.provider == "aws" }
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 20)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+        return layout {
+            HStack(spacing: 20) {
+                Text("\(board.busy ? board.all(.working).count : n)").font(.ui(size: 40, weight: .semibold)).monospacedDigit().tracking(-1.2).foregroundStyle(Theme.ink).frame(minWidth: S(44), alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(board.busy ? "Revoking" : (n == 1 ? "Ocluso can revoke this one right now" : "Ocluso can revoke these right now")).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Text(board.busy ? "Each one is checked with its provider afterwards." : (board.asking ? (aws ? "This can't be undone, except at AWS." : "This can't be undone.") : "Everything that uses \(n == 1 ? "it" : "them") stops.")).font(.ui(size: 13)).foregroundStyle(board.asking ? Theme.bad : Theme.soft)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if wide { Spacer(minLength: 8) }
+            HStack(spacing: 8) {
+                if board.busy { ProgressView().controlSize(.small).accessibilityLabel("Revoking") }
+                else if board.asking {
+                    // "Keep" is where the first button was, so a double click revokes nothing.
+                    if !wide { keep(n) }
+                    Button("Revoke \(n) now") { Task { await board.revoke(live) } }.buttonStyle(DangerButton())
+                    if wide { keep(n) }
+                } else {
+                    Button("Revoke \(Fmt.count(n, "key"))") { board.asking = true }.buttonStyle(MainButton()).disabled(store.loadState == .cliMissing)
+                }
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 20).padding(.vertical, 16).frame(maxWidth: .infinity, alignment: .leading)
+        .card(tint: Theme.bad.opacity(0.55))
+    }
+}
+
+private struct BreakInRow: View {
+    let key: HackedResponse.Key
+    let state: BreakIn.State
+    let wide: Bool
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var board = BreakIn.shared
+    @State private var asking = false
+
+    var body: some View {
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        HStack(spacing: 12) {
+            KeyMark(token: board.token(key), name: key.name, size: 22)
+            layout {
+                Text(key.name).font(.ui(size: 12.5, weight: .medium, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle).help(key.name).frame(width: wide ? S(230) : nil, alignment: .leading)
+                Text(detail).font(.ui(size: 13)).foregroundStyle(Theme.soft).lineLimit(wide ? 2 : 3).fixedSize(horizontal: false, vertical: true).help(detail).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            word.font(.ui(size: 12.5, weight: .medium)).lineLimit(1).frame(width: S(104), alignment: .leading)
+            HStack(spacing: 0) { Spacer(minLength: 0); action }.frame(width: S(100)) // also when there is nothing to do
+        }
+        .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 8).frame(minHeight: S(44))
+        .accessibilityElement(children: .contain)
+        .confirmationDialog("Revoke the new \(key.name) too?", isPresented: $asking) {
+            Button("Revoke", role: .destructive) { Task { await board.revoke([key]) } }
+        } message: { Text("You stored it \(Fmt.ago(key.replaced_at)). Everything that uses it stops." + (key.provider == "aws" ? "" : " This can't be undone.")) }
+    }
+
+    private var detail: String {
+        if case .trouble(let t, _) = state { return t }
+        if state == .doubt { return "Replaced \(Fmt.ago(key.replaced_at)). If someone was in after that, they may have the new one." }
+        return KeyWords.sentence(key.risk) + (key.since.isEmpty ? "" : ". \(key.since)")
+    }
+
+    @ViewBuilder private var word: some View {
+        switch state {
+        case .live: Text(board.token(key)?.last_check?.status == "valid" ? "Still works" : "May still work").foregroundStyle(Theme.bad)
+        case .locked: Text("Touch ID").foregroundStyle(Theme.soft).help("It asks every time, so it was the hardest to steal")
+        case .byHand: Text("By hand").foregroundStyle(Theme.warn).help("Only you can revoke it, where you made it")
+        case .working: Text("Revoking…").foregroundStyle(Theme.soft)
+        case .dead: Label("Dead", systemImage: "checkmark").foregroundStyle(Theme.good)
+        case .replaced: Label("Replaced", systemImage: "checkmark").foregroundStyle(Theme.good).help("A new key was stored \(Fmt.ago(key.replaced_at))")
+        case .doubt: Text("Maybe safe").foregroundStyle(Theme.warn)
+        case .trouble(_, let works): Text(works ? "Still works" : "Not sure").foregroundStyle(works ? Theme.bad : Theme.warn)
+        }
+    }
+
+    @ViewBuilder private var action: some View {
+        switch state {
+        case .locked: Button("Revoke") { Task { await board.revoke([key]) } }.buttonStyle(PillButton()).help("Asks for Touch ID, then revokes this one. This can't be undone").disabled(board.busy)
+        case .replaced where key.cancel != nil: Button("Revoke") { asking = true }.buttonStyle(LinkButton(quiet: true)).disabled(board.busy)
+        case .doubt where key.cancel != nil: Button("Revoke…") { asking = true }.buttonStyle(PillButton()).disabled(board.busy)
+        case .doubt:
+            if key.page != nil { Button { board.visit(key) } label: { Label("Open page", systemImage: "arrow.up.right").labelStyle(TrailingIcon()) }.buttonStyle(PillButton()).help(key.page ?? "") }
+        case .byHand, .trouble:
+            if board.visited.contains(key.name) || key.page == nil {
+                Button("It's gone") { Task { await board.gone(key) } }.buttonStyle(PillButton()).help("Checks with the provider where that is possible").disabled(board.busy)
+            } else {
+                Button { board.visit(key) } label: { Label("Open page", systemImage: "arrow.up.right").labelStyle(TrailingIcon()) }.buttonStyle(PillButton()).help(key.page ?? "")
+            }
+        case .dead: if let t = board.token(key), t.canReplace { Button("Replace") { store.sheet = .rotate(t) }.buttonStyle(LinkButton()) }
+        default: EmptyView()
+        }
+    }
+}
+
+private struct TrailingIcon: LabelStyle {
+    func makeBody(configuration c: Configuration) -> some View { HStack(spacing: 4) { c.title; c.icon.font(.ui(size: 9, weight: .bold)) } }
+}
+
+/// For the second press only: what it does can't be taken back.
+struct DangerButton: ButtonStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.font(.ui(size: 12.5, weight: .semibold)).lineLimit(1).fixedSize().padding(.horizontal, S(11)).frame(minHeight: S(28))
+            .foregroundStyle(Theme.bg).background(Theme.bad, in: Theme.shape).opacity(c.isPressed ? 0.75 : 1).contentShape(Rectangle()).contentShape(.focusEffect, Theme.shape)
+    }
+}
+
+/// A choice between a few short words.
+struct Segments: View {
+    let options: [(id: String, name: String)]
+    @Binding var selection: String
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(options.enumerated()), id: \.element.id) { i, o in
+                let on = o.id == selection
+                if i > 0 { Rectangle().fill(Theme.edge).frame(width: 1) }
+                Button { selection = o.id } label: {
+                    Text(o.name).font(.ui(size: 12.5, weight: .medium)).lineLimit(1).fixedSize().padding(.horizontal, S(11)).frame(minHeight: S(26))
+                        .foregroundStyle(on ? Theme.bg : Theme.soft).background(on ? Theme.ink : .clear).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .fixedSize().clipShape(Theme.shape).overlay(Theme.shape.strokeBorder(Theme.edge).allowsHitTesting(false)).opacity(enabled ? 1 : 0.5)
+    }
+}

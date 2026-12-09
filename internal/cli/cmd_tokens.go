@@ -33,6 +33,7 @@ var metaSpecs = []spec{
 	{"with", "", kMulti}, {"note", "", kString}, {"json", "", kBool},
 	{"command-env", "", kMulti}, {"stand-in", "", kBool}, {"no-stand-in", "", kBool},
 	{"base-url", "", kString}, {"ca-file", "", kString}, {"header", "", kString},
+	{"short-lived", "", kBool}, {"no-short-lived", "", kBool},
 }
 
 // parseCommandEnv parses "gh=GH_TOKEN,glab=GITLAB_TOKEN" items.
@@ -178,6 +179,12 @@ func (a *App) applyMeta(t *store.Token, p *args) error {
 	if t.BaseURL != "" && !t.StandIn {
 		return usagef("a key with a --base-url is only used through a stand-in, so that it goes nowhere else. To drop the address: --base-url ''")
 	}
+	if p.has("short-lived") || p.has("no-short-lived") {
+		if p.has("short-lived") && p.has("no-short-lived") {
+			return usagef("choose --short-lived or --no-short-lived")
+		}
+		t.ShortLived = p.has("short-lived")
+	}
 	if p.has("api-url") {
 		t.APIURL = p.str("api-url")
 	}
@@ -251,8 +258,8 @@ func (a *App) cmdAdd(in []string) error {
 	if err := refuseKeyName(name); err != nil {
 		return err
 	}
-	if p.has("no-touch-id") || p.has("keep-in") && !p.has("touch-id") {
-		return usagef("with add, use --touch-id, or --touch-id --keep-in 1password")
+	if p.has("keep-in") && !p.has("touch-id") {
+		return usagef("with add, --keep-in goes with --touch-id")
 	}
 	if err := a.checkTouchOptions(p); err != nil {
 		return err
@@ -355,6 +362,18 @@ func (a *App) cmdAdd(in []string) error {
 	if prev := f.Get(name); prev != nil && prev.From != "" && storeName == "" {
 		storeName = firstNonEmpty(f.Settings.Backend, keyring.PlatformDefault()) // ocluso can't write where it was
 	}
+	// A person typed a dangerous key and said nothing about who may use it.
+	note, chosen := "", false
+	for _, o := range []string{"touch-id", "no-touch-id", "agents", "no-agents", "stand-in", "no-stand-in", "base-url", "store"} {
+		chosen = chosen || p.has(o)
+	}
+	why := ""
+	if f.Get(name) == nil && !chosen && !a.Agent {
+		why = sensitive(t, value)
+	}
+	if why != "" && a.stdinTTY() {
+		storeName, note = a.protectNew(f, t, value, why)
+	}
 	backendDesc, detected, err := a.storeNewToken(t, value, storeName, !p.has("provider"), "cli")
 	if err != nil {
 		return err
@@ -362,7 +381,9 @@ func (a *App) cmdAdd(in []string) error {
 	if old != "" && old != value {
 		if err := a.update(func(f *store.File) error {
 			if t := f.Get(name); t != nil {
-				f.Retire(t, old, a.Now().UTC())
+				now := a.Now().UTC()
+				f.Retire(t, old, now)
+				t.RotatedAt = &now // a replacement, also for `hacked`
 			}
 			return nil
 		}); err != nil {
@@ -372,7 +393,7 @@ func (a *App) cmdAdd(in []string) error {
 	if isTouch(t) {
 		backendDesc = "this Mac's keychain, behind Touch ID"
 	}
-	a.printf("Stored %s in %s.\n", name, backendDesc)
+	a.printf("Stored %s in %s.\n%s", name, backendDesc, note)
 	if prev := f.Get(name); prev != nil { // --force: other places may have the one before
 		if old == value {
 			late := prev.Old()
@@ -435,6 +456,9 @@ func (a *App) cmdAdd(in []string) error {
 		return err
 	}
 	a.hintSiblings(t)
+	if why != "" && note == "" {
+		a.printf("This key is sensitive (%s), and any program that asks can use it. Protect it: ocluso protect %s\n", why, name)
+	}
 	a.printf("Use it: ocluso run -t %s -- <command>   |   verify: ocluso check %s\n", name, name)
 	return nil
 }
@@ -490,6 +514,9 @@ func (a *App) cmdEdit(in []string) error {
 		if err := a.applyMeta(t, p); err != nil {
 			return err
 		}
+		if o := awsOther(f, t); o != nil && (p.has("short-lived") || p.has("no-short-lived")) {
+			o.ShortLived = t.ShortLived // one key
+		}
 		if p.has("clear-check") {
 			t.Check = nil
 			if t.Provider == "custom" {
@@ -497,6 +524,9 @@ func (a *App) cmdEdit(in []string) error {
 			}
 		}
 		if err := f.Conflict(t); err != nil {
+			return err
+		}
+		if err := checkShort(t); err != nil {
 			return err
 		}
 		if err := checkStandIn(f, t); err != nil {
@@ -705,8 +735,9 @@ func (a *App) checkValue(f *store.File, kr *keyring.Router, t *store.Token, valu
 		if t == nil {
 			return "", nil, noToken(f, n)
 		}
-		if why := a.barred(t); why != "" {
-			return "", nil, fmt.Errorf("%s is %s", n, why)
+		if why := a.unchecked(t); why != "" {
+			later = n + " is " + why
+			return "", nil, errors.New(later)
 		}
 		v, err := kr.Fetch(t.Name)
 		if err == nil && policyNeeds(t, v) {
@@ -736,7 +767,11 @@ func (a *App) recordCheck(t *store.Token, r checks.Result, now time.Time) {
 	if r.Status == "skipped" {
 		return
 	}
-	t.LastCheck = &store.CheckResult{At: now, Status: r.Status, Message: r.Message, Identity: r.Identity, Scopes: r.Scopes, NoExpiry: r.NoExpiry}
+	worked := t.LastCheck.Worked()
+	t.LastCheck = &store.CheckResult{At: now, Status: r.Status, Message: r.Message, Identity: r.Identity, Scopes: r.Scopes, NoExpiry: r.NoExpiry, Accepted: worked && r.Status != "valid", Stopped: worked && r.Dead()}
+	if r.Status == "valid" { // switched on again, at AWS
+		t.CancelledAt = nil
+	}
 	if r.ExpiresAt != nil && t.ExpirySource != "manual" {
 		src := "provider"
 		if t.Provider == "jwt" {
@@ -769,6 +804,9 @@ func (a *App) cmdRemove(in []string) error {
 		return noToken(f, name)
 	}
 	if err := removeKube(f.Get(name)); err != nil {
+		return err
+	}
+	if err := removeLogin(f.Get(name)); err != nil {
 		return err
 	}
 	if p := linkedTo(name); p != "" {
@@ -820,6 +858,7 @@ func (a *App) cmdRemove(in []string) error {
 	}
 	if f.Get(name).KeyFile != nil {
 		os.Remove(boxPath(f.Get(name).KeyFile.Box))
+		a.dropPub(f.Get(name))
 		if old := f.Get(name).KeyFile.Old; old != "" {
 			os.Remove(boxPath(old))
 		}
@@ -845,7 +884,7 @@ func (a *App) views(f *store.File) []tokenView {
 	out := make([]tokenView, 0, len(f.Tokens))
 	for _, t := range f.Tokens {
 		c := *t
-		c.Replaced, c.LastPrint = nil, "" // only for recognising old values, not for output
+		c.Replaced, c.LastPrint, c.LoginUndo = nil, "", nil // only for ocluso itself, not for output
 		t = &c
 		out = append(out, tokenView{Token: t, StoreLabel: storeLabel(firstNonEmpty(t.Store, keyring.PlatformDefault())), Health: health.Evaluate(t, now, f.EffectiveWarnDays(t))})
 	}
@@ -947,6 +986,7 @@ type checkOutput struct {
 	Name   string        `json:"name"`
 	Result checks.Result `json:"result"`
 	Health health.Report `json:"health"`
+	Dead   bool          `json:"dead,omitempty"` // a clear no, not just an "invalid" that may have other reasons
 }
 
 // runChecks tests tokens (all if names is empty), records the results and
@@ -989,12 +1029,20 @@ func (a *App) runChecks(names []string, asJSON, quiet bool) (health.Level, error
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			var r checks.Result
-			if why := a.barred(t); why != "" {
+			if why := a.unchecked(t); why != "" {
 				r = checks.Result{Status: "skipped", Message: why}
 			} else if t.KeyFile != nil {
 				r = checks.Result{Status: "skipped", Message: "a key file; there is no check for it"}
 			} else if t.AWSProfile != "" {
 				r = a.checkAWSProfile(t)
+			} else if v, err := "", error(nil); fresh(t) {
+				if v, err = kr.Fetch(t.Name); err == nil && v != "" {
+					r = checks.Result{Status: "valid", Message: "a new short-lived key was made"}
+				} else if notNow(err) {
+					r = checks.Result{Status: "skipped", Message: kept(t, err)}
+				} else {
+					r = checks.Result{Status: "error", Message: err.Error()}
+				}
 			} else if all && isTouch(t) {
 				r = checks.Result{Status: "skipped", Message: "asks for Touch ID; check it with: ocluso check " + t.Name}
 			} else if v, err := kr.Fetch(t.Name); notNow(err) {
@@ -1009,7 +1057,7 @@ func (a *App) runChecks(names []string, asJSON, quiet bool) (health.Level, error
 					r.Message = "can be read from " + storeLabel(t.Store) + "; " + r.Message
 				}
 			}
-			results[i] = checkOutput{Name: t.Name, Result: r}
+			results[i] = checkOutput{Name: t.Name, Result: r, Dead: r.Dead()}
 		}(i, t)
 	}
 	wg.Wait()

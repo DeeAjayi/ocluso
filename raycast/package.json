@@ -1,0 +1,59 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "ocluso",
+  "title": "Ocluso",
+  "description": "See which of your API keys need attention, check them, and add or replace keys. Values are kept in the keychain by Ocluso.",
+  "icon": "extension-icon.png",
+  "author": "deeajayi",
+  "license": "MIT",
+  "platforms": [
+    "macOS"
+  ],
+  "categories": [
+    "Security",
+    "Developer Tools"
+  ],
+  "commands": [
+    {
+      "name": "keys",
+      "title": "Keys",
+      "subtitle": "Ocluso",
+      "description": "Your keys, with the ones that need attention first. Check them, replace them, or open the page where they are made.",
+      "mode": "view"
+    },
+    {
+      "name": "add-key",
+      "title": "Add a Key",
+      "subtitle": "Ocluso",
+      "description": "Put a new API key into Ocluso. The value you type passes through Raycast.",
+      "mode": "view"
+    },
+    {
+      "name": "replace-key",
+      "title": "Replace a Key",
+      "subtitle": "Ocluso",
+      "description": "Give a key you already have a new value. The value you type passes through Raycast.",
+      "mode": "view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "2.13.1",
+    "@raycast/utils": "2.3.3"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "2.2.0",
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "eslint": "9.39.5",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3"
+  },
+  "scripts": {
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "fix-lint": "ray lint --fix",
+    "lint": "ray lint",
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  }
+}

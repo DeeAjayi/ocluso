@@ -2,3 +2,5 @@ build/
 bin/
 *.test
 .DS_Store
+
+gui/release.env

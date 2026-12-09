@@ -32,7 +32,10 @@ type sshHost struct {
 	addr string
 	mu   sync.Mutex
 	in   map[string]bool
+	home string // runs commands there, and lets in who is in its authorized_keys
 }
+
+func (h *sshHost) keys() string { return filepath.Join(h.home, ".ssh", "authorized_keys") }
 
 func (h *sshHost) allow(pub string) {
 	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pub))
@@ -51,7 +54,8 @@ func newSSHHost(t *testing.T) *sshHost {
 	conf := &ssh.ServerConfig{MaxAuthTries: 20, PublicKeyCallback: func(_ ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.in[string(k.Marshal())] {
+		b, _ := os.ReadFile(h.keys())
+		if h.in[string(k.Marshal())] || h.home != "" && strings.Contains(string(b), strings.Fields(string(ssh.MarshalAuthorizedKey(k)))[1]) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("no")
@@ -82,6 +86,15 @@ func newSSHHost(t *testing.T) *sshHost {
 					}
 					for r := range rs {
 						_ = r.Reply(r.Type == "exec", nil)
+						if r.Type == "exec" && h.home != "" {
+							c := exec.Command("sh", "-c", string(r.Payload[4:]))
+							c.Env, c.Dir = []string{"HOME=" + h.home, "PATH=/usr/bin:/bin"}, h.home
+							b, err := c.CombinedOutput()
+							_, _ = ch.Write(b)
+							_, _ = ch.SendRequest("exit-status", false, []byte{0, 0, 0, map[bool]byte{true: 0, false: 1}[err == nil]})
+							ch.Close()
+							continue
+						}
 						if r.Type == "exec" {
 							fmt.Fprintln(ch, "welcome")
 							_, _ = ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
@@ -188,6 +201,231 @@ func TestSSHKeyIsHeld(t *testing.T) {
 	_, _, code = s.tw("", env, "ssh", "off", "--yes")
 	b, _ = os.ReadFile(conf)
 	must(t, code == 0 && string(b) == before, "after off: %q", b)
+}
+
+// A key that ocluso makes: never a plain file, put on a server next to the old
+// one, tried alone, and only then the old one goes.
+func TestSSHNewKey(t *testing.T) {
+	s, env := sshBox(t)
+	h := newSSHHost(t)
+	h.home = filepath.Join(s.root, "server")
+	os.MkdirAll(filepath.Join(h.home, ".ssh"), 0o700)
+	dir := filepath.Join(s.home, ".ssh")
+	old, other := filepath.Join(dir, "id_rsa"), filepath.Join(dir, "other")
+	oldPub, otherPub := keygen(t, old, "rsa", ""), keygen(t, other, "ed25519", "")
+	os.WriteFile(h.keys(), []byte("# mine\n"+oldPub+"\n"+strings.TrimSpace(otherPub)), 0o600) // no newline at the end
+	ip, port, _ := net.SplitHostPort(h.addr)
+	conf := filepath.Join(dir, "config")
+	was := "Host web\n  HostName " + ip + "\n  User me\n  Port " + port + "\n  IdentityFile " + old + "\n  IdentitiesOnly yes\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n\nHost *\n  ServerAliveInterval 60\n"
+	os.WriteFile(conf, []byte(was), 0o600)
+	do := func(args ...string) string {
+		t.Helper()
+		out, errb, code := s.tw("", env, append([]string{"ssh"}, args...)...)
+		must(t, code == 0, "%v: %s%s", args, out, errb)
+		return out
+	}
+
+	_, errb, code := s.tw("", append(env, "CLAUDECODE=1"), "ssh", "new", "web")
+	must(t, code != 0 && strings.Contains(errb, "AI agents"), "agent: %s", errb)
+	out := do("new", "web", "--json")
+	pub := filepath.Join(dir, "ocluso-web.pub")
+	must(t, strings.Contains(out, "ssh-ed25519 ") && strings.Contains(readAll(t, pub), "ssh-ed25519 "), "new: %s", out)
+	found, _ := exec.Command("grep", "-rlE", "PRIVATE KEY", dir, strings.TrimPrefix(env[0], "OCLUSO_HOME=")).Output()
+	must(t, strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(found), old+"\n", ""), other+"\n", "")) == "", "a private key on disk: %s", found)
+	must(t, strings.Contains(do("new", "web", "--json"), `"web-2"`), "a second one gets its own name")
+
+	// Not there yet, and the old key is no way in.
+	out = do("test", "web", "web", "--json")
+	must(t, strings.Contains(out, `"ok": false`) && strings.Contains(out, "doesn't accept"), "too early: %s", out)
+	do("add", "web", "web", "--batch")
+	do("add", "web", "web", "--batch")
+	list := readAll(t, h.keys())
+	must(t, strings.Count(list, "ocluso-web\n") == 1 && strings.Contains(list, oldPub) && strings.Contains(list, otherPub+"\n") && strings.HasPrefix(list, "# mine\n"), "authorized_keys: %s", list)
+	must(t, strings.Contains(do("test", "web", "web", "--json"), `"ok": true`), "test")
+
+	out = do("use", "web", "web", "--instead-of", old, "--dry-run")
+	must(t, strings.Contains(out, "+   IdentityFile ~/.ssh/ocluso-web\n") && strings.Contains(out, "-   IdentityFile "+old) && strings.HasPrefix(readAll(t, conf), was), "plan: %s", out)
+	do("use", "web", "web", "--instead-of", old, "--yes")
+	got := readAll(t, conf)
+	must(t, strings.HasPrefix(got, strings.Replace(was, old, "~/.ssh/ocluso-web", 1)) && strings.Count(got, ">>> ocluso") == 1, "config: %s", got)
+
+	// Removing the old key leaves the others alone, and never locks anybody out.
+	_, errb, code = s.tw("", env, "ssh", "unadd", "web-2", "web", "--key", old, "--yes")
+	must(t, code != 0 && strings.Contains(readAll(t, h.keys()), oldPub), "unadd with a key the server doesn't know: %s", errb)
+	do("unadd", "web", "web", "--key", old, "--yes")
+	list = readAll(t, h.keys())
+	must(t, !strings.Contains(list, oldPub) && strings.Contains(list, otherPub) && strings.Contains(list, "ocluso-web\n"), "after unadd: %s", list)
+	left, _ := os.ReadDir(filepath.Join(h.home, ".ssh"))
+	must(t, len(left) == 1, "files left on the server: %v", left)
+
+	// A host without a part of its own, and settings before the first part.
+	os.WriteFile(conf, []byte("AddKeysToAgent no\nHost *.other\n  User x\n"), 0o600)
+	do("use", "web", "me@new.example:2222", "--yes")
+	got = readAll(t, conf)
+	must(t, strings.HasPrefix(got, "AddKeysToAgent no\nHost new.example\n  User me\n  Port 2222\n  IdentityFile ~/.ssh/ocluso-web\n\nHost *.other\n"), "new part: %s", got)
+	for _, bad := range []string{"-oProxyCommand=x", "a b", "me@-x", "x;y", ""} {
+		_, _, code = s.tw("", env, "ssh", "test", "web", bad)
+		must(t, code != 0, "accepted %q", bad)
+	}
+
+	// Commits. Git's other settings are shown before they change.
+	git := func(a ...string) string {
+		o, e, code := s.run(s.home, "", s.env(env...), "git", a...)
+		must(t, code == 0, "git %v: %s%s", a, o, e)
+		return o
+	}
+	git("config", "--global", "gpg.format", "openpgp")
+	git("config", "--global", "user.signingkey", "ABCD1234")
+	must(t, strings.Contains(do("sign", "web", "--dry-run"), "- gpg.format = openpgp") && strings.TrimSpace(git("config", "--global", "gpg.format")) == "openpgp", "a preview changed git")
+	do("sign", "web", "--yes")
+	git("init", "-q", "r")
+	git("-C", "r", "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "x")
+	must(t, strings.Contains(git("-C", "r", "cat-file", "commit", "HEAD"), "BEGIN SSH SIGNATURE"), "not signed")
+
+	out, errb, code = s.tw("", env, "rm", "web", "--yes")
+	_, err := os.Stat(pub)
+	must(t, code == 0 && os.IsNotExist(err), "rm leaves the public half: %s%s", out, errb)
+	git("-C", "r", "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "still works")
+	must(t, strings.TrimSpace(git("config", "--global", "gpg.format")) == "openpgp" && strings.TrimSpace(git("config", "--global", "user.signingkey")) == "ABCD1234", "git's settings from before must come back")
+}
+
+// Found by review: each of these locked somebody out, or said so when it hadn't.
+func TestSSHNewKeyLocksNobodyOut(t *testing.T) {
+	s, env := sshBox(t)
+	h := newSSHHost(t)
+	h.home = filepath.Join(s.root, "server")
+	os.MkdirAll(filepath.Join(h.home, ".ssh"), 0o700)
+	dir := filepath.Join(s.home, ".ssh")
+	conf, old := filepath.Join(dir, "config"), filepath.Join(dir, "old")
+	oldPub := keygen(t, old, "ed25519", "")
+	os.WriteFile(h.keys(), []byte(oldPub+"\n"), 0o600)
+	ip, port, _ := net.SplitHostPort(h.addr)
+	way := "  HostName " + ip + "\n  User me\n  Port " + port + "\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n"
+	set := func(text string) { os.WriteFile(conf, []byte(text), 0o600) }
+	cli := func(args ...string) (string, bool) {
+		out, errb, code := s.tw("", env, append([]string{"ssh"}, args...)...)
+		return out + errb, code == 0
+	}
+	in := func(host string) bool {
+		c := filepath.Join(s.root, "config") // ssh takes ~ from the user database
+		os.WriteFile(c, []byte(strings.ReplaceAll(readAll(t, conf), "~/.ssh/", dir+"/")), 0o600)
+		_, _, code := s.run(s.home, "", s.env(env...), "ssh", "-F", c, "-o", "BatchMode=yes", host, "true")
+		return code == 0
+	}
+	set("")
+	out, ok := cli("new", "n")
+	must(t, ok, "new: %s", out)
+
+	// Two hosts in one part: only the one asked for changes.
+	both := "Host db\n  User you\n\nHost web db\n" + way + "  IdentityFile " + old + "\n  IdentitiesOnly yes\n"
+	set(both)
+	out, ok = cli("add", "n", "web", "--batch")
+	must(t, ok, "add: %s", out)
+	out, ok = cli("use", "n", "web", "--instead-of", old, "--yes")
+	list := readAll(t, h.keys())
+	os.WriteFile(h.keys(), []byte(oldPub+"\n"), 0o600) // a db that only knows the old key
+	must(t, ok && in("db") && !in("web"), "db must go on with the old key: %s\n%s", out, readAll(t, conf))
+	os.WriteFile(h.keys(), []byte(list), 0o600)
+	must(t, in("web"), "web: %s", readAll(t, conf))
+
+	// The key as a file again, without ocluso: the same settings work.
+	_, errb, code := s.tw("", env, "keep", "--back", "n", "--yes")
+	must(t, code == 0, "back: %s", errb)
+	out, ok = cli("off", "--yes")
+	os.WriteFile(h.keys(), []byte(strings.ReplaceAll(list, oldPub, "")), 0o600)
+	must(t, ok && in("web"), "after ssh off: %s\n%s", out, readAll(t, conf))
+	os.Remove(filepath.Join(dir, "ocluso-n"))
+	os.WriteFile(h.keys(), []byte(list), 0o600)
+
+	// Settings that would win, or a login the key was not tried for.
+	for text, want := range map[string]string{
+		"Host web\n" + way + "  IdentityAgent /nowhere\n": "IdentityAgent of its own",
+		"IdentityFile " + old + "\nHost web\n" + way:      "tries first",
+	} {
+		set(text)
+		out, ok = cli("use", "n", "web", "--yes")
+		must(t, !ok && strings.Contains(out, want) && strings.HasPrefix(readAll(t, conf), text), "%q: %s", want, out)
+	}
+	set("Host web\n" + way)
+	out, ok = cli("use", "n", "root@web", "--yes")
+	must(t, !ok && strings.Contains(out, "logs in as me"), "another user: %s", out)
+	set("Host *\n  IdentityFile " + old + " # all\n")
+	out, ok = cli("use", "n", "one.example", "--instead-of", old, "--yes")
+	must(t, ok && strings.Contains(out, "still tries") && strings.Contains(readAll(t, conf), "# all"), "Host *: %s", out)
+
+	// A jump host that lets the user in says nothing about the host behind it.
+	os.WriteFile(h.keys(), []byte(oldPub+"\n"), 0o600)
+	set("Host web\n" + way + "  ProxyCommand sh -c 'echo \"Authenticated to jump ([1.2.3.4]:22) using \\\"publickey\\\".\" >&2; exec nc %h %p'\n")
+	out, _ = cli("test", "n", "web", "--json")
+	must(t, strings.Contains(out, `"ok": false`), "the jump host's word was taken: %s", out)
+
+	// Taking the old key off says what is true.
+	set("Host web\n" + way)
+	newLine := list[strings.Index(list, "\n")+1:]
+	os.WriteFile(h.keys(), []byte(newLine), 0o600)
+	out, ok = cli("unadd", "n", "web", "--key", old, "--yes")
+	must(t, !ok && strings.Contains(out, "not in ~/.ssh/authorized_keys"), "absent: %s", out)
+	os.WriteFile(h.keys(), []byte(list), 0o600)
+	os.Chmod(h.keys(), 0o400)
+	out, ok = cli("unadd", "n", "web", "--key", old, "--yes")
+	must(t, !ok && readAll(t, h.keys()) == list, "read-only: %s", out)
+	os.Chmod(h.keys(), 0o600)
+
+	// Many at once.
+	set("")
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := exec.Command(twBin, "ssh", "use", "n", fmt.Sprintf("h%d.example", i), "--yes")
+			c.Env = s.env(env...)
+			_ = c.Run()
+		}()
+	}
+	wg.Wait()
+	must(t, strings.Count(readAll(t, conf), "Host h") == 8, "lost: %s", readAll(t, conf))
+
+	// git settings from an included file win, so nothing may depend on ours.
+	inc, rc := s.put("inc", "[user]\n\tsigningkey = 0xABC\n"), s.put(".gitconfig", "[gpg]\n\tformat = openpgp\n[include]\n\tpath = inc\n")
+	out, ok = cli("sign", "n", "--yes")
+	format, _, _ := s.run(s.home, "", s.env(env...), "git", "config", "--global", "gpg.format")
+	key, _, _ := s.run(s.home, "", s.env(env...), "git", "config", "--global", "--includes", "user.signingkey")
+	must(t, (ok && strings.Contains(key, "ocluso-n.pub")) || (!ok && strings.TrimSpace(format) == "openpgp"), "sign with %s: %s\n%s", inc, out, text(rc))
+
+	_, errb, code = s.tw("", env, "rm", "n", "--yes")
+	must(t, code == 0 && !strings.Contains(readAll(t, conf), "ocluso-n"), "rm leaves a dead line: %s %s", errb, readAll(t, conf))
+}
+
+// The app sorts SSH keys by who uses them, so that old ones can go.
+func TestSSHKeysInUse(t *testing.T) {
+	s, env := sshBox(t)
+	dir := filepath.Join(s.home, ".ssh")
+	for _, n := range []string{"id_ed25519", "work", "old.pem", "codespaces.jetbrains", "signing"} {
+		keygen(t, filepath.Join(dir, n), "ed25519", "")
+	}
+	os.Chmod(filepath.Join(dir, "old.pem"), 0o644)
+	os.WriteFile(filepath.Join(dir, "config"), []byte("Include more\nHost a.example b.example !c.example\n  IdentityFile=~/.ssh/work\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "more"), []byte("host *\n\tidentityfile \"%d/.ssh/work\"\n"), 0o600)
+	os.WriteFile(filepath.Join(s.home, ".gitconfig"), []byte("[user]\n\tsigningkey = ~/.ssh/signing.pub\n"), 0o600)
+	out, errb, code := s.tw("", env, "keep", "--find", dir, "--json")
+	var got struct {
+		Files []struct {
+			Path string
+			Use  struct {
+				Hosts, Named []string
+				Auto, Loose  bool
+				Tool         string
+			}
+		}
+	}
+	must(t, code == 0 && json.Unmarshal([]byte(out), &got) == nil && len(got.Files) == 5, "find: %s %s", out, errb)
+	for _, f := range got.Files {
+		want := map[string]string{"id_ed25519": "[] [] true false ", "work": "[a.example b.example every host] [] false false ", "old.pem": "[] [] false true ",
+			"codespaces.jetbrains": "[] [] false false JetBrains", "signing": "[] [~/.gitconfig] false false "}[filepath.Base(f.Path)]
+		u := f.Use
+		must(t, fmt.Sprint(u.Hosts, " ", u.Named, " ", u.Auto, " ", u.Loose, " ", u.Tool) == want, "%s: %+v", f.Path, u)
+	}
 }
 
 func TestSSHAgentsAndUpstream(t *testing.T) {

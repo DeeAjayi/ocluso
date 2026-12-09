@@ -98,6 +98,27 @@ func TestPlainOclusoSetsEverythingUp(t *testing.T) {
 	must(t, strings.Contains(out, "ocluso help all"), "agents get the usage text: %s", out)
 }
 
+// Nobody has keys lying around on a new computer: the setup ends with the first one.
+func TestPlainOclusoTakesTheFirstKey(t *testing.T) {
+	s := newSandbox(t)
+	gh, own := randomToken("ghp_", 35)+"1", randomToken("zz", 34)+"2"
+	os.WriteFile(filepath.Join(s.fakebin, "gh"), []byte("#!/bin/sh\necho \"gh ${GITHUB_TOKEN:+set}\"\n"), 0o755)
+	out := onTTY(t, s, s.home, nil, [][2]string{{"Go ahead?", "y\n"}, {"input hidden", "\n"}})
+	must(t, strings.Contains(out, "ocluso add NAME") && strings.Contains(out, ". ~/.config/ocluso/shell/init.sh"), "skipped: %s", out)
+	must(t, !strings.Contains(out, "was updated"), "a first use is no update: %s", out)
+	out = onTTY(t, s, s.home, nil, [][2]string{{"input hidden", gh + "\n"}}, "start", "--no-check")
+	must(t, !strings.Contains(out, gh) && strings.Contains(out, "Ocluso calls it GITHUB_TOKEN") && strings.Contains(out, "[REDACTED:GITHUB_TOKEN]"), "first key: %s", strings.ReplaceAll(out, gh, "<value>"))
+	got, _ := s.shell(s.home, "gh")
+	must(t, strings.Contains(got, "gh set"), "gh gets it: %s", got)
+	s.assertNoLeak(gh)
+
+	// A key ocluso doesn't know needs a name, and the key is no name.
+	s = newSandbox(t)
+	out = onTTY(t, s, s.home, nil, [][2]string{{"Go ahead?", "y\n"}, {"input hidden", own + "\n"}, {"What should it be called", "ACME_API_KEY\n"}, {"only `ocluso run`", "\n"}}, "start", "--no-check")
+	must(t, strings.Contains(out, "ocluso run -t ACME_API_KEY"), "own name: %s", strings.ReplaceAll(out, own, "<value>"))
+	s.assertNoLeak(own)
+}
+
 // One broken part must not stop the others, and the home folder's own .env
 // is nobody's project.
 func TestStartPartsStandAlone(t *testing.T) {

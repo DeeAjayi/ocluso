@@ -51,7 +51,7 @@ struct AgentDay: Identifiable {
 
 extension Agents {
     /// The name an agent goes by in the log, for a tool `setup` connects.
-    static func actor(tool id: String) -> String { ["claude": "claude-code", "gemini": "gemini-cli", "claude_desktop": "claude-desktop", "vs-code": "vscode"][id] ?? id }
+    static func actor(tool id: String) -> String { ["claude": "claude-code", "gemini": "gemini-cli", "claude_desktop": "claude-desktop", "vs-code": "vscode", "jetbrains": "junie"][id] ?? id }
 }
 
 extension TokenStore {
@@ -117,8 +117,9 @@ struct HomePage: View {
                     VStack(alignment: .leading, spacing: 24) {
                         VStack(alignment: .leading, spacing: 14) {
                             PageTop(title: headline(needs), text: sub) {
-                                Button { Task { await store.check() } } label: { Label("Check all", systemImage: "arrow.clockwise") }.buttonStyle(MainButton(strong: false))
-                                    .disabled(store.busy || store.tokens.isEmpty || store.loadState == .cliMissing).help("Ask every provider whether your keys still work (⇧⌘K)")
+                                if store.tokens.isEmpty, store.loadState == .loaded { Button("Set up this Mac") { SetupRun.shared.start() }.buttonStyle(MainButton(strong: false)) }
+                                else { Button { Task { await store.check() } } label: { Label("Check all", systemImage: "arrow.clockwise") }.buttonStyle(MainButton(strong: false))
+                                    .disabled(store.busy || store.loadState == .cliMissing).help("Ask every provider whether your keys still work (⇧⌘K)") }
                             }
                             if let done = store.justAnswered { AskDone(done: done).transition(.opacity) }
                             ForEach(asks) { AskCard(need: $0).id($0.item).transition(.opacity) }
@@ -137,10 +138,9 @@ struct HomePage: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Heading(text: "Keys") {
                                     if keys.count > Self.rows { Button { nav.go(.vault) } label: { MoreLabel("All \(keys.count) keys") }.buttonStyle(LinkButton()) }
-                                    else { Text("what needs you first, then last used").font(.ui(size: 12)).foregroundStyle(Theme.faint) }
                                 }
                                 // A key that needs you is marked above, so the arrow keys skip it here.
-                                KeyTable(keys: Array(keys.prefix(Self.rows)), selected: selected, width: width, all: false)
+                                KeyTable(keys: Array(keys.prefix(Self.rows)), selected: selected, width: width, all: false, brief: true)
                             }
                         }
                     }
@@ -156,20 +156,18 @@ struct HomePage: View {
     private func headline(_ needs: [Need]) -> String {
         if store.asks.count > 1 { return "\(store.asks.count) agents are waiting for you" }
         if let a = store.asks.first { return "\(a.who) is waiting for you" }
-        return needs.isEmpty ? "Everything is in order" : (needs.count == 1 ? "1 thing needs you" : "\(needs.count) things need you")
+        return needs.isEmpty ? (store.tokens.isEmpty ? "No keys yet" : "Everything is in order") : (needs.count == 1 ? "1 thing needs you" : "\(needs.count) things need you")
     }
 
-    /// The date, and whether your keys work.
+    /// Whether your keys work. Nothing if nobody knows.
     private var sub: String {
-        let day = Date().formatted(.dateTime.weekday(.wide).day().month(.wide)) + ". "
-        let keys = store.tokens, n = keys.count
+        let keys = store.tokens
         let bad = keys.filter(\.isInvalid).count
         let can = keys.filter { KeyWords.hasCheck($0) || $0.last_check?.status == "valid" }
         let works = can.filter { $0.last_check?.status == "valid" }.count
-        if bad > 0 { return day + (bad == 1 ? "1 key stopped working." : "\(bad) keys stopped working.") }
-        if can.isEmpty { return day + "\(Fmt.count(n, "key")) in Ocluso." }
-        if works == can.count { return day + (n == 1 ? "Your key works." : (can.count == n ? "All \(n) keys work." : (works == 1 ? "The 1 key that can be checked works." : "All \(works) keys that can be checked work."))) }
-        return day + "\(works) of \(Fmt.count(can.count, "key")) confirmed to work."
+        if bad > 0 { return bad == 1 ? "1 key stopped working" : "\(bad) keys stopped working" }
+        if can.isEmpty { return "" }
+        return works == keys.count ? (works == 1 ? "Your key works" : "All \(works) keys work") : "\(works) of \(Fmt.count(keys.count, "key")) confirmed to work"
     }
 }
 
@@ -239,14 +237,14 @@ private struct NeedRow: View {
         HStack(spacing: 12) {
             StateDot(tint: tint)
             layout {
-                title.font(.ui(size: isKey ? 12.5 : 13, weight: isKey ? .medium : .semibold, design: isKey ? .monospaced : .default)).foregroundStyle(Theme.ink).lineLimit(wide ? 1 : 2).truncationMode(.middle).help(name)
-                    .frame(width: wide ? S(210) : nil, alignment: .leading)
-                Text(why).font(.ui(size: 13)).foregroundStyle(Theme.soft).lineLimit(2).help(why)
+                title.font(.ui(size: isKey ? 12.5 : 13, weight: isKey ? .medium : .semibold, design: isKey ? .monospaced : .default)).foregroundStyle(Theme.ink).lineLimit(wide ? 1 : 2).truncationMode(.middle).help(more)
+                    .frame(width: wide && !why.isEmpty ? S(230) : nil, alignment: .leading)
+                if !why.isEmpty { Text(why).font(.ui(size: 13)).foregroundStyle(Theme.soft).lineLimit(1).help(why) }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if case .tip(let t) = need, t.hideable {
-                Button("Not now") { store.hiddenTips.formUnion([t.id] + t.covers) }.buttonStyle(LinkButton(quiet: true)).fixedSize().help("Don't suggest this again")
+                Button { store.hiddenTips.formUnion([t.id] + t.covers) } label: { Image(systemName: "xmark").font(.ui(size: 10, weight: .semibold)) }.buttonStyle(IconButton()).fixedSize().help("Don't suggest this again").accessibilityLabel("Don't suggest this again")
             }
             if let a = action { Button(a.title) { nav.select(need.item); a.run() }.buttonStyle(MainButton(strong: first)).disabled(!a.enabled || store.loadState == .cliMissing) }
         }
@@ -266,6 +264,7 @@ private struct NeedRow: View {
         .accessibilityElement(children: .contain)
     }
 
+    private var more: String { if case .tip(let t) = need { return t.text }; return name }
     private var isKey: Bool { if case .key = need { return true }; return false }
     private var title: Text { Text(name) }
     private var name: String {
@@ -286,11 +285,10 @@ private struct NeedRow: View {
     private var why: String {
         switch need {
         case .ask(let a): return a.reason ?? ""
-        case .tip(let t): return t.id == "plain" ? t.short : t.text
+        case .tip: return "" // its title says enough; the rest is in the tooltip
         case .key(let t):
             var s = KeyWords.short(t)
-            if !t.isInvalid, let e = t.ends, e > Date() { s = (t.endIsReminder ? "Replace it by " : "Runs out ") + e.formatted(.dateTime.weekday(.wide).day().month(.wide)) }
-            if let f = store.folders(of: t.name).first { s += ". Used in \(Outside.name((Folder.short(f.folder) as NSString).lastPathComponent, max: 28))" }
+            if !t.isInvalid, let e = t.ends, e > Date() { s = (t.endIsReminder ? "Replace it by " : "Runs out ") + e.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) }
             return s
         }
     }
@@ -319,18 +317,22 @@ struct KeyTable: View {
     let selected: Nav.Item?
     let width: CGFloat
     var all = true // every row can be chosen with the arrow keys
+    var brief = false // on Home: only whether it works, when it was used and when it ends
+    @EnvironmentObject var store: TokenStore
 
     struct Columns {
-        let goes: Bool, works: Bool, bar: Bool
-        init(_ width: CGFloat) { goes = width > S(760); works = width > S(600); bar = width > S(560) }
+        let goes: Bool, works: Bool, bar: Bool, kept: Bool, brief: Bool
+        /// Where each key is kept is only worth a column when there are several places.
+        init(_ width: CGFloat, places: Int, brief: Bool) { self.brief = brief; kept = !brief && places > 1 && width > S(880); goes = !brief && width > S(760); works = width > S(620); bar = width > S(560) }
     }
 
     var body: some View {
-        let c = Columns(width)
+        let c = Columns(width, places: Set(store.tokens.map(\.storeLabel)).count, brief: brief)
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("Name").frame(maxWidth: .infinity, alignment: .leading)
-                Text(c.works ? "Works" : "").frame(width: c.works ? S(104) : S(16), alignment: .leading)
+                Text(c.works ? "Works" : "").frame(width: c.works ? S(124) : S(16), alignment: .leading)
+                if c.kept { Text("Kept in").frame(width: S(130), alignment: .leading) }
                 if c.goes { Text("Goes to").frame(width: S(120), alignment: .leading) }
                 Text("Last used").frame(width: S(92), alignment: .leading)
                 Text("Runs out").frame(width: c.bar ? S(170) : S(90), alignment: .leading)
@@ -372,7 +374,8 @@ private struct KeyRow: View {
                     Group { if let s = state.symbol { Image(systemName: s).font(.ui(size: 10.5, weight: .semibold)).foregroundStyle(state.tint) } else { StateDot(tint: nil) } }.frame(width: S(12))
                     if columns.works { Text(state.word).foregroundStyle(state.symbol == nil ? Theme.soft : (t.isInvalid ? Theme.bad : Theme.ink)) }
                 }
-                .frame(width: columns.works ? S(104) : S(16), alignment: .leading).help(state.word)
+                .frame(width: columns.works ? S(124) : S(16), alignment: .leading).help(state.word)
+                if columns.kept { Text(t.hasValue ? t.storeLabel : "AWS sign-in").foregroundStyle(Theme.soft).truncationMode(.tail).frame(width: S(130), alignment: .leading).help(t.from ?? t.storeLabel) }
                 if columns.goes { Text(t.key_file?.isSSH == true ? "ssh, git" : (t.commands ?? []).joined(separator: ", ")).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).frame(width: S(120), alignment: .leading) }
                 last(use).frame(width: S(92), alignment: .leading)
                 ends(t).frame(width: columns.bar ? S(170) : S(90), alignment: .leading)
@@ -412,8 +415,10 @@ private struct KeyRow: View {
     private func ends(_ t: Token) -> some View {
         let tint = t.needsAttention ? (t.rank == 0 ? Theme.bad : Theme.warn) : Theme.soft
         return HStack(spacing: 10) {
+            if columns.brief, t.ends == nil { EmptyView() } else {
             if columns.bar { LifeBar(spent: t.lifeSpent, tint: tint).frame(width: S(64)) }
             Text(KeyWords.left(t)).fontWeight(t.needsAttention && t.ends != nil ? .semibold : .regular).foregroundStyle(t.ends == nil ? Theme.faint : tint)
+            }
         }
         .help(t.ends.map { (t.endIsReminder ? "Replace it by " : "Runs out on ") + Fmt.long($0) } ?? "It has no end date")
     }
@@ -449,7 +454,8 @@ struct KeysPage: View {
             ScrollViewReader { proxy in
                 Scroll {
                     VStack(alignment: .leading, spacing: 18) {
-                        PageTop(title: Fmt.count(keys.count, "key"), text: "Kept in \(store.storesInUse). What needs you first, then the key used last.") {
+                        PageTop(title: Fmt.count(keys.count, "key"), text: "Kept in \(store.storesInUse)") {
+                            Button("New SSH Key") { store.sheet = .newSSH(old: nil, name: nil, resume: nil) }.buttonStyle(MainButton(strong: false)).disabled(store.loadState == .cliMissing)
                             Button { Task { await store.check() } } label: { Label("Check all", systemImage: "arrow.clockwise") }.buttonStyle(MainButton(strong: false)).disabled(store.busy || keys.isEmpty || store.loadState == .cliMissing)
                         }
                         KeyTable(keys: keys, selected: nav.selected, width: min(g.size.width, S(1120)) - 56)
@@ -483,7 +489,7 @@ private struct DayLanes: View {
                 Hairline()
                 if days.isEmpty {
                     HStack(spacing: 10) {
-                        Text(store.tools.contains { $0.id != "shell" && $0.status == "connected" } ? "No key was used. Every use by you or an agent shows up here." : "No AI agent is connected yet. Connected, they use your keys without being shown one.").font(.ui(size: 13)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+                        Text(store.tools.contains { $0.id != "shell" && $0.status == "connected" } ? "No key was used" : "No AI agent is connected").font(.ui(size: 13)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         if !store.tools.contains(where: { $0.id != "shell" && $0.status == "connected" }) { Button("Connect") { store.sheet = .agents }.buttonStyle(PillButton()) }
                     }
@@ -496,15 +502,14 @@ private struct DayLanes: View {
         }
     }
 
-    /// Today in four numbers. Each one opens Activity with just those.
+    /// Today in a few numbers. Each one opens Activity with just those.
     private var numbers: some View {
         let uses = store.activity.filter { $0.event == "access" }
-        let agents = uses.filter(\.isAgent).count
+        let agents = uses.filter(\.isAgent).count, stopped = store.activity.filter { $0.event == "denied" }.count
         return HStack(spacing: 14) {
-            number(agents, "by agents", Theme.ink) { nav.clearFilters(); nav.who = "agents"; nav.kind = "access" }
-            number(uses.count - agents, "by you", Theme.ink) { nav.clearFilters(); nav.who = "human"; nav.kind = "access" }
-            number(store.activity.filter { $0.event == "denied" }.count, "stopped", Theme.blocked) { nav.clearFilters(); nav.kind = "denied" }
-            number(store.activity.reduce(0) { $0 + ($1.hidden ?? 0) }, "hidden in output", Theme.ink) { nav.clearFilters(); nav.kind = "access" }
+            if agents > 0 { number(agents, "by agents", Theme.ink) { nav.clearFilters(); nav.who = "agents"; nav.kind = "access" } }
+            if uses.count > agents { number(uses.count - agents, "by you", Theme.ink) { nav.clearFilters(); nav.who = "human"; nav.kind = "access" } }
+            if stopped > 0 { number(stopped, "stopped", Theme.blocked) { nav.clearFilters(); nav.kind = "denied" } }
         }
         .lineLimit(1).fixedSize()
     }

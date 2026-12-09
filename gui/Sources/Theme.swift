@@ -47,9 +47,9 @@ enum Theme {
     static let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
 
     /// Text and the rows it sits in grow together. Set in Settings.
-    static let textSizes: [(id: Int, name: String, scale: CGFloat)] = [(0, "Standard", 1), (1, "Large", 1.15), (2, "Larger", 1.3)]
+    static let textSizes: [(id: Int, name: String, scale: CGFloat)] = [(0, "Standard", 1.1), (1, "Large", 1.22), (2, "Larger", 1.36)]
     nonisolated(unsafe) static var scale: CGFloat = scale(UserDefaults.standard.integer(forKey: "textSize"))
-    static func scale(_ id: Int) -> CGFloat { textSizes.first { $0.id == id }?.scale ?? 1 }
+    static func scale(_ id: Int) -> CGFloat { textSizes.first { $0.id == id }?.scale ?? textSizes[0].scale }
 }
 
 /// A length that grows with the text size.

@@ -494,6 +494,11 @@ func TestArgumentsStayHere(t *testing.T) {
 	if bytes.Contains(b, []byte("secret-value")) || !bytes.Contains(b, []byte(`"actor":"another agent"`)) || !bytes.Contains(b, []byte(`["(not stored)"]`)) {
 		t.Errorf("%s", b)
 	}
+	for in, want := range map[[2]string]string{{"approval", "approved: by Ada"}: "approved", {"approval", "asked"}: "asked", {"denied", "approval declined: by Ada"}: "approval: declined", {"denied", "approval by Ada"}: ""} {
+		if r := From(audit.Entry{Event: in[0], Result: in[1]}, "names", all); r.Result != want {
+			t.Errorf("%v: %q", in, r.Result)
+		}
+	}
 	if r := From(audit.Entry{Event: "denied", Result: "guard: print-token"}, "names", all); r.Result != "guard: print-token" {
 		t.Error(r.Result)
 	}

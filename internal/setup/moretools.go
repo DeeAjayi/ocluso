@@ -19,7 +19,8 @@ import (
 
 // ToolNames is how each component is shown to people.
 var ToolNames = map[string]string{"shell": "Shell", "claude": "Claude Code", "codex": "Codex", "cursor": "Cursor",
-	"claude-desktop": "Claude Desktop", "gemini": "Gemini CLI", "windsurf": "Windsurf", "vscode": "VS Code"}
+	"claude-desktop": "Claude Desktop", "gemini": "Gemini CLI", "windsurf": "Windsurf", "vscode": "VS Code",
+	"opencode": "opencode", "jetbrains": "JetBrains (Junie)", "zed": "Zed", "cline": "Cline", "amp": "Amp", "goose": "goose"}
 
 func isDir(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
 
@@ -46,7 +47,7 @@ func (o Options) moreDetected(id string) bool {
 			}
 		}
 	}
-	return false
+	return o.newDetected(id)
 }
 
 func (o Options) moreTargets(id string) []target {
@@ -92,7 +93,7 @@ func (o Options) moreTargets(id string) []target {
 		}
 		return ts
 	}
-	return nil
+	return o.newTargets(id)
 }
 
 // shortInstructions is for Windsurf, which reads at most 6000 characters of
@@ -121,14 +122,12 @@ func copilotHooks(bin string) string {
 }
 
 // looseKind: the app accepts comments in this file, so setup must too.
-func looseKind(kind string) bool { return kind == "json-mcp-vscode" || kind == "json-gemini" }
-
-// mcpRoot is where a file of this kind lists its servers.
-func mcpRoot(kind string, d *jdoc) string {
-	if kind == "json-mcp-vscode" || kind == "json-mcp-file" && d.at("mcpServers") == nil && d.at("servers") != nil {
-		return "servers"
+func looseKind(kind string) bool {
+	switch kind {
+	case "json-mcp-vscode", "json-gemini", "json-mcp-zed", "json-mcp-opencode", "json-mcp-amp":
+		return true
 	}
-	return "mcpServers"
+	return false
 }
 
 // --- hooks ---------------------------------------------------------------------
@@ -155,6 +154,9 @@ func hooksAdd(d *jdoc, kind, bin string, ck *keySet) error {
 	if kind == "json-devin-hooks" {
 		return d.upsertElem([]string{"hooks", "PreToolUse"}, claudeHookEntry("^exec$", hookCommand(bin, "devin-pre-tool-use")), ourHookEntry("devin-"), ck.add)
 	}
+	if kind == "json-junie-hooks" {
+		return junieHooksAdd(d, bin, ck)
+	}
 	gemini := func(matcher, cmd string) *Obj { // it counts in milliseconds
 		e := claudeHookEntry(matcher, cmd)
 		e.M["hooks"].([]any)[0].(*Obj).Set("timeout", hookSeconds*1000)
@@ -175,6 +177,9 @@ func hooksRemove(d *jdoc, kind string, ck *keySet) bool {
 	events, prefix := []string{"BeforeTool", "AfterTool", "BeforeAgent"}, "gemini-"
 	if kind == "json-devin-hooks" {
 		events, prefix = []string{"PreToolUse"}, "devin-"
+	}
+	if kind == "json-junie-hooks" {
+		events, prefix = []string{"PreToolUse"}, "junie-"
 	}
 	changed := false
 	for _, ev := range events {

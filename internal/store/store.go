@@ -40,7 +40,12 @@ type CheckResult struct {
 	Identity string    `json:"identity,omitempty"` // e.g. GitHub login; never a value
 	Scopes   []string  `json:"scopes,omitempty"`
 	NoExpiry bool      `json:"no_expiry,omitempty"` // the provider says it never expires
+	Accepted bool      `json:"accepted,omitempty"`  // not now, but at an earlier check of the same value
+	Stopped  bool      `json:"stopped,omitempty"`   // accepted before, and its provider surely rejects it now
 }
+
+// Worked reports whether the provider is known to have accepted the key once.
+func (c *CheckResult) Worked() bool { return c != nil && (c.Status == "valid" || c.Accepted) }
 
 // Token is one named credential's metadata. The fields that 0.4 added are kept
 // in a second file (see disk.go).
@@ -66,6 +71,10 @@ type Token struct {
 	Kube            *KubeLogin          `json:"kube,omitempty"`           // a Kubernetes login taken out of kubeconfig
 	KeyFile         *KeyFile            `json:"key_file,omitempty"`       // the value opens a key file (see package keyfile)
 	StandIn         bool                `json:"stand_in,omitempty"`       // commands never get the value, only a stand-in (see package standin)
+	ShortLived      bool                `json:"short_lived,omitempty"`    // an AWS key: commands get a temporary one made from it
+	Login           string              `json:"login,omitempty"`          // the sign-in of another program: gh, npm, aws:PROFILE, docker:HOST or terraform:HOST (see logins.go)
+	LoginUser       string              `json:"login_user,omitempty"`     // with Login: the user name that goes with it
+	LoginUndo       *LoginUndo          `json:"login_undo,omitempty"`     // with Login: how it was taken out of its file
 	AgentDenied     bool                `json:"agent_denied,omitempty"`   // off-limits to every agent not in AgentsAllowed
 	AgentsAllowed   []string            `json:"agents_allowed,omitempty"` // set together with AgentDenied, so an ocluso that predates it refuses too
 	Note            string              `json:"note,omitempty"`
@@ -77,22 +86,40 @@ type Token struct {
 	WarnDays        int                 `json:"warn_days,omitempty"`
 	Check           *CustomCheck        `json:"check,omitempty"`
 	LastCheck       *CheckResult        `json:"last_check,omitempty"`
-	Cleaned         bool                `json:"cleaned,omitempty"`  // its value was taken out of a plain-text file
-	Replaced        []Replaced          `json:"replaced,omitempty"` // fingerprints of values rotated out
-	Copies          []Copy              `json:"copies,omitempty"`   // places outside this machine that have the value too
+	CancelledAt     *time.Time          `json:"cancelled_at,omitempty"` // `ocluso hacked --cancel` had the provider cancel this value
+	Cleaned         bool                `json:"cleaned,omitempty"`      // its value was taken out of a plain-text file
+	Replaced        []Replaced          `json:"replaced,omitempty"`     // fingerprints of values rotated out
+	Copies          []Copy              `json:"copies,omitempty"`       // places outside this machine that have the value too
 
 	rest, restExtra jsonkeep.Rest // fields of a newer ocluso (see disk.go)
 }
 
+// LoginUndo says how to put a login back into the file it was taken out of.
+// The secret itself is not in it; a NUL byte stands where it was.
+type LoginUndo struct {
+	File string     `json:"file"`
+	Sum  string     `json:"sum"` // SHA-256 of the file afterwards: if it fits, nobody touched it since
+	Cuts []LoginCut `json:"cuts"`
+}
+
+// LoginCut puts Old back in place of the Len bytes at At.
+type LoginCut struct {
+	At  int    `json:"at"`
+	Len int    `json:"len"`
+	Old string `json:"old"`
+}
+
 // Copy is a place outside this machine that holds a token's value as well:
-// GitHub's secrets, which ocluso can update, or somewhere the user put it.
+// one that ocluso can update (GitHub, Vercel, ...), or somewhere the user put it.
 type Copy struct {
-	Place  string    `json:"place"`            // "github:OWNER/REPO", or what the user calls it
-	Secret string    `json:"secret,omitempty"` // GitHub: the secret's name there. "" = put there by hand
+	Place  string    `json:"place"`            // "github:OWNER/REPO", "vercel:TEAM/PROJECT"..., or what the user calls it
+	Secret string    `json:"secret,omitempty"` // the secret's name there. "" = put there by hand
 	App    string    `json:"app,omitempty"`    // GitHub: actions (""), dependabot or codespaces
-	Env    string    `json:"env,omitempty"`    // GitHub: a deployment environment
+	Env    string    `json:"env,omitempty"`    // a deployment environment
 	At     time.Time `json:"at"`               // when it was last known to be the current value
-	Seen   string    `json:"seen,omitempty"`   // GitHub's own date of that change
+	Seen   string    `json:"seen,omitempty"`   // GitHub's own date of that change; elsewhere see cli/sites.go and send_kube.go
+	Login  string    `json:"login,omitempty"`  // Vercel and the like: the token that signs in there
+	Server string    `json:"server,omitempty"` // Kubernetes: the cluster's address
 }
 
 // ByHand reports whether only the user can update c.
@@ -100,6 +127,9 @@ func (c Copy) ByHand() bool { return c.Secret == "" }
 
 // Same reports whether c and d are the same place.
 func (c Copy) Same(d Copy) bool {
+	if !c.ByHand() && !strings.HasPrefix(c.Place, "github:") { // capitals matter there
+		return c.Place == d.Place && c.Secret == d.Secret && c.Env == d.Env
+	}
 	return strings.EqualFold(c.Place, d.Place) && c.ByHand() == d.ByHand() && strings.EqualFold(c.Secret, d.Secret) && c.App == d.App && strings.EqualFold(c.Env, d.Env)
 }
 
@@ -163,6 +193,8 @@ type KeyFile struct {
 	Sum    string `json:"sum,omitempty"` // SHA-256 of the file, to recognise it
 	Box    string `json:"box"`           // the encrypted file, in ocluso's folder
 	Old    string `json:"old,omitempty"` // the box of the file this one replaced
+	// GitWas: git's signing settings before this key took over, to put back.
+	GitWas map[string]string `json:"git_was,omitempty"`
 
 	rest jsonkeep.Rest
 }

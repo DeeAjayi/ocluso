@@ -111,6 +111,18 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdKube(rest)
 	case "kube-login":
 		err = a.cmdKubeLogin(rest)
+	case "alerts":
+		err = a.cmdAlerts(rest)
+	case "logins":
+		err = a.cmdLogins(rest)
+	case "git-login":
+		err = a.cmdGitLogin(rest)
+	case "aws-login":
+		err = a.cmdAWSLogin(rest)
+	case "docker-login":
+		err = a.cmdDockerLogin(rest)
+	case "terraform-login":
+		err = a.cmdTerraformLogin(rest)
 	case "aws-profiles":
 		err = a.cmdAWSProfiles(rest)
 	case "sources":
@@ -147,6 +159,10 @@ func (a *App) Run(argv []string) int {
 		err = a.cmdHome()
 	case "hacked":
 		err = a.cmdHacked(rest)
+	case "protect":
+		err = a.cmdProtect(rest)
+	case "broker":
+		err = a.cmdBroker(rest)
 	case "report":
 		err = a.cmdReport(rest)
 	case "start":

@@ -24,6 +24,9 @@ func (a *App) storeNewToken(t *store.Token, value, storeName string, detect bool
 	if err := checkStandIn(&store.File{}, t); err != nil {
 		return "", "", err
 	}
+	if err := checkShort(t); err != nil {
+		return "", "", err
+	}
 	jwtExpiry(t, value)
 	kr, err := a.keyring()
 	if err != nil {
@@ -48,6 +51,9 @@ func (a *App) storeNewToken(t *store.Token, value, storeName string, detect bool
 			f.Note(t, value, a.Now().UTC())
 		} else if t.Store == keyring.OnePasswordName {
 			f.Remember(t, value)
+		}
+		if o := awsOther(f, t); o != nil && (o.ShortLived || t.ShortLived) { // one key
+			o.ShortLived, t.ShortLived = true, true
 		}
 		f.Put(t)
 		f.Unretire(value)
@@ -118,7 +124,7 @@ func (a *App) recordRotation(name, old, value string, expires *time.Time, now ti
 		}
 		t.RotatedAt = &now
 		t.Cleaned = false // the new value has not been in a file yet
-		t.LastCheck = nil
+		t.LastCheck, t.CancelledAt = nil, nil
 		if t.ExpirySource != "manual" {
 			t.ExpiresAt, t.ExpirySource = nil, ""
 		}

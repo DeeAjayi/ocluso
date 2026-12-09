@@ -114,6 +114,7 @@ func (a *App) cmdRun(in []string) (int, error) {
 		return exitErr, err
 	}
 	a.askFor = strings.Join(argv, " ")
+	a.use.program, a.use.via = argv[0], "run"
 	if err := a.kubeGate(f, argv); err != nil {
 		return exitErr, err
 	}
@@ -172,7 +173,7 @@ func (a *App) cmdRun(in []string) (int, error) {
 		if msg := gate.openMsg(); msg != "" {
 			return exitErr, errors.New("not run: " + msg)
 		}
-		names, aliases = implicitTokens(f, proj, argv[0])
+		names, aliases = implicitTokens(f, proj, argv[0], argv[1:])
 		if proj != nil && !proj.AppliesTo(filepath.Base(argv[0])) {
 			// explicit `run` in a project injects everything it declares
 			names = append(names, proj.TokenNames()...)
@@ -217,7 +218,7 @@ func (a *App) cmdRun(in []string) (int, error) {
 	}
 	only := strings.FieldsFunc(strings.Join(p.multi("stand-in"), ","), func(c rune) bool { return c == ',' })
 	for _, n := range only {
-		if !contains(r.names, n) {
+		if !contains(r.used(), n) {
 			return exitErr, fmt.Errorf("--stand-in names %s, which this command does not get; add -t %s", printable(n), printable(n))
 		}
 	}
@@ -241,6 +242,8 @@ func (a *App) cmdRun(in []string) (int, error) {
 		r.env[v] = path
 	}
 	argv = files.argv
+	a.markApproved(f, r)
+	used := r.used()
 	pty := p.str("pty")
 	if pty == "" {
 		pty = "auto"
@@ -252,7 +255,7 @@ func (a *App) cmdRun(in []string) (int, error) {
 	} else if r.standIn {
 		res = "stand-in: " + r.env[standInEnv]
 	}
-	a.audit(audit.Entry{ID: id, Event: "access", Via: "run", Tokens: r.names, Command: strings.Join(argv, " "), Result: res}, r.secrets...)
+	a.audit(audit.Entry{ID: id, Event: "access", Via: "run", Tokens: used, Command: strings.Join(argv, " "), Result: res}, r.secrets...)
 	var hidden atomic.Int64
 	var base []string
 	if p.has("clean-env") {
@@ -264,7 +267,7 @@ func (a *App) cmdRun(in []string) (int, error) {
 	if err == nil {
 		files.explain(a, code)
 	}
-	a.audit(audit.Entry{ID: id, Event: "end", Via: "run", Tokens: r.names, Command: strings.Join(argv, " "),
+	a.audit(audit.Entry{ID: id, Event: "end", Via: "run", Tokens: used, Command: strings.Join(argv, " "),
 		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load()}, r.secrets...)
 	return code, err
 }
@@ -287,7 +290,7 @@ func cleanEnv(environ []string) []string {
 		XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 		SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE CURL_CA_BUNDLE
 		HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
-		OCLUSO_HOME OCLUSO_KEYRING OCLUSO_SERVICE OCLUSO_NO_SYSLOG OCLUSO_TEST_KEYRING_DIR OCLUSO_TEST_IGNORE_PARENTS`) {
+		OCLUSO_HOME OCLUSO_KEYRING OCLUSO_SERVICE OCLUSO_NO_SYSLOG OCLUSO_APPROVE_BY OCLUSO_TEST_KEYRING_DIR OCLUSO_TEST_IGNORE_PARENTS`) {
 		keep[n] = true
 	}
 	for _, m := range agent.Markers {
@@ -316,6 +319,7 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 		return exitUsage, usagef("shim-exec takes a command name, not a path")
 	}
 	a.askFor = strings.Join(in, " ")
+	a.use.program, a.use.via = cmd, "shim"
 	if a.Agent { // first, so that no variable skips it
 		f, err := a.load()
 		if err == nil {
@@ -362,7 +366,10 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 				proj = a.trimProject(proj, f, base)
 			}
 		}
-		names, aliases = implicitTokens(f, proj, cmd)
+		names, aliases = implicitTokens(f, proj, cmd, in[1:])
+		if filepath.Base(cmd) == "gh" {
+			a.noteGHSignIn(f, in[1:])
+		}
 		sel = applyUses(f, ".", filepath.Base(cmd), names, aliases, false, false)
 		names, aliases = sel.names, sel.aliases
 		if msg := gate.openMsg(); msg != "" && gate.proj.AppliesTo(filepath.Base(cmd)) {
@@ -462,6 +469,7 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 			} else {
 				defer done()
 			}
+			a.markApproved(f, r)
 			if r.standIn {
 				res = "stand-in: " + r.env[standInEnv]
 			}
@@ -472,9 +480,9 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 				opts.Env[v] = x
 			}
 			r.keys.running()
-			if len(r.names) > 0 {
+			if len(r.used()) > 0 {
 				opts.Secrets, opts.Mask, opts.RawStdout = r.secrets, true, a.kubeHelper(f, in)
-				injected = r.names
+				injected = r.used()
 			}
 			if l := given(r, env.links); len(l) > 0 {
 				if err := a.dataGate(in, l); err != nil {

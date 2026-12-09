@@ -1,0 +1,130 @@
+import SwiftUI
+
+/// Mirrors `ocluso alerts --json`.
+struct AlertsResponse: Codable {
+    struct Item: Codable, Hashable, Identifiable {
+        var id: String
+        var kind: String // new | refused
+        var at: Date
+        var last: Date
+        var tokens: [String]?
+        var who: String? // "human" or an agent
+        var client: String?
+        var from: String? // "terragrunt", "npm install in ~/shop"
+        var why: String?
+        var chain: [String]?
+        var command: String?
+        var folder: String?
+        var count: Int
+
+        private var isAgent: Bool { !["", "human"].contains(who ?? "") }
+        var name: String {
+            if isAgent { return client.map { Outside.name($0, max: 30) } ?? Outside.name(Agents.label(who ?? ""), max: 30) }
+            let f = from ?? ""
+            return f.isEmpty || f == "the background" ? "A background program" : Outside.name(f, max: 60)
+        }
+        var keys: String {
+            let t = tokens ?? []
+            return t.isEmpty ? "a key" : (t.count > 2 ? "\(t.count) keys" : t.map { Outside.name($0, max: 40) }.joined(separator: " and "))
+        }
+        var serious: Bool { kind == "new" && why?.isEmpty == false }
+        var title: String { kind == "refused" ? "\(name) was stopped" : "\(name) used \(keys) for the first time" }
+        var text: String {
+            if kind == "refused" { return (tokens?.isEmpty == false ? "\(keys): " : "") + Outside.text(why ?? "", max: 120) }
+            if serious { return "Check this: \(Outside.text(why ?? "", max: 120))." }
+            return folder.map { "In \(Outside.name($0, max: 60)). " } ?? ""
+        }
+    }
+    var alerts: [Item]
+}
+
+/// Tells the user when something new uses a key, or is refused one.
+@MainActor final class AlertWatch: ObservableObject {
+    static let shared = AlertWatch()
+    @Published private(set) var items: [AlertsResponse.Item] = []
+    private var stamp: Date?
+    private var timer: Timer?
+
+    /// The user's choice, in Settings.
+    @Published var on = UserDefaults.standard.object(forKey: "alerts") as? Bool ?? true { didSet { UserDefaults.standard.set(on, forKey: "alerts") } }
+    /// Everything up to here was announced. The first start announces nothing old.
+    private var told: Date {
+        get { UserDefaults.standard.object(forKey: "alertsTold") as? Date ?? .distantPast }
+        set { UserDefaults.standard.set(newValue, forKey: "alertsTold") }
+    }
+
+    /// Same lookup as config.Dir() in the CLI.
+    private static var file: String {
+        let env = ProcessInfo.processInfo.environment.filter { !$0.value.isEmpty }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return (env["OCLUSO_HOME"] ?? (env["XDG_CONFIG_HOME"] ?? "\(home)/.config") + "/ocluso") + "/alerts.json"
+    }
+
+    /// The file changes only when there is something to learn or to tell, so looking at its date is enough.
+    func start() {
+        guard timer == nil else { return }
+        if told == .distantPast { told = Date() }
+        let t = Timer(timeInterval: 2, repeats: true) { _ in MainActor.assumeIsolated { AlertWatch.shared.look() } }
+        t.tolerance = 0.5
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+    private func look() {
+        let now = try? FileManager.default.attributesOfItem(atPath: Self.file)[.modificationDate] as? Date
+        guard now != stamp else { return }
+        stamp = now
+        Task { await refresh() }
+    }
+
+    func refresh() async {
+        guard let r = await CLI.run(["alerts", "--json"], timeout: 20).json(AlertsResponse.self) else { return }
+        let fresh = r.alerts.filter { $0.at > told }
+        if let newest = fresh.map(\.at).max() { told = newest }
+        if r.alerts != items { items = r.alerts; TokenStore.shared.objectWillChange.send() }
+        guard on else { return }
+        if fresh.count > 3 { // a burst is one notification, with the worst on top
+            let worst = fresh.first(where: \.serious) ?? fresh[0]
+            Notifier.post(id: "alerts", title: "\(fresh.count) new things happened with your keys", body: worst.title + ". " + worst.text, alert: worst.id)
+        } else {
+            for a in fresh { Notifier.post(id: "alert-\(a.id)", title: a.title, body: a.text, alert: a.id) }
+        }
+    }
+
+    func ok(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        let r = await CLI.run(["alerts", "ok"] + ids)
+        if !r.ok { TokenStore.shared.failed(r.message) }
+        await refresh()
+    }
+
+    /// Home shows what was new until it is answered. What was refused is in Activity.
+    var tips: [Tip] {
+        items.filter { $0.kind == "new" }.prefix(3).map { a in
+            Tip(id: "alert-\(a.id)", symbol: a.serious ? "eye" : "sparkles", title: "New: \(a.name) used \(a.keys)", short: "for the first time",
+                text: "For the first time, \(Fmt.ago(a.at)). \(a.serious ? a.text : "Was that you?")", button: "Review", command: "ocluso alerts", hideable: false) { AlertWatch.shared.review(a.id) }
+        }
+    }
+
+    /// What happened, and the two answers. Closing it answers nothing.
+    func review(_ id: String) {
+        TokenStore.shared.show()
+        guard let a = items.first(where: { $0.id == id }) else { return Nav.shared.go(.activity) } // answered already
+        if a.kind == "refused" { Task { await ok([id]) }; return Nav.shared.go(.activity) }
+        let d = NSAlert()
+        d.messageText = a.title
+        var lines = [a.serious ? a.text : "Was that you?"]
+        if let c = a.command, !c.isEmpty { lines.append("Command: " + Outside.text(c, max: 200)) }
+        if let f = a.folder, !f.isEmpty { lines.append("Folder: " + Outside.name(f, max: 100)) }
+        if let c = a.chain, !c.isEmpty { lines.append("Started by: " + c.map { Outside.name($0, max: 40) }.joined(separator: " \u{2190} ")) }
+        lines.append(a.at.formatted(date: .abbreviated, time: .shortened))
+        d.informativeText = lines.joined(separator: "\n")
+        d.addButton(withTitle: "That's Fine").keyEquivalent = "" // not by a reflex on Return
+        d.addButton(withTitle: "Not Me: Revoke Keys\u{2026}")
+        d.addButton(withTitle: "Decide Later").keyEquivalent = "\u{1b}"
+        let answer: (NSApplication.ModalResponse) -> Void = { r in
+            if r == .alertFirstButtonReturn { Task { await AlertWatch.shared.ok([id]) } }
+            if r == .alertSecondButtonReturn { Nav.shared.go(.breakIn) }
+        }
+        if let w = Nav.mainWindow, w.isVisible, w.attachedSheet == nil { d.beginSheetModal(for: w, completionHandler: answer) } else { answer(d.runModal()) }
+    }
+}

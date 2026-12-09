@@ -149,6 +149,7 @@ func (a *App) cmdImport(in []string) error {
 		}
 		if !p.has("json") {
 			a.printf("Imported %s. The files were not changed and still hold the values in plain text.\n", plural(todo, "token"))
+			a.hintProtect()
 		}
 	}
 	if p.has("json") {

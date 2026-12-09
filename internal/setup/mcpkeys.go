@@ -45,7 +45,7 @@ func (s MCPServer) ID() string { return strings.Join(s.path, "\x00") }
 
 // MCPFiles are the per-user MCP configs of the supported apps.
 func MCPFiles(home string) []string {
-	return []string{
+	out := []string{
 		filepath.Join(home, ".cursor", "mcp.json"),
 		filepath.Join(home, ".claude.json"),
 		filepath.Join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"),
@@ -53,6 +53,23 @@ func MCPFiles(home string) []string {
 		filepath.Join(home, ".codeium", "windsurf", "mcp_config.json"),
 		filepath.Join(home, ".gemini", "settings.json"),
 	}
+	// Only the formats whose entries are command, args and env: opencode (a list
+	// for the command) and goose (YAML) are listed, not moved.
+	out = append(out, filepath.Join(home, ".junie", "mcp", "mcp.json"),
+		filepath.Join(home, ".config", "zed", "settings.json"),
+		filepath.Join(home, ".config", "amp", "settings.json"),
+		filepath.Join(home, ".config", "amp", "settings.jsonc"))
+	return append(out, ClineFiles(home)...)
+}
+
+// ClineFiles are the files Cline keeps its servers in: the command line's, and the
+// VS Code extension's.
+func ClineFiles(home string) []string {
+	out := []string{filepath.Join(home, ".cline", "data", "settings", "cline_mcp_settings.json")}
+	for _, d := range VSCodeDirs(home) {
+		out = append(out, filepath.Join(d, "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"))
+	}
+	return out
 }
 
 var (
@@ -247,7 +264,8 @@ func ScanMCP(file string) ([]MCPServer, error) {
 }
 
 func serverRoots(d *jdoc) [][]string {
-	roots := [][]string{{"mcpServers"}, {"servers"}} // "servers": VS Code's mcp.json, with --file
+	// "servers": VS Code's mcp.json, with --file; the others: Zed's and Amp's settings
+	roots := [][]string{{"mcpServers"}, {"servers"}, {"context_servers"}, {"amp.mcpServers"}}
 	if ps := d.at("projects"); ps != nil && ps.kind == '{' {
 		for _, m := range ps.members { // ~/.claude.json: servers added for one folder
 			roots = append(roots, []string{"projects", m.key, "mcpServers"})

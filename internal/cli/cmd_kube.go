@@ -377,7 +377,19 @@ func (a *App) kubeStatus(p *args) error {
 		names = append(names, c.Context)
 	}
 	if p.has("json") {
-		return json.NewEncoder(a.Stdout).Encode(map[string]any{"users": append([]*kubeUser{}, users...), "protected_contexts": names})
+		contexts, current := []string{}, ""
+		for _, k := range files {
+			if k.view == nil {
+				continue
+			}
+			current = firstNonEmpty(current, k.view.Current)
+			for _, c := range k.view.Contexts {
+				if !contains(contexts, c.Name) {
+					contexts = append(contexts, c.Name)
+				}
+			}
+		}
+		return json.NewEncoder(a.Stdout).Encode(map[string]any{"users": append([]*kubeUser{}, users...), "protected_contexts": names, "contexts": contexts, "current": current})
 	}
 	if len(files) == 0 {
 		a.printf("No kubeconfig file found.\n")

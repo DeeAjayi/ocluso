@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -560,9 +561,12 @@ func TestConvertNeverLosesAKey(t *testing.T) {
 		dirs = append(dirs, d)
 		b.write(filepath.Join(d, ".env"), "API_KEY="+values[d]+"\nPORT=1\n# end\n")
 	}
+	said := map[string][]*bytes.Buffer{}
 	start := func(d string) *exec.Cmd {
 		cmd := exec.Command(twBin, "convert", "--yes")
 		cmd.Dir, cmd.Env = d, b.env()
+		errb := &bytes.Buffer{}
+		cmd.Stderr, said[d] = errb, append(said[d], errb)
 		must(t, cmd.Start() == nil, "start")
 		return cmd
 	}
@@ -586,7 +590,7 @@ func TestConvertNeverLosesAKey(t *testing.T) {
 		c.Wait()
 	}
 	for _, d := range dirs {
-		must(t, whole(d, values[d]), "%s was not converted", d)
+		must(t, whole(d, values[d]), "%s was not converted: %s", d, said[d])
 		b.assertNoLeak(values[d])
 	}
 	// What can't be written safely is left alone, before anything is stored.

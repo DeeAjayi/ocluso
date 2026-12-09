@@ -46,11 +46,16 @@ type extraToken struct {
 	Headers   []string        `json:"headers,omitempty"`
 	Kube      json.RawMessage `json:"kube,omitempty"`
 	KeyFile   json.RawMessage `json:"key_file,omitempty"`
+	// Rules that 0.9 and older don't know: they would hand out the key itself.
+	// Such an entry is incomplete to them, so they refuse it.
+	Rules string `json:"rules,omitempty"`
 }
 
 // vital: without this the entry would be used for something else. Headers and
 // certificates alone don't make a company gateway's key complete.
-func (x *extraToken) vital() bool { return len(x.Kube) > 0 || len(x.KeyFile) > 0 || x.BaseURL != "" }
+func (x *extraToken) vital() bool {
+	return len(x.Kube) > 0 || len(x.KeyFile) > 0 || x.BaseURL != "" || x.Rules != ""
+}
 
 func (x *extraToken) empty() bool {
 	return !x.vital() && x.KeptIn == "" && x.CAFile == "" && len(x.Headers) == 0
@@ -283,6 +288,9 @@ func Save(path string, f *File) error {
 		}
 		if t.KeyFile != nil {
 			e.KeyFile = enc(t.KeyFile, t.KeyFile.rest)
+		}
+		if t.From == "" && t.AWSProfile == "" && (t.Login != "" || t.ShortLived) {
+			e.Rules = "0.10"
 		}
 		c := *t
 		c.KeptIn, c.BaseURL, c.CAFile, c.CASum, c.Headers, c.Kube, c.KeyFile = "", "", "", "", nil, nil, nil

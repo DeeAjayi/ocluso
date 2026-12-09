@@ -90,11 +90,16 @@ enum CLI {
     private static func setPath(_ p: [String]) { lock.lock(); shellPath = p; lock.unlock() }
 
     /// Environment for child processes: drop agent markers (the GUI is a human UI).
+    /// Whether a terminal would find this program.
+    static func finds(_ command: String) -> Bool {
+        (childEnv["PATH"] ?? "").split(separator: ":").contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(command)") }
+    }
+
     static var childEnv: [String: String] {
         var env = ProcessInfo.processInfo.environment
         for k in ["SHLVL", /* this is no shell, so `doctor` leaves out shell checks */ "OCLUSO_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX",
                   "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_CI", "CODEX_THREAD_ID", "CODEX_MANAGED_BY_NPM",
-                  "CURSOR_AGENT", "GEMINI_CLI", "AIDER_MODEL", "OPENCODE", "AMP_AGENT"] {
+                  "CURSOR_AGENT", "GEMINI_CLI", "AIDER_MODEL", "OPENCODE", "AMP_AGENT", "GOOSE_TERMINAL", "AGENT"] {
             env.removeValue(forKey: k)
         }
         if env["SHELL"] == nil { env["SHELL"] = "/bin/zsh" }

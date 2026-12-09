@@ -4,6 +4,7 @@ import ServiceManagement
 struct SettingsView: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var hotKey = HotKey.shared
+    @ObservedObject private var alerts = AlertWatch.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var backend = "keychain"
     @State private var savedBackend = "keychain" // what the CLI last reported
@@ -47,6 +48,10 @@ struct SettingsView: View {
                     Task { if await TokenStore.authenticate("turn off the check before copying") { store.authBeforeCopy = false } }
                 }))
                 Text("1Password asks by itself. \(Seatbelt.text)").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Alerts") {
+                Toggle("Tell me when something new uses a key", isOn: $alerts.on)
+                Text("Also when one is refused. It learns for three days first, and only sees what goes through Ocluso.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Downloads") {
                 Toggle("Watch Downloads for key files", isOn: $store.watchDownloads)

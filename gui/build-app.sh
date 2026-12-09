@@ -1,15 +1,20 @@
 #!/bin/sh
 # Builds Ocluso.app (SwiftUI menu-bar app) into ./build. macOS 14+.
 # Usage: gui/build-app.sh [path/to/ocluso-cli-to-bundle]
+# ARCHS="arm64 x86_64" builds for both kinds of Mac. SIGN names the certificate
+# to sign with; without it the app only opens on the Mac it was built on.
 set -eu
 cd "$(dirname "$0")/.."
 OUT=build/Ocluso.app
 CLI=${1:-build/ocluso}
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
-ARCH=$(uname -m)
-swiftc -O -parse-as-library -target "$ARCH-apple-macos14.0" \
-  -o "$OUT/Contents/MacOS/Ocluso" gui/Sources/*.swift
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+for arch in ${ARCHS:-$(uname -m)}; do
+  swiftc -O -parse-as-library -target "$arch-apple-macos14.0" -o "$T/$arch" gui/Sources/*.swift
+done
+lipo -create -output "$OUT/Contents/MacOS/Ocluso" "$T"/*
 cp gui/AppIcon.icns "$OUT/Contents/Resources/"
 if [ -x "$CLI" ]; then
   cp "$CLI" "$OUT/Contents/Resources/ocluso"
@@ -25,11 +30,19 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Ocluso</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.9.0</string>
+  <key>CFBundleShortVersionString</key><string>0.10.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --deep --sign - "$OUT" >/dev/null 2>&1 || echo "warning: ad-hoc codesign failed" >&2
+if [ -n "${SIGN:-}" ]; then
+  # What is inside first: signing the app seals it. touchid/build.sh signed the helper.
+  [ ! -f "$OUT/Contents/Resources/ocluso" ] ||
+    codesign --force --sign "$SIGN" --timestamp --options runtime --identifier dev.ocluso.cli "$OUT/Contents/Resources/ocluso"
+  codesign --force --sign "$SIGN" --timestamp --options runtime "$OUT"
+  codesign --verify --deep --strict "$OUT"
+else
+  codesign --force --deep --sign - "$OUT" >/dev/null 2>&1 || echo "warning: ad-hoc codesign failed" >&2
+fi
 echo "built $OUT"

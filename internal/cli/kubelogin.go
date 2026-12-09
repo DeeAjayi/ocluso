@@ -182,13 +182,14 @@ func (a *App) cmdKubeLogin(in []string) error {
 		return deny("the context " + printable(x) + " is off-limits to AI agents. Ask the user to run this command")
 	}
 	a.askFor = filepath.Base(client) + " to " + c.Server // for a Touch ID prompt
+	a.use.program, a.use.via = client, "kube"
 	kr, err := a.keyring()
 	if err != nil {
 		return err
 	}
 	v, err := kr.Fetch(t.Name)
 	if err != nil {
-		return fmt.Errorf("cannot read %s: %w", t.Name, err)
+		return firstErr(approvalErr(err), fmt.Errorf("cannot read %s: %w", t.Name, err))
 	}
 	status := map[string]string{"token": v}
 	if t.Kube.Cert != "" {

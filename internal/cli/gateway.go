@@ -461,6 +461,9 @@ func (a *App) cmdPolicy(in []string) error {
 		if pol.LogToken != "" {
 			pol.LogToken = "(set)"
 		}
+		if pol.ApproveToken != "" {
+			pol.ApproveToken = "(set)"
+		}
 		f, err := a.load()
 		if err != nil {
 			return err
@@ -495,6 +498,9 @@ func (a *App) cmdPolicy(in []string) error {
 	rule(pol.Outgoing == "redact", "keys are taken out of requests sent through a stand-in")
 	rule(pol.Outgoing == "block", "requests with a key in them are refused, when sent through a stand-in")
 	rule(len(pol.NoAgents) > 0, "AI agents may not use: %s", join(pol.NoAgents))
+	if len(pol.Approve) > 0 {
+		rule(true, "AI agents may use these only after a person approved it: %s. %s is asked, and told the key's name, your user name, the agent, the program, the time and this device's id", join(pol.Approve), printable(pol.ApproveAt))
+	}
 	rule(pol.ForbidNoMask, "--no-mask is not allowed")
 	rule(pol.CAFile != "", "extra certificates: %s", printable(pol.CAFile))
 	if pol.LogTo != "" {

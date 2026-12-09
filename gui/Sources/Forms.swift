@@ -10,6 +10,7 @@ struct DetectResponse: Codable, Equatable {
     var commands: [String]?
     var taken: String?
     var old: String?
+    var source: String? // a reference to this secret manager, not a key
 }
 
 struct TokenForm: View {
@@ -19,6 +20,7 @@ struct TokenForm: View {
     var embedded = false // on the first-run page, not in a sheet
     var convert: URL? // go back to converting this file afterwards
     var close: (() -> Void)? // in the menu bar panel: goes back to the list
+    var done: ((String) -> Void)? // on the first-run page: what comes after
     @EnvironmentObject var store: TokenStore
     @Environment(\.dismiss) private var dismiss
 
@@ -27,6 +29,7 @@ struct TokenForm: View {
     @State private var value = ""      // add only; never pre-filled
     @State private var more = false // everything but paste and name
     @State private var found: DetectResponse?
+    @State private var foundFor = "" // the text it is about
     @State private var filled = DetectResponse() // what detection put in the fields, so typing is never overwritten
     @FocusState private var pasting: Bool
     @FocusState private var naming: Bool
@@ -61,7 +64,7 @@ struct TokenForm: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            if done == nil { HStack(spacing: 12) {
                 ProviderMark(provider: provider == "auto" ? existing?.provider ?? found?.provider : provider, name: name, size: 36)
                 VStack(alignment: .leading) {
                     Text(isAdd ? "Add a key" : "Edit \(name)").font(close == nil ? .ui(size: 15, weight: .semibold) : .ui(size: 15, weight: .semibold)).lineLimit(1).truncationMode(.middle)
@@ -70,7 +73,7 @@ struct TokenForm: View {
                 }
                 Spacer()
             }
-            .padding([.horizontal, .top], close == nil ? 20 : 16).padding(.bottom, close == nil ? 8 : 0)
+            .padding([.horizontal, .top], close == nil ? 20 : 16).padding(.bottom, close == nil ? 8 : 0) }
 
             if isAdd, !more { quick } else {
             Form {
@@ -157,7 +160,7 @@ struct TokenForm: View {
                 Spacer()
                 if saving { ProgressView().controlSize(.small) }
                 if !embedded { Button("Cancel") { if let close { value = ""; close() } else if let convert { store.sheet = .convert(convert) } else { dismiss() } }.keyboardShortcut(.cancelAction).buttonStyle(MainButton(strong: false)).disabled(saving) }
-                Button(isAdd ? (elsewhere ? "Add" : (close == nil ? "Store in \(targetStore)" : "Store")) : "Save") { Task { await save() } }
+                Button(isAdd ? (elsewhere || isReference && !more ? "Add" : (close == nil ? "Store in \(targetStore)" : "Store")) : "Save") { Task { await save() } }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(MainButton())
                     .disabled(!canSave)
@@ -174,13 +177,13 @@ struct TokenForm: View {
     /// Adding a key is a paste: Ocluso works out the rest.
     private var quick: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SecureField("Key", text: secret, prompt: Text("Paste the key")).focused($pasting).modifier(FieldLook(on: pasting)).accessibilityLabel("Key")
+            SecureField("Key", text: secret, prompt: Text("Paste the key, or a reference like op://Private/GitHub/token")).focused($pasting).modifier(FieldLook(on: pasting)).accessibilityLabel("Key")
             TextField("Name", text: safeName, prompt: Text("Its name, like GITHUB_TOKEN")).focused($naming).modifier(FieldLook(on: naming)).accessibilityLabel("Name")
             Text(hint).font(.ui(size: 12.5)).foregroundStyle(found?.old != nil ? Theme.warn : Theme.soft).frame(maxWidth: .infinity, minHeight: S(34), alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
             if let e = error { InlineError(text: e) }
         }
         .onSubmit { if canSave { Task { await save() } } }
-        .controlSize(.large).padding(.horizontal, close == nil ? 20 : 16).padding(.top, 12)
+        .controlSize(.large).padding(.horizontal, close == nil ? 20 : 16).padding(.top, done == nil ? 12 : 20)
         .task { pasting = true; try? await Task.sleep(for: .milliseconds(350)); pasting = pasting || name == suggestedName } // again, for a sheet that replaces another
     }
 
@@ -218,6 +221,7 @@ struct TokenForm: View {
         guard !trimmed.isEmpty else { return convert.map { "The line in \($0.lastPathComponent) will point at it." } ?? "Ocluso sees what kind of key it is and fills in the rest." }
         if let old = found?.old { return "This is an old \(old) that you already replaced." }
         guard let f = found else { return goes }
+        if let from = f.source { return "It stays in \(from). Ocluso reads it there each time." + goes }
         if let t = f.taken { return "\(f.label ?? "Known") key. You already have \(t), so this one gets its own name." + goes }
         if let l = f.label { return "\(l) key." + (goes.isEmpty ? " Use it with: ocluso run -t \(name) -- COMMAND" : goes) }
         return "Give it the name your programs read it by." + goes
@@ -232,11 +236,16 @@ struct TokenForm: View {
         if !trimmed.isEmpty { d = await CLI.run(["_detect"], stdin: trimmed, timeout: 10).json() }
         guard !Task.isCancelled else { return }
         found = d
+        foundFor = trimmed
         let list = (d?.commands ?? []).joined(separator: ", ")
         if suggestedName.isEmpty, name.isEmpty || name == filled.name { name = d?.name ?? ""; filled.name = d?.name }
         if commands.isEmpty || commands == filled.commands?.first { commands = list; filled.commands = [list] }
     }
 
+    private var isReference: Bool {
+        guard found?.source != nil, foundFor == trimmed else { return false }
+        return trimmed.hasPrefix("https://start.1password.com/open/i") || store.sources.contains { trimmed.hasPrefix($0.id + "://") }
+    }
     private var targetStore: String { Token.storeLabel(storeChoice == "default" ? store.defaultStore : storeChoice) }
     private var canSave: Bool { !(saving || name.isEmpty || isAdd && KeyShape.matches(name) || (isAdd && !elsewhere && trimmed.isEmpty) || (elsewhere && refText.isEmpty) || (agentAccess == "some" && chosenAgents.isEmpty)) }
     private var refText: String { reference.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -286,7 +295,10 @@ struct TokenForm: View {
         // Before any process starts: arguments are visible to other programs.
         if keyAsName { error = "That looks like a key, not a name. Put the key itself in the Value field."; return }
         saving = true
-        defer { saving = false }
+        if done != nil { SetupRun.shared.adding = true }
+        defer { saving = false; if done != nil { SetupRun.shared.adding = false } }
+        // Pasted where a key goes. Arguments are visible to other programs, so the text itself must say it is a reference.
+        let ref = isAdd && !more && isReference
         // Accept commas, spaces or both between items.
         let clean = { (s: String) in s.split { $0 == "," || $0.isWhitespace }.joined(separator: ",") }
         var args = [isAdd ? "add" : "edit", name.trimmingCharacters(in: .whitespaces)]
@@ -305,16 +317,21 @@ struct TokenForm: View {
         if !checkURL.isEmpty || !isAdd { args += ["--check-url", checkURL] }
         if !apiURL.isEmpty || !isAdd { args += ["--api-url", apiURL] }
         if !note.isEmpty || !isAdd { args += ["--note", note] }
-        if isAdd && !elsewhere && storeChoice != "default" { args += ["--store", storeChoice] }
+        if isAdd && !elsewhere && !ref && storeChoice != "default" { args += ["--store", storeChoice] }
+        if ref { args += ["--from", trimmed] }
         if elsewhere || (existing?.isElsewhere == true && !refText.isEmpty && refText != existing?.from) { args += ["--from", refText] }
-        if isAdd && !elsewhere { args.append("--stdin") }
-        let r = await store.perform(args, stdin: isAdd && !elsewhere ? trimmed : nil)
+        if isAdd && !elsewhere && !ref { args.append("--stdin") }
+        let r = await store.perform(args, stdin: isAdd && !elsewhere && !ref ? trimmed : nil)
         guard r.ok else { error = r.message; return } // keep the pasted value for another try
         value = ""
         pasted.clear()
         if let convert { store.addedFor[convert.path, default: []].insert(args[1]) }
         store.succeeded(isAdd ? "Added \(args[1])" : "Saved \(args[1])")
         if let convert { store.sheet = .convert(convert); return }
+        if let done { // the next page says the rest
+            _ = await store.runCheck(args[1])
+            return done(args[1])
+        }
         if let close { close() } else { dismiss() }
         guard isAdd else { return }
         if close == nil { Nav.shared.open(.key(args[1])) }

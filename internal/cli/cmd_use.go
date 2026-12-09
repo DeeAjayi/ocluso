@@ -260,7 +260,7 @@ func applyUses(f *store.File, dir, cmd string, names []string, aliases map[strin
 // user chose for this folder is missing.
 func (s selection) enforce(r *resolved) error {
 	for _, n := range s.must {
-		if r == nil || !contains(r.names, n) {
+		if r == nil || !contains(r.used(), n) {
 			return fmt.Errorf("not run: this folder uses the token %s, which can't be used here (see `ocluso use`)", n)
 		}
 	}

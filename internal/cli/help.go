@@ -193,7 +193,12 @@ func sentence(s string) string {
 	return upperFirst(s)
 }
 
-func upperFirst(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
 
 // helpWidth is the line length for running text.
 func (a *App) helpWidth() int {
@@ -503,6 +508,21 @@ func pad(s string, n int) string {
 
 type cell struct{ text, style string }
 
+// stacked prints each row as a few lines, w wide. A column without a heading
+// has no label.
+func (a *App) stacked(head []string, rows [][]cell, w int) {
+	for _, r := range rows {
+		a.printf("%s\n", a.paint(a.Stdout, bold, r[0].text))
+		for i := 1; i < len(head); i++ {
+			label := "  "
+			if head[i] != "" {
+				label += upperFirst(strings.ToLower(head[i])) + ": "
+			}
+			a.printf("%s%s\n", label, a.paint(a.Stdout, r[i].style, wrap(r[i].text, 4, w-len(label)+4)))
+		}
+	}
+}
+
 // table prints rows in columns. In a terminal that is too narrow for them,
 // each row becomes a few labelled lines, which also read well aloud.
 func (a *App) table(head []string, rows [][]cell) {
@@ -518,13 +538,7 @@ func (a *App) table(head []string, rows [][]cell) {
 		total += w + 2
 	}
 	if w := a.width(); w > 0 && total-2 > w {
-		for _, r := range rows {
-			a.printf("%s\n", a.paint(a.Stdout, bold, r[0].text))
-			for i := 1; i < len(head); i++ {
-				label := "  " + upperFirst(strings.ToLower(head[i])) + ": "
-				a.printf("%s%s\n", label, a.paint(a.Stdout, r[i].style, wrap(r[i].text, 4, w-len(label)+4)))
-			}
-		}
+		a.stacked(head, rows, w)
 		return
 	}
 	line := func(cells []cell) {

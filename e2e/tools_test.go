@@ -35,7 +35,7 @@ func (s *sandbox) hook(file string, path []any, input string) (map[string]any, s
 func TestEveryToolIsGuarded(t *testing.T) {
 	s := newSandbox(t)
 	s.tw(randomToken("ghp_", 36), nil, "add", "GITHUB_TOKEN", "--for", "gh")
-	for _, d := range []string{".copilot", ".config/devin", ".config/Code/User", ".cursor"} {
+	for _, d := range []string{".copilot", ".config/devin", ".config/Code/User", ".cursor", ".junie"} {
 		os.MkdirAll(filepath.Join(s.home, d), 0o755)
 	}
 	s.write(".gemini/settings.json", "{}")
@@ -47,6 +47,8 @@ func TestEveryToolIsGuarded(t *testing.T) {
 		must(t, (m["decision"] == "deny") == deny && m != nil, "gemini %s: %s", command, out)
 		m, out = s.hook(".config/devin/config.json", []any{"hooks", "PreToolUse", 0, "hooks", 0, "command"}, `{"tool_name":"exec","tool_input":{"command":`+cmd(command)+`}}`)
 		must(t, (m["decision"] == "block") == deny, "devin %s: %s", command, out)
+		m, out = s.hook(".junie/config.json", []any{"hooks", "PreToolUse", 0, "hooks", 0, "command"}, `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":`+cmd(command)+`}}`)
+		must(t, (m["decision"] == "block") == deny && (deny == (m != nil)), "junie %s: %s", command, out)
 		for _, in := range []string{`{"toolName":"bash","toolArgs":` + cmd(`{"command":`+cmd(command)+`}`) + `}`, `{"toolName":"bash","toolArgs":{"command":` + cmd(command) + `}}`,
 			`{"tool_name":"run_in_terminal","tool_input":{"command":` + cmd(command) + `}}`} {
 			m, out = s.hook(".copilot/hooks/ocluso.json", []any{"hooks", "preToolUse", 0, "bash"}, in)
@@ -65,8 +67,8 @@ func TestMCPAdd(t *testing.T) {
 	s := newSandbox(t)
 	out, _, code := s.tw("", nil, "mcp", "add")
 	must(t, code == 0 && strings.Contains(out, "ocluso mcp add --file") && strings.Contains(out, `"ocluso": {"command": `), "how: %s", out)
-	out, _, code = s.tw("", nil, "mcp", "add", "zed")
-	must(t, code == 0 && strings.Contains(out, "doesn't know zed"), "unknown: %s", out)
+	out, _, code = s.tw("", nil, "mcp", "add", "notepad")
+	must(t, code == 0 && strings.Contains(out, "doesn't know notepad"), "unknown: %s", out)
 	_, errb, code := s.tw("", nil, "mcp", "add", "claude-desktop", "--yes")
 	must(t, code != 0 && strings.Contains(errb, "Open it once"), "absent: %s", errb)
 	os.MkdirAll(filepath.Join(s.home, ".config/Claude"), 0o755)
@@ -312,5 +314,43 @@ func TestSetupOnARealComputer(t *testing.T) {
 	for _, p := range []string{".gemini/GEMINI.md", ".claude/CLAUDE.md", ".codeium/windsurf/memories"} {
 		_, err := os.Stat(filepath.Join(s.home, p))
 		must(t, os.IsNotExist(err), "%s was left behind", p)
+	}
+}
+
+// opencode, JetBrains (Junie), Zed, Cline, Amp and goose: set up through the
+// command, a second run, status, and the way back.
+func TestNewerToolsSetupAndTeardown(t *testing.T) {
+	s := newSandbox(t)
+	_, errb, code := s.tw("", nil, "setup", "--only", "zed", "--yes")
+	must(t, code == 0, "no folder: %s", errb)
+	_, err := os.Stat(filepath.Join(s.home, ".config/zed"))
+	must(t, err != nil, "Zed's folder was made")
+
+	files := map[string]string{
+		".config/zed/settings.json":                    "// mine\n{\"theme\": \"x\"}\n",
+		".config/opencode/opencode.jsonc":              "{\n  // mine\n  \"model\": \"a/b\"\n}\n",
+		".junie/config.json":                           "{\"hooks\": {}}\n",
+		".config/amp/settings.json":                    "{\"amp.updates.mode\": \"warn\"}\n",
+		".config/goose/config.yaml":                    "# mine\nGOOSE_MODE: auto\n",
+		".cline/data/settings/cline_mcp_settings.json": "{\"mcpServers\": {}}",
+	}
+	for p, c := range files {
+		s.write(p, c)
+	}
+	_, errb, code = s.tw("", nil, "setup", "--yes")
+	must(t, code == 0, "setup: %s", errb)
+	tools, _, _ := s.integrations()
+	for _, id := range []string{"opencode", "jetbrains", "zed", "cline", "amp", "goose"} {
+		must(t, tools[id] == "connected", "%s: %s", id, tools[id])
+	}
+	out, _, _ := s.tw("", nil, "setup", "--yes")
+	must(t, strings.Contains(out, "Nothing to change"), "second run: %s", out)
+	b, _ := os.ReadFile(filepath.Join(s.home, ".junie/config.json"))
+	must(t, strings.Contains(string(b), "junie-pre-tool-use"), "junie guard: %s", b)
+	_, errb, code = s.tw("", nil, "teardown", "--yes")
+	must(t, code == 0, "teardown: %s", errb)
+	for p, c := range files {
+		b, _ := os.ReadFile(filepath.Join(s.home, p))
+		must(t, string(b) == c, "%s not restored: %q", p, b)
 	}
 }

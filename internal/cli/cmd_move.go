@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -72,9 +73,20 @@ func (a *App) cmdMove(in []string) error {
 // portable is what of t means the same on another computer.
 func portable(t *store.Token) *store.Token {
 	return &store.Token{Name: t.Name, Env: t.Env, CommandEnv: t.CommandEnv, Provider: t.Provider, APIURL: t.APIURL, Commands: t.Commands,
-		Store: t.Store, AWSProfile: t.AWSProfile, From: t.From, KeptIn: t.KeptIn, BaseURL: t.BaseURL, Headers: t.Headers, StandIn: t.StandIn,
+		Store: t.Store, AWSProfile: t.AWSProfile, From: t.From, KeptIn: t.KeptIn, BaseURL: t.BaseURL, Headers: t.Headers, StandIn: t.StandIn, ShortLived: t.ShortLived,
 		AgentDenied: t.AgentDenied, AgentsAllowed: t.AgentsAllowed, Note: t.Note, CreatedAt: t.CreatedAt, RotatedAt: t.RotatedAt,
-		ExpiresAt: t.ExpiresAt, ExpirySource: t.ExpirySource, RotateEveryDays: t.RotateEveryDays, WarnDays: t.WarnDays, Copies: t.Copies}
+		ExpiresAt: t.ExpiresAt, ExpirySource: t.ExpirySource, RotateEveryDays: t.RotateEveryDays, WarnDays: t.WarnDays, Copies: portableCopies(t.Copies)}
+}
+
+// portableCopies leaves out the fingerprints that only this computer can make.
+func portableCopies(l []store.Copy) []store.Copy {
+	l = slices.Clone(l)
+	for i, c := range l {
+		if s := siteOf(c.Place); s != nil && s.id == "gitlab" {
+			l[i].Seen = ""
+		}
+	}
+	return l
 }
 
 func validAPI(s string) bool {
@@ -106,6 +118,9 @@ func (a *App) moveSave(path string) error {
 		switch {
 		case t.Kube != nil:
 			m.Kube = append(m.Kube, t.Name)
+			continue
+		case t.Login != "":
+			a.printf("%s is a login of another program and is not in the list. Sign in there again on the new computer.\n", t.Name)
 			continue
 		case t.KeyFile != nil:
 			a.printf("%s is a key file and is not in the list. To take it along yourself: ocluso keep --back %s\n", t.Name, t.Name)
@@ -278,7 +293,11 @@ func checkMoved(t *store.Token, now time.Time) error {
 	}
 	for _, c := range t.Copies {
 		ok := c.Place != "" && len(c.Place) <= 200 && printable(c.String()) == c.String() && !looksLikeKey(c.Place)
-		if !c.ByHand() {
+		if !c.ByHand() && isK8s(c.Place) {
+			ok = len(c.Place) <= 400 && printable(c.String()) == c.String() && !looksLikeKey(c.Place) && goodK8sCopy(c)
+		} else if !c.ByHand() && siteOf(c.Place) != nil {
+			ok = ok && siteCopyOK(c)
+		} else if !c.ByHand() {
 			g, err := parseGitHub(c.Place)
 			ok = ok && err == nil && g.repo != "" && ghSecretRe.MatchString(c.Secret) && contains([]string{"", "dependabot", "codespaces"}, c.App)
 		}

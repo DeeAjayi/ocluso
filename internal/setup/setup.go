@@ -31,7 +31,7 @@ import (
 )
 
 // Components that can be set up.
-var Components = []string{"shell", "claude", "codex", "cursor", "claude-desktop", "gemini", "windsurf", "vscode"}
+var Components = []string{"shell", "claude", "codex", "cursor", "claude-desktop", "gemini", "windsurf", "vscode", "opencode", "jetbrains", "zed", "cline", "amp", "goose"}
 
 // Options for planning.
 type Options struct {
@@ -151,8 +151,10 @@ func (t target) what() string {
 		return "guard and session-start hooks"
 	case "json-gemini":
 		return "MCP server entry and guard hook"
-	case "json-cursor-hooks", "json-devin-hooks":
+	case "json-cursor-hooks", "json-devin-hooks", "json-junie-hooks":
 		return "guard hook"
+	case "yaml-goose":
+		return "MCP server entry"
 	}
 	if strings.HasPrefix(t.kind, "json-mcp") {
 		return "MCP server entry"
@@ -422,6 +424,15 @@ func (o Options) applyTarget(t target, before string, existed bool, rec *FileRec
 		}
 		return after, "", nil
 	}
+	if t.kind == "yaml-goose" { // whole lines, the rest of the file is untouched
+		ck := newKeySet(rec.CreatedKeys)
+		after, note, err := gooseAdd(before, o.Bin, ck)
+		if err != nil {
+			return "", "", err
+		}
+		rec.CreatedKeys = ck.list()
+		return after, note, nil
+	}
 	// JSON kinds: byte-exact splicing, the rest of the file is untouched.
 	parse := newJdoc
 	if looseKind(t.kind) {
@@ -442,7 +453,7 @@ func (o Options) applyTarget(t target, before string, existed bool, rec *FileRec
 		}
 	case "json-cursor-hooks":
 		err = cursorHooksAdd(d, o.Bin, ck)
-	case "json-devin-hooks":
+	case "json-devin-hooks", "json-junie-hooks":
 		err = hooksAdd(d, t.kind, o.Bin, ck)
 	case "json-gemini":
 		if note, err = mcpAdd(d, t.kind, o.Bin, t.mcpEnv, ck); err == nil {
@@ -450,6 +461,9 @@ func (o Options) applyTarget(t target, before string, existed bool, rec *FileRec
 		}
 	default:
 		note, err = mcpAdd(d, t.kind, o.Bin, t.mcpEnv, ck)
+		if err == nil && note == "" && t.kind == "json-mcp-junie" && d.src != before {
+			note = JetBrainsPaste(o.Bin)
+		}
 	}
 	if err != nil {
 		return "", "", err
@@ -577,6 +591,20 @@ func (o Options) revertTarget(t target, rec *FileRecord, before string) (after s
 		}
 		return out, false, "modify", nil
 	}
+	if t.kind == "yaml-goose" {
+		var ck *keySet
+		if rec != nil {
+			ck = newKeySet(rec.CreatedKeys)
+		}
+		out, found := gooseRemove(before, ck)
+		if !found {
+			return before, false, "", nil
+		}
+		if created && strings.TrimSpace(out) == "" {
+			return "", true, "delete", nil
+		}
+		return out, false, "modify", nil
+	}
 	parse := newJdoc
 	if looseKind(t.kind) {
 		parse = newLooseJdoc
@@ -597,7 +625,7 @@ func (o Options) revertTarget(t target, rec *FileRecord, before string) (after s
 		changed = codexHooksRemove(d, ck)
 	case "json-cursor-hooks":
 		changed = cursorHooksRemove(d, ck)
-	case "json-devin-hooks":
+	case "json-devin-hooks", "json-junie-hooks":
 		changed = hooksRemove(d, t.kind, ck)
 	case "json-gemini":
 		changed = hooksRemove(d, t.kind, ck)
@@ -641,7 +669,7 @@ func Apply(o Options, changes []Change, isSetup bool) error {
 				// Back up the pre-ocluso content (only if it has none of our changes).
 				if !strings.Contains(c.before, "ocluso >>>") && !strings.Contains(c.before, " hook claude-") &&
 					!strings.Contains(c.before, " hook codex-") && !strings.Contains(c.before, " hook cursor-") &&
-					!strings.Contains(c.before, " hook gemini-") && !strings.Contains(c.before, " hook devin-") && !strings.Contains(c.before, `"ocluso"`) {
+					!strings.Contains(c.before, " hook gemini-") && !strings.Contains(c.before, " hook devin-") && !strings.Contains(c.before, " hook junie-") && !strings.Contains(c.before, `OCLUSO_AGENT: "goose"`) && !strings.Contains(c.before, `"ocluso"`) {
 					bp := filepath.Join(o.ConfigDir, "backups", stamp, strings.TrimPrefix(strings.ReplaceAll(o.rel(c.Path), "/", "__"), "~__"))
 					if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
 						return err

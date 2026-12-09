@@ -79,6 +79,11 @@ var staticRules = []rule{
 		"ocluso mcp-run only starts the MCP servers in the user's app settings. Use: ocluso run -t NAME -- <command>"},
 	{"kube-login", regexp.MustCompile(runPos + `(?:\S*/)?ocluso["']?\s+["']?kube-login\b`),
 		"ocluso kube-login only answers kubectl and similar clients. Run the kubectl command you need."},
+	{"git-trace", regexp.MustCompile(`\bGIT_TRACE_REDACT=`),
+		"This makes git print its login. GIT_TRACE_CURL=1 alone shows the rest."},
+	{"tool-login", regexp.MustCompile(runPos + `(?:\S*/)?ocluso["']?\s+["']?(?:git|aws|docker|terraform)-login\b`),
+		"These only answer git, AWS tools, docker and terraform. Run the command you need."},
+	{"login-file", loginFileRead, loginFileMsg},
 	{"ocluso-nomask", regexp.MustCompile(`\bocluso\b[^|;&\n]*\s--(no-mask|unmasked)\b`),
 		"Disabling output masking is not allowed for agents."},
 	{"file-copy", regexp.MustCompile(`\bocluso\b[^\n]*\s--file\b[^\n]*\s--\s[^\n]*\b(?:cat|cp|tee|dd|base64|xxd|od|hexdump|rev|sed|awk|tr|gzip|openssl)\s[^;&|\n]*(?:\{\}|\$\{?[A-Za-z_]|/dev/fd/)`),
@@ -192,6 +197,9 @@ func EvaluatePath(path string, gc GuardContext) Decision {
 	}
 	if strings.Contains(p, "/.local/share/keyrings") {
 		return deny("keyring-file", "Reading keyring files is blocked for agents.")
+	}
+	if loginFile.MatchString(p) {
+		return deny("login-file", loginFileMsg)
 	}
 	for _, f := range gc.RCFiles {
 		if p == f || strings.HasSuffix(p, "/"+shortRC(f)) {

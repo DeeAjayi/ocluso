@@ -230,8 +230,14 @@ func (a *App) complete(in []string) []tabChoice {
 		kind = "files"
 	case len(pos) > 0 && c.name == "kube":
 		kind = ""
+	case len(pos) == 0 && c.name == "logins":
+		kind = "login-verbs"
+	case len(pos) > 0 && c.name == "logins":
+		kind = "login-tools"
 	case len(pos) > 0 && c.name == "mcp-keys":
 		kind = "servers"
+	case len(pos) == 1 && c.name == "send":
+		kind = "places"
 	case len(pos) > 0 && (c.name == "rotate" || c.name == "edit" || c.name == "rm" || c.name == "copy" || c.name == "send" || c.name == "login" || c.name == "map" || c.name == "unmap" || c.name == "completion" || c.name == "project"):
 		kind = ""
 	}
@@ -315,6 +321,22 @@ func (a *App) values(kind, cur string) []tabChoice {
 				}
 			}
 		}
+	case "places":
+		set := map[string]bool{}
+		if f != nil {
+			for _, t := range f.Tokens {
+				for _, c := range t.Copies {
+					if !c.ByHand() && shellQuoteIf(c.Place) == c.Place {
+						set[c.Place] = true
+					}
+				}
+			}
+		}
+		add(keys(set)...)
+		out = append(out, tabChoice{"github:", "github:OWNER/REPO"})
+		for _, s := range sites {
+			out = append(out, tabChoice{s.id + ":", s.form})
+		}
 	case "providers":
 		for _, p := range checks.All() {
 			out = append(out, tabChoice{p.Name, p.Label})
@@ -328,7 +350,7 @@ func (a *App) values(kind, cur string) []tabChoice {
 		}
 		add(keys(set)...)
 	case "agents":
-		add("claude-code", "codex", "cursor", "gemini-cli", "opencode", "aider", "amp")
+		add("claude-code", "codex", "cursor", "gemini-cli", "opencode", "aider", "amp", "junie", "zed", "cline", "goose")
 	case "tools":
 		add(setup.Components...)
 	case "help":
@@ -383,6 +405,10 @@ func (a *App) values(kind, cur string) []tabChoice {
 				}
 			}
 		}
+	case "login-verbs":
+		add("move", "restore", "drop")
+	case "login-tools":
+		add(loginMoves...)
 	case "contexts": // of logins already in ocluso; asking kubectl at every Tab is too slow
 		if f != nil {
 			set := map[string]bool{}

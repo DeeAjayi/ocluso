@@ -32,7 +32,7 @@ final class Nav: ObservableObject {
     static let shared = Nav()
 
     /// `keys` is Home: what needs you, and the keys used last. `vault` is every key.
-    enum Page: String, CaseIterable { case keys = "Home", vault = "Keys", activity = "Activity", integrations = "Agents", clean = "Clean up" }
+    enum Page: String, CaseIterable { case keys = "Home", vault = "Keys", activity = "Activity", integrations = "Agents", clean = "Clean up", breakIn = "Break-in" }
     enum Item: Hashable {
         case ask(String), key(String), tip(String), folder(String), task(String), command(String), tool(String), server(String), health, plain
     }
@@ -83,7 +83,7 @@ final class Nav: ObservableObject {
         case .vault: all = q.isEmpty ? [Group(title: "Keys", items: (store.tokens.filter(\.needsAttention) + working).map { .key($0.name) })] : Array(results.prefix(1))
         case .activity: all = [Group(title: "Activity", items: shownTasks.map { .task($0.id) })]
         case .integrations: all = integrationGroups
-        case .clean: all = q.isEmpty ? [] : results
+        case .clean, .breakIn: all = q.isEmpty ? [] : results
         }
         return all.filter { !$0.items.isEmpty }
     }
@@ -391,6 +391,7 @@ final class Nav: ObservableObject {
         if t.canReplace { out.append(MenuEntry(title: "Replace…", key: "r", modifiers: [.command, .shift], enabled: !noCLI) { [store] in store.show(.key(t.name), sheet: .rotate(t)) }) }
         if let k = t.key_file {
             if !k.isSSH { out.append(MenuEntry(title: "Replace with a File…", enabled: !noCLI) { Self.replaceFile(t) }) }
+            if k.isSSH, let from = k.from { out.append(MenuEntry(title: "Replace with a New Key…", enabled: !noCLI) { [store] in store.show(.key(t.name), sheet: .newSSH(old: from, name: t.name, resume: nil)) }) }
             out.append(MenuEntry(title: "Put the File Back…", enabled: !noCLI) { Self.putBack(t, k) })
         }
         if t.isElsewhere { out.append(changedAction(t)) }
@@ -398,6 +399,11 @@ final class Nav: ObservableObject {
         if t.key_file == nil { out.append(MenuEntry(title: "Check", key: "k", enabled: !store.busy && !noCLI) { [store] in Task { await store.check(t.name) } }) }
         if store.canCopy(t) { out.append(MenuEntry(title: "Copy for \(Clipboard.seconds) Seconds", key: "c", modifiers: [.command, .shift]) { [store] in Task { await store.copy(t) } }) }
         out.append(MenuEntry(title: "Edit…", key: "e", enabled: !noCLI) { [store] in store.show(.key(t.name), sheet: .edit(t)) })
+        if t.hasValue, t.key_file == nil, !t.asksTouchID, (t.login ?? "").isEmpty {
+            if t.isElsewhere || t.inOnePassword { out.append(MenuEntry(title: "Keep in macOS Keychain", enabled: !store.busy && !noCLI) { [store] in Task { await store.move(t, to: "keychain") } }) }
+            else if store.sources.contains(where: { $0.id == "op" && $0.installed == true }) { out.append(MenuEntry(title: "Move to 1Password", enabled: !store.busy && !noCLI) { [store] in Task { await store.move(t, to: "1password") } }) }
+        }
+        if t.hasValue, t.key_file == nil, (t.login ?? "").isEmpty { out.append(MenuEntry(title: "Send to Kubernetes…", enabled: !noCLI) { [store] in store.show(.key(t.name), sheet: .sendKube(t)) }) }
         if t.hasValue, !t.isElsewhere {
             out.append(MenuEntry(title: t.asksTouchID ? "Stop Asking for Touch ID" : "Ask for Touch ID Every Time", enabled: !store.busy && !noCLI) { [store] in Task { await store.setTouchID(t, !t.asksTouchID) } })
         }
@@ -417,6 +423,7 @@ final class Nav: ObservableObject {
         }
         return [
             sheet("Add a Key…", .add, key: "n"),
+            sheet("New SSH Key…", .newSSH(old: nil, name: nil, resume: nil)),
             MenuEntry(title: "Check All Keys", key: "k", modifiers: [.command, .shift], enabled: ok && !store.busy && !store.tokens.isEmpty) { [store] in Task { await store.check() } },
             store.canConvert ? MenuEntry(title: "Convert a .env File…", key: "o", enabled: ok) { [store] in if let url = AppCommands.chooseFile("Choose a .env file") { store.show(sheet: .convert(url)) } } : nil,
             MenuEntry(title: "Import from a File…", enabled: ok) { [store] in if let url = AppCommands.chooseFile() { store.show(sheet: .importFile(url)) } },
@@ -425,6 +432,7 @@ final class Nav: ObservableObject {
             sheet("Add an AWS Profile…", .awsProfile, enabled: !store.awsProfiles.isEmpty),
             sheet("Connect Terminal & AI Agents…", .agents),
             sheet("Set Up This Mac…", .start),
+            MenuEntry(title: "Break-In: Revoke Keys…", enabled: ok) { [weak self] in self?.store.show(); self?.go(.breakIn) },
         ].compactMap { $0 }
     }
 
@@ -471,6 +479,8 @@ final class Nav: ObservableObject {
             out.append(Tip(id: "health", symbol: "stethoscope", title: bad.count == 1 ? bad[0].title : "\(bad.count) things to fix in your setup", short: bad.count == 1 ? KeyWords.sentence(bad[0].detail ?? "Needs a look") : bad.prefix(3).map(\.title).joined(separator: ", "),
                            text: "Ocluso looked at its own setup on this Mac and found \(bad.count == 1 ? "a problem" : "\(bad.count) problems").", button: "Show", command: "ocluso doctor", hideable: false) { [weak self] in self?.open(.health) })
         }
+        out += AlertWatch.shared.tips
+        out += Logins.shared.tips
         let exposed = (store.integrations?.mcp_servers ?? []).filter { $0.status == "exposed" }
         if let first = exposed.first {
             let one = exposed.count == 1
@@ -518,11 +528,11 @@ final class Nav: ObservableObject {
             let old = t.oldCopies
             if old.contains(where: { $0.secret != nil }) {
                 let places = old.filter { $0.secret != nil }.map(\.place)
-                out.append(Tip(id: "copy-\(t.name)", symbol: "arrow.triangle.2.circlepath", title: "Old \(t.name) on GitHub", short: places.map { Outside.text($0, max: 40) }.joined(separator: ", "),
-                               text: "You replaced \(t.name), but \(places.count == 1 ? "the copy" : "\(places.count) copies") in GitHub's secrets still \(places.count == 1 ? "has" : "have") the old one.", button: "Update", command: "ocluso send \(t.name)", hideable: false) { [store] in
+                out.append(Tip(id: "copy-\(t.name)", symbol: "arrow.triangle.2.circlepath", title: "Old \(t.name) \(places.allSatisfy { $0.hasPrefix("github:") } ? "on GitHub" : places.allSatisfy { $0.hasPrefix("k8s:") } ? "in Kubernetes" : places.count == 1 ? "in another place" : "in \(places.count) places")", short: places.map { Outside.text($0, max: 40) }.joined(separator: ", "),
+                               text: "You replaced \(t.name), but \(places.count == 1 ? "the copy" : "\(places.count) copies") there still \(places.count == 1 ? "has" : "have") the old one.", button: "Update", command: "ocluso send \(t.name)", hideable: false) { [store] in
                     Task {
                         let r = await store.perform(["send", t.name])
-                        if r.ok { store.succeeded("Updated \(t.name) on GitHub") } else { store.failed(r.message) }
+                        if r.ok { store.succeeded("Updated the copies of \(t.name)") } else { store.failed(r.message) }
                     }
                 })
             }

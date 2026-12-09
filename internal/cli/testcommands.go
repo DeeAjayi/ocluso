@@ -2,7 +2,12 @@
 
 package cli
 
-import "os"
+import (
+	"os"
+	"time"
+
+	"github.com/DeeAjayi/ocluso/internal/checks"
+)
 
 // Compiled only for the end-to-end tests: joinRepo and repoNeeds are called
 // from plain `ocluso`, not from a command of their own.
@@ -10,6 +15,14 @@ func init() {
 	managedClaude = func() string { return os.Getenv("OCLUSO_TEST_MANAGED_CLAUDE") } // not this machine's
 	// The stand-in clients live in a temporary folder, which is refused otherwise.
 	testClientDir = func() string { return os.Getenv("OCLUSO_TEST_KUBE_CLIENTS") }
+	if u := os.Getenv("OCLUSO_TEST_GITHUB"); u != "" {
+		githubAPI = func() string { return u }
+	}
+	checks.TestAPI = os.Getenv("OCLUSO_TEST_API")
+	if d, err := time.ParseDuration(os.Getenv("OCLUSO_TEST_APPROVE_WAIT")); err == nil {
+		approveTimes = func() (time.Duration, time.Duration) { return d, 100 * time.Millisecond }
+	}
+	awsAPI = func() string { return os.Getenv("OCLUSO_TEST_AWS") }
 	testCommands = map[string]func(*App) error{
 		"_join": func(a *App) error {
 			did, err := a.joinRepo(".")
@@ -18,6 +31,12 @@ func init() {
 			}
 			return err
 		},
-		"_needs": func(a *App) error { a.printf("%v\n", a.repoNeeds(".")); return nil },
+		// What the broker's daemon decides. The tests are often run by an agent, which
+		// can't start one.
+		"_broker-human": func(a *App) error { return a.brokerMay("human", "DB_PROD", false, false) },
+		"_broker-agent": func(a *App) error { return a.brokerMay("claude-code", "DB_PROD", false, false) },
+		"_broker-apart": func(a *App) error { return a.brokerMay("unverified", "DB_PROD", true, false) },
+		"_broker-other": func(a *App) error { return a.brokerMay("claude-code", "DB_PROD", false, true) },
+		"_needs":        func(a *App) error { a.printf("%v\n", a.repoNeeds(".")); return nil },
 	}
 }

@@ -171,7 +171,7 @@ func (a *App) cmdReport(in []string) error {
 		a.printf("\nMove most of them in one go (it shows a plan first): ocluso\n")
 	}
 	if own.Keys > 0 {
-		a.printf("\nOcluso doesn't clean other programs' sign-in files. Where you can, sign in again with their own keychain option.\n")
+		a.printf("\nOcluso can take over the logins of gh, npm, aws, docker and terraform: ocluso logins. For other programs, sign in again with their own keychain option.\n")
 	}
 	if n := removedKeys(f); n > 0 {
 		a.printf("\nTaken out of plain-text files with ocluso since %s: %s.\n", f.Settings.Removed.Since.Local().Format("2 Jan 2006"), plural(n, "key"))
@@ -434,6 +434,7 @@ func (a *App) reportSummary(f *store.File, asJSON bool) error {
 			if p.Name == "guard" {
 				guard, has = p.OK, true
 			}
+			has = has || p.Name == "commands" && t.ID != "shell" // runs commands, with a guard or without
 		}
 		if has && t.Status != "not_installed" {
 			agents++

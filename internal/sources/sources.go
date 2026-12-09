@@ -23,11 +23,16 @@ type Source struct {
 	Name    string
 	Example string
 	SignIn  string // what the user types to sign in
+	// Fresh: every read makes a new, short-lived key. Only a person may name
+	// one of these; in a repository's file it is ordinary text.
+	Fresh bool
+	mint  bool // made by Options.Mint, not by a tool
 
 	bins    []string // the tool, in order of preference
 	timeout time.Duration
 	keepTTY bool     // see run
 	env     []string // the tool's own variables; NAME* is a prefix, !NAME is left out
+	setEnv  []string // NAME=value, always given to the tool
 	parse   func(rest string) (*call, error)
 
 	// Texts in the tool's error output, in lower case. Only used to give a
@@ -165,6 +170,64 @@ var All = []*Source{
 		signedOut: []string{"infisical login", "not logged in", "must be logged in", "login expired", "session has expired", "token expired", "status-code=401", "status code 401"},
 		missing:   []string{"status-code=404", "status code 404"}, forbidden: []string{"status-code=403", "status code 403", "permissiondenied"}, vague: []string{"not found"},
 	},
+	{
+		// Keeper Secrets Manager CLI (ksm), not Keeper Commander: ksm signs in with a
+		// device profile, never with the master password. Keeper's own "notation":
+		// https://docs.keeper.io/en/keeperpam/secrets-manager/about/keeper-notation
+		// https://docs.keeper.io/en/keeperpam/secrets-manager/secrets-manager-command-line-interface/secret-command
+		// The texts are from the CLI's and the Python SDK's source (github.com/Keeper-Security/secrets-manager:
+		// secret.py get_via_notation, __init__.py, core.py get_notation_results). Errors come as "ksm had a problem: ...".
+		// The CLI never asks for a password. Its notation takes a title too; only the UID is allowed here.
+		ID: "keeper", Name: "Keeper", Example: "keeper://EG6KdJaaLG7esRZbMnfbFA/field/password", SignIn: "ksm profile init, with a one-time token from Keeper",
+		bins: []string{"ksm"}, timeout: usual, env: []string{"KSM_*", "!KSM_TOKEN", "!KSM_CLI_TOKEN", "!KSM_DEBUG"}, parse: parseKeeper,
+		signedOut: []string{"ini config might not be set", "cannot determine the active profile", "cannot locate one time token", "initialization failed", "clientkey' is missing", "appkey' is missing"},
+		noField:   []string{"has no fields matching"},
+		missing:   []string{"no records match"}, forbidden: []string{"access_denied"},
+	},
+	{
+		// https://protonpass.github.io/pass-cli/commands/contents/secret-references (the reference)
+		// https://protonpass.github.io/pass-cli/commands/contents/view (item view)
+		// https://protonpass.github.io/pass-cli/get-started/configuration/ (variables, the key kept in the OS keyring)
+		// The texts are from the CLI's source (github.com/protonpass/pass-cli: main.rs, item/view.rs,
+		// secret_resolver.rs, features/keyring.rs): with a pass:// reference, view prints only the field's value.
+		ID: "pass", Name: "Proton Pass", Example: "pass://AbCd1234Ef5678Gh/IjKl9012Mn3456Op/password", SignIn: "pass-cli login",
+		bins: []string{"pass-cli"}, timeout: usual,
+		env: []string{"PROTON_PASS_*", "!PROTON_PASS_PERSONAL_ACCESS_TOKEN", "!PROTON_PASS_EXTRA_PASSWORD", "!PROTON_PASS_EXTRA_PASSWORD_FILE",
+			"!PROTON_PASS_SSH_KEY_PASSWORD", "!PROTON_PASS_SSH_KEY_PASSWORD_FILE"}, parse: parseProton,
+		signedOut: []string{"requires an authenticated client", "session has been invalidated", "log in again", "could not get local key from keyring", "error accessing keyring"},
+		noField:   []string{"field does not exist"}, missing: []string{"could not find item", "item not found", "no item found"},
+	},
+	{
+		// https://cli.dashlane.com/personal/secrets/read (dl:// references, dcli read)
+		// https://cli.dashlane.com/personal/authentication (the master password is kept in the OS keychain)
+		// The texts are from the CLI's source (github.com/Dashlane/dashlane-cli: read.ts, vaultContent.ts,
+		// keychainManager.ts, userPresenceVerification.ts, index.ts). When it needs the master password it asks
+		// on the terminal; without one it fails, and "User presence" may open a Touch ID prompt.
+		ID: "dl", Name: "Dashlane", Example: "dl://3a1f6b2c-0d4e-4f5a-9b8c-7d6e5f4a3b2c/password", SignIn: "dcli sync",
+		bins: []string{"dcli"}, timeout: usual, env: []string{"DASHLANE_*", "!DASHLANE_MASTER_PASSWORD"}, parse: parseDashlane,
+		signedOut: []string{"user force closed", "user presence verification failed", "touch id verification failed", "master password", "unable to reach os keychain"},
+		noField:   []string{"no matching field found"}, missing: []string{"no matching item found"},
+	},
+	{
+		// https://lastpass.github.io/lastpass-cli/lpass.1.html (show, UNIQUEID, LPASS_DISABLE_PINENTRY)
+		// The texts are from the CLI's source (github.com/lastpass/lastpass-cli: cmd.c init_all, cmd-show.c,
+		// password.c, agent.c). Without its agent holding the key, lpass asks for the master password; it is
+		// told not to use pinentry, and has no input, so it fails instead.
+		ID: "lastpass", Name: "LastPass", Example: "lastpass://1234567890/password", SignIn: "lpass login EMAIL",
+		bins: []string{"lpass"}, timeout: usual, env: []string{"LPASS_*", "!LPASS_ASKPASS", "!LPASS_DISABLE_PINENTRY", "!LPASS_PINENTRY"}, setEnv: []string{"LPASS_DISABLE_PINENTRY=1"}, parse: parseLastPass,
+		signedOut: []string{"could not find decryption key", "could not find session", "perhaps you need to login", "master password"},
+		noField:   []string{"could not find specified field"}, missing: []string{"could not find specified account"},
+	},
+	{
+		// https://docs.cloud.google.com/sdk/gcloud/reference/auth/print-access-token
+		ID: "gcloud", Name: "Google Cloud sign-in", Example: "gcloud://active", SignIn: "gcloud auth login", Fresh: true,
+		bins: []string{"gcloud"}, timeout: usual, env: []string{"CLOUDSDK_*", "!CLOUDSDK_CORE_VERBOSITY", "!CLOUDSDK_CORE_LOG_HTTP", "!CLOUDSDK_AUTH_ACCESS_TOKEN"}, parse: parseGcloud,
+		signedOut: []string{"gcloud auth login", "not currently have an active account", "reauthentication", "invalid_grant", "unauthenticated", "does not have any valid credentials"},
+	},
+	{
+		// https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app
+		ID: "github-app", Name: "GitHub App", Example: "github-app://APP-ID/KEY/OWNER/REPO", Fresh: true, mint: true, parse: parseGitHubApp,
+	},
 }
 
 // ByID returns the manager with this ID, or nil.
@@ -259,6 +322,39 @@ func cutField(rest string) (base, field string, err error) {
 		return "", "", errors.New("the field after # is empty or has a character that is not allowed")
 	}
 	return base, field, nil
+}
+
+// parseGcloud: "active", or an account gcloud is signed in to.
+func parseGcloud(rest string) (*call, error) {
+	if !wordRe.MatchString(rest) {
+		return nil, errors.New("it needs the account's email address, or active")
+	}
+	c := &call{args: []string{"auth", "print-access-token", "--quiet"}}
+	if rest != "active" {
+		c.args = append(c.args, rest)
+	}
+	return c, nil
+}
+
+// GitHubApp is a parsed github-app:// reference.
+type GitHubApp struct{ App, Key, Owner, Repo string }
+
+// ParseGitHubApp reads APP-ID/KEY/OWNER[/REPO]. KEY is a key file in ocluso.
+func ParseGitHubApp(ref string) (g GitHubApp, err error) {
+	ps, err := parts(strings.TrimPrefix(ref, "github-app://"), nameRe, 3, 4)
+	if err != nil {
+		return g, err
+	}
+	g = GitHubApp{App: ps[0], Key: ps[1], Owner: ps[2]}
+	if len(ps) == 4 {
+		g.Repo = ps[3]
+	}
+	return g, nil
+}
+
+func parseGitHubApp(rest string) (*call, error) {
+	_, err := ParseGitHubApp(rest)
+	return &call{}, err
 }
 
 func parseOP(rest string) (*call, error) {
@@ -485,6 +581,68 @@ func parseInfisical(rest string) (*call, error) {
 		// A missing secret is not an error to this tool.
 		if s := strings.TrimSpace(string(out)); s == "" || s == "*not found*" {
 			return "", &Error{NotFound, "there is no such secret, or it is empty"}
+		}
+		return string(out), nil
+	}}, nil
+}
+
+var (
+	keeperUIDRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+	keeperKindRe = regexp.MustCompile(`^(?:field|custom_field)$`)
+	protonRe     = regexp.MustCompile(`^[A-Za-z0-9_](?:[A-Za-z0-9_.@:+ =-]*[A-Za-z0-9_.@:+=-])?$`)
+	protonIDRe   = regexp.MustCompile(`^[A-Za-z0-9_-](?:[A-Za-z0-9_.@:+ =-]*[A-Za-z0-9_.@:+=-])?$`) // IDs are base64 and may start with -
+	uuidRe       = regexp.MustCompile(`^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$`)
+	fieldRe      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+	lastPassIDRe = regexp.MustCompile(`^[0-9]{1,20}$`)
+)
+
+// parseKeeper: Keeper's notation, keeper://RECORD-UID/field/LABEL. Only the
+// record's UID (a title can match several records), only field and
+// custom_field, and no [index] part.
+func parseKeeper(rest string) (*call, error) {
+	ps := strings.Split(rest, "/")
+	if len(ps) != 3 || !keeperUIDRe.MatchString(ps[0]) || !keeperKindRe.MatchString(ps[1]) || !spacedRe.MatchString(ps[2]) {
+		return nil, errors.New("it needs the record's UID, then field/NAME or custom_field/NAME")
+	}
+	return &call{args: []string{"secret", "notation", "keeper://" + rest}}, nil
+}
+
+// parseProton: Proton's own reference, pass://SHARE/ITEM/FIELD. Names work
+// too, but an ID always means one thing. Not the ?totp= part.
+func parseProton(rest string) (*call, error) {
+	ps := strings.Split(rest, "/")
+	if len(ps) != 3 || !protonIDRe.MatchString(ps[0]) || !protonIDRe.MatchString(ps[1]) || !protonRe.MatchString(ps[2]) {
+		return nil, errors.New("it needs vault/item/field, like the IDs from pass-cli vault list and item list; IDs are better than names")
+	}
+	return &call{args: []string{"item", "view", "pass://" + rest}}, nil
+}
+
+// parseDashlane: Dashlane's reference, dl://ID/field. A title may match
+// several secrets and "the first match is loaded", so only the ID.
+func parseDashlane(rest string) (*call, error) {
+	ps := strings.Split(rest, "/")
+	if len(ps) != 2 || !uuidRe.MatchString(ps[0]) || !fieldRe.MatchString(ps[1]) {
+		return nil, errors.New("it needs the item's ID (without the {}) and the field, like password; Dashlane says to find the ID in the output of: dcli password TITLE -o json (run it yourself: it shows the password)")
+	}
+	return &call{args: []string{"read", "dl://" + rest}}, nil
+}
+
+// parseLastPass: lastpass://ID/field, the ID being the number that
+// lpass show --id prints. A name may match several entries.
+func parseLastPass(rest string) (*call, error) {
+	ps := strings.Split(rest, "/")
+	if len(ps) != 2 || !lastPassIDRe.MatchString(ps[0]) || !spacedRe.MatchString(ps[1]) {
+		return nil, errors.New("it needs the entry's ID (a number; see: lpass ls --long) and the field: password, username, url, notes or the name of a custom field")
+	}
+	flag := "--field=" + ps[1]
+	switch ps[1] {
+	case "password", "username", "url", "notes":
+		flag = "--" + ps[1]
+	}
+	return &call{args: []string{"show", "--color=never", flag, ps[0]}, value: func(out []byte) (string, error) {
+		// With several matches, lpass lists them and still succeeds.
+		if strings.HasPrefix(strings.TrimSpace(string(out)), "Multiple matches found") {
+			return "", &Error{NotFound, "several entries match; use the entry's ID"}
 		}
 		return string(out), nil
 	}}, nil

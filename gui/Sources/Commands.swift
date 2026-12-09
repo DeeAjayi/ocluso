@@ -31,6 +31,7 @@ struct AppCommands: Commands {
             Button("Activity") { store.show(); nav.go(.activity) }.keyboardShortcut("3").disabled(inSheet)
             Button("Agents") { store.show(); nav.go(.integrations) }.keyboardShortcut("4").disabled(inSheet)
             Button("Clean Up") { store.show(); nav.go(.clean) }.keyboardShortcut("5").disabled(inSheet)
+            Button("Break-In") { store.show(); nav.go(.breakIn) }.keyboardShortcut("6").disabled(inSheet)
             Divider()
             Button("Larger Text") { store.textSize = min(store.textSize + 1, Theme.textSizes.count - 1) }.keyboardShortcut("+").disabled(inSheet || store.textSize == Theme.textSizes.count - 1)
             Button("Smaller Text") { store.textSize = max(store.textSize - 1, 0) }.keyboardShortcut("-").disabled(inSheet || store.textSize == 0)

@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"io"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	"github.com/DeeAjayi/ocluso/internal/checks"
 	"github.com/DeeAjayi/ocluso/internal/setup"
+	"github.com/DeeAjayi/ocluso/internal/sources"
 	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
@@ -21,9 +23,12 @@ func startJSON(w io.Writer, ks []*startKey, changes []setup.Change, env *convert
 		Action   string   `json:"action"` // move | keep
 		Commands []string `json:"commands,omitempty"`
 		Reason   string   `json:"reason,omitempty"` // why it stays
+		Ask      bool     `json:"ask,omitempty"`    // it can move once the user says what uses it
+		Plain    bool     `json:"plain,omitempty"`  // the file holds the key itself
 	}
 	type mcp struct {
 		Server string   `json:"server"`
+		App    string   `json:"app"`
 		File   string   `json:"file"`
 		Keys   []string `json:"keys"`
 	}
@@ -38,9 +43,10 @@ func startJSON(w io.Writer, ks []*startKey, changes []setup.Change, env *convert
 		MCP   []mcp     `json:"mcp"`   // servers whose keys would move
 		Env   []envFile `json:"env"`   // of the folder it runs in
 		Left  []string  `json:"left"`  // what else was found and stays as it is, and why
-	}{Keys: []key{}, Tools: []string{}, Files: len(changes), MCP: []mcp{}, Env: []envFile{}, Left: append([]string{}, left...)}
+		Guess []string  `json:"guess"` // installed programs that often use a key
+	}{Guess: append([]string{}, startGuesses()...), Keys: []key{}, Tools: []string{}, Files: len(changes), MCP: []mcp{}, Env: []envFile{}, Left: append([]string{}, left...)}
 	for _, k := range ks {
-		v := key{Name: k.Name, File: k.File, Line: k.Line, Action: "move", Commands: k.commands, Reason: k.skip}
+		v := key{Name: k.Name, File: k.File, Line: k.Line, Action: "move", Commands: k.commands, Reason: k.skip, Ask: k.skip == unlinked, Plain: k.Kind == "literal"}
 		if v.Reason != "" {
 			v.Action = "keep"
 		}
@@ -52,7 +58,7 @@ func startJSON(w io.Writer, ks []*startKey, changes []setup.Change, env *convert
 		}
 	}
 	for _, m := range move {
-		v := mcp{Server: printable(m.srv.Name), File: m.file, Keys: []string{}}
+		v := mcp{Server: printable(m.srv.Name), App: mcpApp(m.file), File: m.file, Keys: []string{}}
 		for _, k := range m.srv.Keys {
 			v.Keys = append(v.Keys, k.Name)
 		}
@@ -90,15 +96,43 @@ func (a *App) cmdDetect([]string) error {
 	if err != nil {
 		return err
 	}
-	value := strings.TrimSpace(string(b))
-	out := struct {
-		Provider string   `json:"provider,omitempty"`
-		Label    string   `json:"label,omitempty"`
-		Name     string   `json:"name,omitempty"` // free to use
-		Commands []string `json:"commands,omitempty"`
-		Taken    string   `json:"taken,omitempty"` // the key that has the usual name already
-		Old      string   `json:"old,omitempty"`   // the key this is a replaced value of
-	}{Provider: checks.Detect(value)}
+	return json.NewEncoder(a.Stdout).Encode(detectKey(f, strings.TrimSpace(string(b))))
+}
+
+type detected struct {
+	Provider string   `json:"provider,omitempty"`
+	Label    string   `json:"label,omitempty"`
+	Name     string   `json:"name,omitempty"` // free to use
+	Commands []string `json:"commands,omitempty"`
+	Taken    string   `json:"taken,omitempty"`  // the key that has the usual name already
+	Old      string   `json:"old,omitempty"`    // the key this is a replaced value of
+	Source   string   `json:"source,omitempty"` // not a key but a reference: the secret manager it points to
+}
+
+var variableRe = regexp.MustCompile(`^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$`)
+
+// referenceTo names the secret manager a pasted text points to, such as
+// op://Private/GitHub/token or an item's private link.
+func referenceTo(text string) string {
+	if scheme, _, ok := strings.Cut(text, "://"); ok && sources.ByID(scheme) != nil {
+		return sources.ByID(scheme).Name
+	}
+	if strings.HasPrefix(text, "https://start.1password.com/open/i") {
+		return "1Password"
+	}
+	return ""
+}
+
+func detectKey(f *store.File, value string) detected {
+	if from := referenceTo(value); from != "" {
+		out := detected{Source: from}
+		path, _, _ := strings.Cut(value, "?")
+		if n := path[strings.LastIndexAny(path, "/#")+1:]; variableRe.MatchString(n) && f.Get(n) == nil && f.ByEnv(n) == nil {
+			out.Name = n
+		}
+		return out
+	}
+	out := detected{Provider: checks.Detect(value)}
 	if t, _ := f.Retired(value); t != nil {
 		out.Old = t.Name
 	}
@@ -135,5 +169,5 @@ func (a *App) cmdDetect([]string) error {
 			}
 		}
 	}
-	return json.NewEncoder(a.Stdout).Encode(out)
+	return out
 }

@@ -33,7 +33,7 @@ import (
 )
 
 // Version is set at build time.
-var Version = "0.9.0"
+var Version = "0.10.0"
 
 // App holds process-wide state; tests construct it directly.
 type App struct {
@@ -50,6 +50,7 @@ type App struct {
 	kr                     *keyring.Router
 	removedNow, removedAll int      // keys this command took out of plain-text files, and the total
 	askFor, askDir         string   // the command a key is for and its folder, shown in a Touch ID prompt
+	use                    keyUse   // what a key is for, if a person has to approve it
 	lendFiles              bool     // resolveTokens may lend key files; the caller takes them back
 	toolDirs               []string // where to look for secret managers' tools besides PATH
 }
@@ -61,6 +62,7 @@ func NewApp() *App {
 	marked, _ := agent.Detect()
 	a.Agent, a.AgentName, a.parent = agent.DetectAll()
 	a.byParent = a.Agent && !marked
+	a.use.given = &approvals{}
 	audit.SetPath(filepath.Join(config.Dir(), "audit.log"))
 	audit.Ship = ship
 	return a
@@ -95,6 +97,7 @@ func (a *App) audit(e audit.Entry, secrets ...redact.Secret) {
 	if e.Via == "mcp" {
 		e.Client = a.Client
 	}
+	a.watch(&e, secrets)
 	audit.Log(e, secrets...)
 }
 
@@ -154,6 +157,7 @@ func (a *App) keyring() (*keyring.Router, error) {
 		return keyring.OpenNamed(name, config.KeychainService(), vault)
 	})
 	a.kr.Fetched = a.noteFetched
+	a.kr.Allow = a.allow
 	a.kr.Background = os.Getenv(checks.BackgroundEnv) != ""
 	return a.kr, nil
 }
@@ -462,6 +466,7 @@ type resolved struct {
 	env     map[string]string
 	secrets []redact.Secret
 	names   []string
+	held    []string // keys the command around this one was given already (see approvedEnv)
 	standIn bool     // some keys are stand-ins
 	files   []string // paths of key files, lent until keys.close
 	keys    keyDir
@@ -531,6 +536,16 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			a.eprintf("ocluso: %s (not injected)\n", msg)
 			continue
 		}
+		if v := a.held(t); v != "" {
+			vars := t.EnvFor(cmd)
+			for e, n := range aliases {
+				if n == t.Name || f.ByEnv(n) == t {
+					vars = append(vars, e)
+				}
+			}
+			r.keep(t, v, vars)
+			continue
+		}
 		// AWS credentials are a set. Never mix two sets, and let a choice made
 		// for this command (an outer run, AWS_PROFILE) win over a binding.
 		names := t.EnvFor(cmd)
@@ -578,6 +593,13 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			r.names = append(r.names, t.Name)
 			continue
 		}
+		if t.Login == loginGH && cmd == "gh" && !explicit && ghHasOther(f, names, aliases) {
+			continue // as gh itself would choose
+		}
+		if t.Login == loginGH && cmd == "gh" && ghSignedIn() { // gh would prefer ours to it
+			a.eprintf("ocluso: you signed in to gh again, so %s was not used. To keep the new login in ocluso: %s\n", t.Name, ghAgain)
+			continue
+		}
 		v, err := kr.Fetch(t.Name)
 		if err == nil && dotenv.IsRef(v) {
 			err = errors.New("it holds an ocluso:// reference instead of a key; replace it with `ocluso rotate " + t.Name + "`")
@@ -590,6 +612,9 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			msg := fmt.Sprintf("cannot read %s from %s: %v", t.Name, where, err)
 			if isTouch(t) {
 				msg = fmt.Sprintf("%s was not used: %v", t.Name, err)
+			}
+			if no := approvalErr(err); no != nil {
+				msg = no.Error()
 			}
 			if explicit {
 				return nil, errors.New(msg)
@@ -616,6 +641,11 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 		for _, e := range t.EnvFor(cmd) {
 			r.env[e] = v
 		}
+		if t.Login == loginNPM && npmSignedIn() {
+			a.eprintf("ocluso: you signed in to npm again, so %s was not used. To keep the new login in ocluso: ocluso logins drop npm, then ocluso logins move npm\n", t.Name)
+		} else if t.Login == loginNPM && (explicit || !npmProjectToken()) { // tied to the registry, so no project can send it elsewhere
+			r.env[npmAuthVar] = v
+		}
 		r.secrets = append(r.secrets, redact.Secret{Name: t.Name, Value: v})
 		r.names = append(r.names, t.Name)
 	}
@@ -628,6 +658,13 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			r.env[envName] = v
 		}
 	}
+	if err := a.shorten(f, r); err != nil {
+		if explicit {
+			return nil, err
+		}
+		a.eprintf("ocluso: warning: AWS key not injected: %v\n", err)
+		r.drop(func(n string) bool { t := f.Get(n); return t != nil && t.Provider == "aws" })
+	}
 	if awsSet == "keys" && r.env["AWS_ACCESS_KEY_ID"] != "" && r.env["AWS_SECRET_ACCESS_KEY"] != "" && r.env["AWS_SESSION_TOKEN"] == "" {
 		r.env["AWS_SESSION_TOKEN"] = runner.Unset // it would belong to other credentials
 	}
@@ -635,12 +672,12 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 }
 
 // implicitTokens returns tokens bound to cmd plus those the project declares.
-func implicitTokens(f *store.File, proj *project.Project, cmd string) ([]string, map[string]string) {
+func implicitTokens(f *store.File, proj *project.Project, cmd string, args []string) ([]string, map[string]string) {
 	var names []string
 	base := filepath.Base(cmd)
 	for _, t := range f.Tokens {
 		for _, c := range t.Commands {
-			if c == base {
+			if c == base && (t.Login != loginNPM || npmGets(args)) && (t.Login != loginGH || !ghSignsIn(args)) {
 				names = append(names, t.Name)
 			}
 		}

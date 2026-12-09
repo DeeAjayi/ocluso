@@ -148,12 +148,18 @@ func gemini(o Options, shell bool) []Part {
 func (o Options) each(id string) bool {
 	ok, n := true, 0
 	for _, t := range o.targets(id) {
-		if !strings.HasPrefix(t.kind, "json-mcp") {
+		if !strings.HasPrefix(t.kind, "json-mcp") && t.kind != "yaml-goose" {
 			continue
 		}
 		n++
 		here := false
-		es, _ := ListMCP(MCPConfig{Path: t.path})
+		c := MCPConfig{Path: t.path}
+		for _, k := range MCPConfigs(o.Home) { // which app it belongs to tells where it lists servers
+			if k.Path == t.path {
+				c = k
+			}
+		}
+		es, _ := ListMCP(c)
 		for _, e := range es {
 			here = here || e.For == "" && IsOclusoMCP(e)
 		}
@@ -198,6 +204,36 @@ func vscode(o Options, shell bool) []Part {
 		}
 	}
 	return append(ps, Part{partMCP, o.each("vscode")})
+}
+
+// newer are opencode, JetBrains (Junie), Zed, Cline, Amp and goose. Only Junie has a
+// guard: the others have no hook that ocluso can rely on to refuse a command.
+func newer(o Options, id string, shell bool) []Part {
+	ps := []Part{{partCommands, shell}}
+	guard, hasGuard, instr, hasInstr := true, false, true, false
+	for _, t := range o.targets(id) {
+		switch t.kind {
+		case "json-junie-hooks":
+			hasGuard = true
+			guard = false
+			if d := readJdoc(t.path); d != nil {
+				es, _ := d.elements("hooks", "PreToolUse")
+				guard = hooked(es, "junie-pre-tool-use")
+			}
+		case "block-md":
+			hasInstr, instr = true, instr && hasBlock(t.path, mdMarkers)
+		case "owned":
+			c, _, _ := readFile(t.path)
+			hasInstr, instr = true, instr && c != "" && strings.Contains(c, "ocluso")
+		}
+	}
+	if hasGuard {
+		ps = append(ps, Part{partGuard, guard})
+	}
+	if hasInstr {
+		ps = append(ps, Part{partInstructions, instr})
+	}
+	return append(ps, Part{partMCP, o.each(id)})
 }
 
 // Tools reports every tool ocluso knows, connected or not.
@@ -250,6 +286,13 @@ func Tools(o Options) []Tool {
 		{ID: "gemini", Name: "Gemini CLI", Parts: gemini(o, shell)},
 		{ID: "windsurf", Name: "Windsurf", Parts: windsurf(o, shell)},
 		{ID: "vscode", Name: "VS Code", Parts: vscode(o, shell)},
+	}
+	for _, id := range Components[8:] {
+		t := Tool{ID: id, Name: ToolNames[id], Parts: newer(o, id, shell)}
+		if id == "jetbrains" {
+			t.Note = JetBrainsPaste(o.Bin)
+		}
+		tools = append(tools, t)
 	}
 	for i := range tools {
 		t := &tools[i]

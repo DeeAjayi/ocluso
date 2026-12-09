@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/DeeAjayi/ocluso/internal/audit"
@@ -53,6 +54,9 @@ func (a *App) cmdHome() error {
 		return err
 	}
 	a.printNeeds(a.views(f))
+	if n := openAlerts(); n > 0 {
+		a.printf("%s used a key for the first time. Was that you? ocluso alerts\n", plural(n, "program"))
+	}
 	if inProject {
 		pl, err := a.planConvert(convertOptions{dir: dir, careful: true})
 		if err == nil {
@@ -152,7 +156,7 @@ func startDir() (string, bool) {
 
 // planStartEnv is `convert` for the current folder. `start` shows one line
 // per key, so it never hands a stored key to a folder that did not hold it.
-func (a *App) planStartEnv() (pl *convertPlan, left []string) {
+func (a *App) planStartEnv(skip []string) (pl *convertPlan, left []string) {
 	dir, ok := startDir()
 	if !ok {
 		return nil, nil
@@ -189,6 +193,10 @@ func (a *App) planStartEnv() (pl *convertPlan, left []string) {
 		}
 		n := 0
 		for _, c := range cf.Changes {
+			if contains(skip, c.Var) && (c.Action == "store" || c.Action == "reuse") {
+				c.Action, c.Reason = "keep", "you chose to leave it"
+				continue
+			}
 			if c.Grant {
 				c.Action, c.Reason = "keep", "needs a key this folder doesn't have yet; see: ocluso convert"
 				left = append(left, fmt.Sprintf("%s in %s: look at it with `ocluso convert`", c.Var, shown(cf.File)))
@@ -215,7 +223,7 @@ type startMCP struct {
 }
 
 // planStartMCP finds the keys in the user's own MCP settings that can be moved.
-func (a *App) planStartMCP(f *store.File) (move []startMCP, left []string) {
+func (a *App) planStartMCP(f *store.File, skip []string) (move []startMCP, left []string) {
 	st := (*mcpStore)(nil)
 	for _, file := range setup.MCPFiles(config.Home()) {
 		servers, err := setup.ScanMCP(file)
@@ -229,6 +237,9 @@ func (a *App) planStartMCP(f *store.File) (move []startMCP, left []string) {
 				if st, err = a.newMCPStore(); err != nil {
 					return nil, append(left, "MCP settings: "+err.Error())
 				}
+			}
+			if slices.ContainsFunc(s.Keys, func(k setup.MCPKey) bool { return contains(skip, k.Name) }) {
+				continue // the user's choice
 			}
 			why := s.Reason
 			if why == "" {
@@ -369,7 +380,7 @@ func refreshLine(moved []string) string {
 	default:
 		return ""
 	}
-	line := ". " + typedPath(config.ShellInit())
+	line := ". " + sourcePath(config.ShellInit())
 	var held []string
 	for _, n := range moved {
 		if os.Getenv(n) != "" && !contains(held, n) {
@@ -380,46 +391,4 @@ func refreshLine(moved []string) string {
 		line = "unset " + strings.Join(held, " ") + "; " + line
 	}
 	return line
-}
-
-// printStarted ends the setup with what works now: each key, who gets it and
-// what its provider said.
-func (a *App) printStarted(f *store.File, env *convertPlan) {
-	inEnv := map[string]bool{}
-	if env != nil {
-		for _, cf := range env.Files {
-			for _, c := range cf.Changes {
-				if cf.Done && c.Token != "" && c.Action != "keep" {
-					inEnv[c.Token] = true
-				}
-			}
-		}
-	}
-	mcp := map[string]bool{}
-	for _, l := range f.Settings.MCP {
-		for _, n := range placeholders(l) {
-			mcp[n] = true
-		}
-	}
-	a.printf("\nYour keys:\n\n")
-	for _, v := range a.views(f) {
-		to := append([]string{}, v.Commands...)
-		if inEnv[v.Name] {
-			to = append(to, firstNonEmpty(env.Start, "this folder's app"))
-		}
-		if mcp[v.Name] {
-			to = append(to, "MCP server")
-		}
-		state := "not checked"
-		if c := v.LastCheck; c != nil {
-			state = map[string]string{"valid": "works", "invalid": "rejected by its provider", "skipped": "can't be checked"}[c.Status]
-			if state == "" {
-				state = "check failed"
-			}
-		}
-		if v.Health.ExpiresInDays != nil {
-			state += fmt.Sprintf(", %d days left", *v.Health.ExpiresInDays)
-		}
-		a.printf("  %-24s %-28s %s\n", v.Name, firstNonEmpty(strings.Join(to, ", "), "ocluso run"), state)
-	}
 }

@@ -19,8 +19,10 @@ struct KeyFound: Codable, Identifiable, Hashable {
     var stays: String?
     var stubs: [String]? // of these, where the public half of an SSH key stays
     var sum: String?
+    var use: Use? // SSH keys: who uses it, as far as anybody can tell
+    struct Use: Codable, Hashable { var hosts: [String]?; var auto: Bool?; var tool: String?; var loose: Bool?; var named: [String]? }
 
-    private enum CodingKeys: String, CodingKey { case path, kind, label, id_ = "id", name, ends, added, locked, print, site, copies, stored, delete, stays, stubs, sum }
+    private enum CodingKeys: String, CodingKey { case path, kind, label, id_ = "id", name, ends, added, locked, print, site, copies, stored, delete, stays, stubs, sum, use }
 
     var file: String { (path as NSString).lastPathComponent }
     var folder: String { Folder.name((path as NSString).deletingLastPathComponent) }

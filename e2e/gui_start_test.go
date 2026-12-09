@@ -20,7 +20,7 @@ func TestStartPlanJSON(t *testing.T) {
 
 	out, errb, code := s.tw("", nil, "start", "--dry-run", "--json")
 	must(t, code == 0, "plan: %s", errb)
-	for _, want := range []string{`"name":"GITHUB_TOKEN"`, `"action":"move","commands":["gh"`, `"reason":"no program is linked to it"`, `"tools":["shell"`, `"server":"db"`, `"keys":["DB_API_KEY"]`} {
+	for _, want := range []string{`"name":"GITHUB_TOKEN"`, `"action":"move","commands":["gh"`, `"reason":"no program is linked to it","ask":true,"plain":true`, `"app":"Cursor"`, `"guess":[`, `"tools":["shell"`, `"server":"db"`, `"keys":["DB_API_KEY"]`} {
 		must(t, strings.Contains(out, want), "no %s in %s", want, out)
 	}
 	proj := filepath.Join(s.home, "proj")
@@ -46,6 +46,12 @@ func TestDetect(t *testing.T) {
 	for _, v := range []string{other, ""} {
 		out, _, code = s.tw(v, nil, "_detect")
 		must(t, code == 0 && strings.TrimSpace(out) == "{}", "unknown: %s", out)
+	}
+
+	// A reference to another secret manager is no key.
+	for in, want := range map[string]string{"op://Private/GitHub/token": `{"source":"1Password"}`, "vault://secret/app#STRIPE_KEY": `{"name":"STRIPE_KEY","source":"HashiCorp Vault"}`, "postgres://me:pw@localhost/db": "{}"} {
+		out, _, _ = s.tw(in, nil, "_detect")
+		must(t, strings.TrimSpace(out) == want, "%s: %s", in, out)
 	}
 
 	// A second GitHub key needs another name, and gh keeps the first.

@@ -15,11 +15,20 @@ const kubeOutput = `(?:-o|--output)[=\s]*["']?(?:ya?ml|json|jsonpath|go-template
 var secretStores = []struct{ name, pattern string }{
 	{"HashiCorp Vault", `(?:vault|bao)\s+(?:kv\s+get|print\s+token|read\s[^|;&\n]*\b(?:secret|creds|kv)/)`},
 	{"AWS", `aws\s(?:[^|;&\n]*\s)?(?:secretsmanager\s+(?:batch-)?get-secret-value|ssm\s+get-parameters?(?:-by-path)?\s[^|;&\n]*--with-decryption|configure\s+export-credentials|configure\s+get\s+\S*(?:aws_secret_access_key|aws_session_token)|ecr(?:-public)?\s+get-login-password)\b`},
-	{"Google Cloud", `gcloud\s(?:[^|;&\n]*\s)?(?:secrets\s+versions\s+access|auth\s+(?:application-default\s+)?print-(?:access|identity)-token)\b`},
+	{"Docker", `(?:docker-credential-[\w.-]+\s+get|crane\s+(?:-\S+\s+)*auth\s+(?:get|token))\b`},
+	{"Terraform", `(?:[^\s|;&]*/)?terraform-credentials-[\w.-]+\s(?:[^|;&\n]*\s)?get\b`},
+	{"Hugging Face", `(?:uvx?\s+(?:run\s+)?)?hf\s+auth\s+token\b`},
+	{"uv", `uv\s+(?:-\S+\s+)*auth\s+(?:token|helper)\b`},
+	{"Cloudflare", `(?:(?:npx|bunx|pnpx|(?:pnpm|yarn|npm)(?:\s+(?:exec|dlx|run))?)\s+(?:-\S+\s+)*)?wrangler(?:@\S+)?\s+auth\s+token\b`},
+	{"Google Cloud", `gcloud\s(?:[^|;&\n]*\s)?(?:config\s+config-helper|secrets\s+versions\s+access|auth\s+(?:application-default\s+)?print-(?:access|identity)-token)\b`},
 	{"Azure", `az\s+(?:keyvault\s+secret\s+(?:show|download)|account\s+get-access-token)\b`},
 	{"Doppler", `doppler\s+secrets\s+(?:get|download)\b`},
 	{"Infisical", `infisical\s+(?:(?:secrets-manager|sm)\s+)?(?:secrets\s+get|export)\b`},
 	{"Bitwarden", `(?:bws\s+secret\s+(?:get|list)|bw\s+get\s+(?:password|item|notes|totp))\b`},
+	{"Keeper", `ksm\s(?:[^|;&\n]*\s)?(?:(?:secret|s)\s+(?:get|g|notation|n|totp|t|download|d)|profile\s+export)\b`},
+	{"Proton Pass", `pass-cli\s(?:[^|;&\n]*\s)?(?:item\s+(?:view|totp)\b|inject(?:\s+(?:-f|--force|(?:-m|--file-mode|-i|--in-file)[=\s]\S+))*\s*(?:$|[|;&)<]))`},
+	{"Dashlane", `dcli\s(?:[^|;&\n]*\s)?(?:read\b|(?:note|n|secret|id)\b|(?:password|p)\s[^|;&\n]*(?:-o|--output)[=\s]*(?:console|json)\b|inject(?:\s+(?:-i|--in)[=\s]\S+)?\s*(?:$|[|;&)<]))`},
+	{"LastPass", `lpass\s(?:[^|;&\n]*\s)?(?:show|export)\b`},
 	{"pass", `(?:pass\s+show|gopass\s+(?:show|cat))\b`},
 	{"SOPS", `sops\s(?:[^|;&\n]*\s)?(?:-d|--decrypt|decrypt)\b`},
 	{"GitHub CLI", `gh\s+auth\s+(?:token\b|status\b[^|;&\n]*\s(?:-t|--show-token)\b)`},
@@ -31,6 +40,22 @@ var secretStores = []struct{ name, pattern string }{
 	{"Heroku", `heroku\s+auth:token\b`},
 	{"Fly.io", `(?:fly|flyctl)\s+auth\s+token\b`},
 }
+
+// loginFiles are where docker, terraform and others keep a login in plain
+// text (see logins.go). Looking for them and deleting them is fine.
+const loginFiles = `(?:\.docker/config\.json|\.terraform\.d/credentials\.tfrc\.json|\.pypirc|huggingface/(?:token|stored_tokens)|uv/credentials/credentials\.toml|com\.vercel\.cli/auth\.json|\.wrangler/config/[^\s/"']*\.toml` +
+	`|gcloud/(?:credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials/[^\s"']+))`
+
+const loginFileMsg = "This file holds a program's login, so agents can't read it. Run the program itself (docker info, terraform, gcloud auth list, ...), or ask the user."
+
+// In a search, the file's name may be what is searched for, so there it counts
+// only with the home folder before it.
+var (
+	loginFile     = regexp.MustCompile(`(?:^|/)` + loginFiles + `$`)
+	loginFileRead = regexp.MustCompile(`\b(?:cat|less|more|head|tail|bat|sed|awk|strings|cut|xxd|od|hexdump|base64|cp|nl|tac|open|vim?|nano|jq|yq|sqlite3|diff|python3?|node|perl|ruby|tar|zip|curl|scp|rsync)(?:\s[^|;&\n]*)?(?:[\s"'=@/]|\\ )` + loginFiles + `(?:$|[\s"'|;&)])` +
+		`|\b(?:grep|rg|ag)\s[^|;&\n]*(?:~|\$\{?HOME\}?|/Users/[^/\s]+|/home/[^/\s]+|/root)["']?/(?:[^\s"'|;&]|\\ )*` + loginFiles + `(?:$|[\s"'|;&)])` +
+		`|<\s*["']?(?:[^\s"'|;&<>]|\\ )*` + loginFiles + `(?:$|[\s"'|;&)])`)
+)
 
 // printPos matches where a command's output reaches the agent: runPos without
 // $( and backticks, plus `ocluso run -- CMD` and `echo $(CMD)`.

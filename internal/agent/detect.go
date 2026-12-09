@@ -23,7 +23,12 @@ var Markers = []struct{ Env, Agent string }{
 	{"AIDER_MODEL", "aider"},
 	{"OPENCODE", "opencode"},
 	{"AMP_AGENT", "amp"},
+	{"GOOSE_TERMINAL", "goose"}, // "1" on the commands goose runs, with AGENT=goose (goose docs: environment-variables)
 }
+
+// agentValues are the names the AGENT variable is believed when it says: goose
+// sets it on the commands it runs (its docs). Anything else in it is only text.
+var agentValues = map[string]string{"goose": "goose"}
 
 // Detect returns (true, agentName) if the current process looks like it was
 // started by an AI agent.
@@ -43,6 +48,9 @@ func DetectEnv(getenv func(string) string) (bool, string) {
 		}
 		return true, m.Agent
 	}
+	if a := agentValues[getenv("AGENT")]; a != "" {
+		return true, a
+	}
 	return false, ""
 }
 
@@ -50,7 +58,7 @@ func DetectEnv(getenv func(string) string) (bool, string) {
 // be any text: a variable, or what an MCP client calls itself.
 func Known(name string) bool {
 	switch name { // connected by `ocluso setup`, and an MCP client that gives no name
-	case "claude-desktop", "windsurf", "devin", "vscode", "copilot", "mcp-client":
+	case "claude-desktop", "windsurf", "devin", "vscode", "copilot", "mcp-client", "junie", "zed", "cline":
 		return true
 	}
 	for _, m := range Markers {

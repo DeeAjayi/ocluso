@@ -23,7 +23,7 @@ func TestStart(t *testing.T) {
 	must(t, code != 0 && strings.Contains(errb, "not available to AI agents"), "agent: %s", errb)
 	out, _, code := s.tw("", nil, "start", "--dry-run")
 	b, _ := os.ReadFile(rc)
-	must(t, code == 0 && string(b) == src && strings.Contains(out, "for gh") && strings.Contains(out, "no program is linked"), "dry run: %s", out)
+	must(t, code == 0 && string(b) == src && strings.Contains(out, "→ gh") && strings.Contains(out, "no program is linked"), "dry run: %s", out)
 
 	// Without questions, only keys linked to a known program move.
 	out, errb, code = s.tw("", nil, "start", "--yes", "--no-check")
@@ -32,6 +32,16 @@ func TestStart(t *testing.T) {
 	out, _ = s.shell(s.home, "gh")
 	must(t, strings.Contains(out, "gh=set my=set"), "new terminal: %s", out)
 	s.assertNoLeak(gh)
+
+	// What the app sends: leave this one, and who uses that one.
+	_, errb, code = s.tw("", nil, "start", "--yes", "--no-check", "--for", "MY_API_KEY=nosuchtool")
+	must(t, code != 0 && strings.Contains(errb, "no command called nosuchtool"), "unknown command: %s", errb)
+	out, _, _ = s.tw("", nil, "start", "--dry-run", "--for", "MY_API_KEY=mytool", "--skip", "MY_API_KEY")
+	must(t, strings.Contains(out, "you chose to leave it") && strings.Contains(out, "Nothing to change"), "skip: %s", out)
+	out, _, _ = s.tw("", nil, "start", "--dry-run", "--for", "MY_API_KEY=mytool")
+	must(t, strings.Contains(out, "→ mytool"), "for: %s", out)
+	out, _, _ = s.tw("", nil, "start", "--dry-run", "--for", "MY_API_KEY=")
+	must(t, strings.Contains(out, "→ only `ocluso run`"), "for nobody: %s", out)
 
 	// With a terminal it asks. A typo keeps the good answer.
 	onTTY(t, s, s.home, nil, [][2]string{{"leave it where it is: ", "mytool, othr\n"}, {"Not found: othr", "\n"}, {"Go ahead?", "y\n"}, {"Done.", ""}}, "start", "--no-check")

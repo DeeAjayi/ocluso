@@ -187,6 +187,10 @@ func (a *App) cmdMigrate(in []string) error {
 				a.printf("  %-24s stays behind Touch ID (to change that: ocluso edit %s --no-touch-id)\n", t.Name, t.Name)
 				continue
 			}
+			if t.Login != "" {
+				a.printf("  %-24s stays in this computer's keychain: it is a program's own login\n", t.Name)
+				continue
+			}
 			if t.From != "" { // kept elsewhere on purpose
 				a.printf("  %-24s stays in %s (to copy it here: ocluso migrate --to %s %s)\n", t.Name, storeLabel(t.Store), p.str("to"), t.Name)
 				continue
@@ -211,6 +215,9 @@ func (a *App) cmdMigrate(in []string) error {
 		}
 		if t.AWSProfile != "" {
 			continue // nothing stored
+		}
+		if t.Login != "" { // two computers with one vault would overwrite each other's
+			return fmt.Errorf("%s is a program's own login, which stays in this computer's keychain", n)
 		}
 		from := kr.StoreName(n)
 		if from == to {
