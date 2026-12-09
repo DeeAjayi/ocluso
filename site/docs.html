@@ -102,6 +102,8 @@
       <li><a href="#backends">Where values are stored</a></li>
       <li><a href="#audit">Audit log</a></li>
       <li><a href="#alerts">Alerts</a></li>
+      <li><a href="#log-to">Send the log elsewhere</a></li>
+      <li><a href="#leaked">A key turned up somewhere</a></li>
       <li><a href="#hacked">After a break-in</a></li>
       <li><a href="#scripting">Scripting and JSON</a></li>
       <li><a href="#files">Files and environment</a></li>
@@ -862,7 +864,7 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
 <span class="p">$ </span>ocluso log --agents --event denied  <span class="cm"># what agents tried that was blocked</span>
 <span class="p">$ </span>ocluso log -f                       <span class="cm"># follow live</span></code></pre>
     </figure>
-    <p>The file is readable only by you and rotates at 10 MB to <code>audit.log.1</code>. Each event is also mirrored to the system log, where it is harder to rewrite quietly; on macOS:</p>
+    <p>The file is readable only by you. It keeps 10 files of 10 MB, about 130,000 uses. Each event is also mirrored to the system log, where it is harder to rewrite quietly; on macOS:</p>
     <figure class="code">
 <pre><code><span class="p">$ </span>log show --last 1d --predicate 'eventMessage CONTAINS "ocluso audit"'
 <span class="p">$ </span>ocluso log --verify     <span class="cm"># was anything removed or changed?</span></code></pre>
@@ -879,6 +881,15 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
 <span class="p">$ </span>ocluso log --to off</code></pre>
     </figure>
     <p>Only the time, the key's name, who used it and the result are sent, never a key. <code>--level full</code> adds the program's name and the folder, not what was typed after it. Entries wait on this machine while the receiver is down. Each one is numbered, so the receiver can see when one is missing. <a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/LOGS.md">An example receiver and the details</a>.</p>
+    <p>New in 0.11: <code>--level trace</code> also sends the person, the computer, the AI session, where the key went and a fingerprint of long random keys. It is off until you or your company switch it on, and tells who worked on what, so say so first.</p>
+    <p>Ocluso also sends to Splunk, Datadog, Grafana Loki, Elasticsearch and anything that takes OpenTelemetry: <code>splunk+https://…</code>, <code>datadog+https://…</code>, <code>loki+https://…</code>, <code>elastic+https://…</code>, <code>otlp+https://…</code>. These were tested with stand-ins made from the products' documentation, not with the products.</p>
+    <h3 id="leaked">A key turned up somewhere</h3>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso log --leaked        <span class="cm"># paste it at the hidden prompt: where this computer used it</span>
+<span class="p">$ </span>ocluso log --session ID    <span class="cm"># everything one AI session did</span>
+<span class="p">$ </span>ocluso log --id ID         <span class="cm"># one use, from start to end</span></code></pre>
+    </figure>
+    <p>The key is not stored or sent. With <code>trace</code>, search your log product for the fingerprint it prints. GitHub's audit log can find the same token by it.</p>
     <div class="note">
       <p>The log is evidence, not proof. It records what went through ocluso on this machine. A process running as you could edit the file, and a direct keychain read that slips past the guard will not appear in it.</p>
     </div>
