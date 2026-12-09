@@ -131,7 +131,7 @@ func TestFourMoreManagersNeverAsk(t *testing.T) {
 		{lpassRef, "lpass", `[ -z "$LPASS_ASKPASS$LPASS_PINENTRY$OTHER_TOKEN" ] && [ "$LPASS_DISABLE_PINENTRY" = 1 ] && [ "$LPASS_HOME" = /mine ]`},
 		{dlRef, "dcli", `[ -z "$DASHLANE_MASTER_PASSWORD$OTHER_TOKEN" ]`},
 	} {
-		o, _ := tool(t, c.bin, c.check+" && echo "+secret+` && ! : > /dev/tty`)
+		o, _ := tool(t, c.bin, c.check+" && echo "+secret+` && ! ( : > /dev/tty ) 2>/dev/null`)
 		if v, err := read(o, c.ref); v != secret {
 			t.Errorf("%s: %v", c.bin, err)
 		}

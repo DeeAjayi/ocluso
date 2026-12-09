@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -216,7 +217,11 @@ var terminalPath = sync.OnceValue(func() string {
 	if filepath.Base(shell) == "fish" {
 		path = "(string join : $PATH)"
 	}
-	cmd := exec.CommandContext(ctx, shell, "-i", "-l", "-c", "printf '%s%s%s' "+mark+" "+path+" "+mark)
+	how := []string{"-i"}
+	if runtime.GOOS == "darwin" { // a terminal there opens a login shell, elsewhere it doesn't
+		how = append(how, "-l")
+	}
+	cmd := exec.CommandContext(ctx, shell, append(how, "-c", "printf '%s%s%s' "+mark+" "+path+" "+mark)...)
 	cmd.Dir, cmd.WaitDelay = config.Home(), time.Second
 	out, _ := cmd.Output()
 	if p := strings.Split(string(out), mark); len(p) == 3 {
