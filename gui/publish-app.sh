@@ -54,5 +54,8 @@ git add Casks/ocluso-app.rb
 if git diff --cached --quiet; then echo "the cask is already at $VERSION"; exit 0; fi
 git -c user.name="$(git -C "$OLDPWD" config user.name)" -c user.email="$(git -C "$OLDPWD" config user.email)" \
   commit -q -m "ocluso-app $VERSION"
-git -c credential.helper= -c credential.helper='!gh auth git-credential' push -q origin HEAD:main
+# The token from ocluso run, handed to git without being printed.
+: "${GITHUB_TOKEN:?run it with: ocluso run -t GITHUB_TOKEN -- gui/publish-app.sh}"
+git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f' \
+  push -q origin HEAD:main
 echo "published: brew install --cask deeajayi/tap/ocluso-app"
