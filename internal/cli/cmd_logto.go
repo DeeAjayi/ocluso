@@ -48,7 +48,10 @@ func logDest(f *store.File) (d *shiplog.Dest, by string) {
 	if err != nil {
 		return nil, ""
 	}
-	return &shiplog.Dest{URL: u, Level: firstNonEmpty(level, "names")}, by
+	if levelSays[level] == "" { // none, or one of a newer ocluso
+		level = "names"
+	}
+	return &shiplog.Dest{URL: u, Level: level}, by
 }
 
 // logDestReady adds what sending needs: the token and certificates.
@@ -99,8 +102,11 @@ func logToken(s *store.LogTo, u *url.URL) string {
 }
 
 func storedIn(f *store.File) func(string) bool {
-	return func(n string) bool { return f != nil && f.Get(n) != nil }
+	return func(n string) bool { return f != nil && f.Get(n) != nil || brokerHas(n) }
 }
+
+// brokerHas knows the keys of a broker that has a keychain of its own.
+var brokerHas = func(string) bool { return false }
 
 // ship queues an entry that was just logged. It must never get in the way.
 func ship(e audit.Entry) {
@@ -109,7 +115,10 @@ func ship(e audit.Entry) {
 	if d == nil {
 		return
 	}
-	logQueue().Add(shiplog.From(e, d.Level, storedIn(f)))
+	if e.Extra && d.Level != "trace" {
+		return // people agreed to the other levels before there were such entries
+	}
+	logQueue().Add(logRecord(e, d.Level, f))
 	startSender()
 }
 
@@ -188,10 +197,25 @@ func (a *App) runSender(ctx context.Context, linger time.Duration, beat func(boo
 	}, beat, linger)
 }
 
+// signOfLife is a heartbeat's content. At level trace it says which computer
+// the device id belongs to.
+func signOfLife(level string, f *store.File) (r shiplog.Record) {
+	if level == "trace" {
+		r = logRecord(audit.Entry{}, level, f)
+	}
+	r.Version = Version
+	return r
+}
+
 // heartbeat adds, once a day, how many lines of the last 24 hours were removed
 // from the local log, as far as the system's copy can tell.
 func (a *App) heartbeat(daily bool) shiplog.Record {
 	r := shiplog.Record{Version: Version}
+	if f, err := a.load(); err == nil {
+		if d, _ := logDest(f); d != nil {
+			r = signOfLife(d.Level, f)
+		}
+	}
 	if daily && !audit.TestsOptOut() {
 		if sys, err := audit.System(time.Now().Add(-24 * time.Hour)); err == nil {
 			if gone, err := audit.Missing(sys); err == nil {
@@ -228,6 +252,13 @@ func logRequired() error {
 	return nil
 }
 
+// levelSays tells in short what each level sends.
+var levelSays = map[string]string{
+	"names": "time, key name, who, result",
+	"full":  "time, key name, who, result, program, folder",
+	"trace": "time, key name, who, result, program, folder, user name, computer name, AI session, where a key went, why one was refused, key fingerprints",
+}
+
 func (a *App) cmdLogTo(p *args) error {
 	to := p.str("to")
 	if to == "" && len(p.pos) == 1 {
@@ -235,14 +266,14 @@ func (a *App) cmdLogTo(p *args) error {
 	} else if len(p.pos) > 0 {
 		return usagef("usage: ocluso log --to [URL | off]")
 	}
-	for _, o := range []string{"since", "token", "agents", "event", "limit", "follow", "verify"} {
+	for _, o := range []string{"since", "token", "agents", "event", "limit", "follow", "verify", "session", "id", "leaked"} {
 		if p.has(o) {
 			return usagef("--%s does not go with --to", o)
 		}
 	}
 	level := p.str("level")
-	if level != "" && level != "names" && level != "full" {
-		return usagef("--level is names or full")
+	if level != "" && levelSays[level] == "" {
+		return usagef("--level is names, full or trace")
 	}
 	f, err := a.load()
 	if err != nil {
@@ -314,8 +345,12 @@ func (a *App) logToOn(p *args, old *store.LogTo, before *shiplog.Dest, to, level
 		s.CAFile, s.CASum, s.Store, s.Service = old.CAFile, old.CASum, old.Store, old.Service
 	}
 	what := "the time, the key's name, who used it (you or which AI agent) and whether it worked"
-	if level == "full" {
+	if level != "names" {
 		what += ", and the program, the folder and how long it took"
+	}
+	if level == "trace" {
+		what += ".\nLevel trace also sends who and where you are: your user name, this computer's name, the id of the AI agent's conversation, the MCP app, the repository or host a key went to, " +
+			"why one was refused, and a fingerprint of each key (SHA-256, or the AWS access key id), so that a leaked key can be traced back to this computer"
 	}
 	a.printf("From now on, ocluso sends every use of a key to %s: %s.\nNever a key itself. See exactly what: ocluso log --to --preview --level %s\n", u.Host, what, level)
 	if !p.has("yes") {
@@ -328,7 +363,7 @@ func (a *App) logToOn(p *args, old *store.LogTo, before *shiplog.Dest, to, level
 	}
 	token := ""
 	switch {
-	case u.Scheme != "https":
+	case u.Scheme == "syslog+tls":
 	case p.has("stdin"), a.stdinTTY() && logToken(s, u) == "" && a.confirm("Does "+u.Host+" want a token?"):
 		if token, err = a.readValue(p, "the token for "+u.Host, nil); err == nil {
 			err = validateValue(token)
@@ -450,7 +485,7 @@ func (a *App) logToStatus(p *args, d *shiplog.Dest, by string) error {
 		who = "set by your company's policy"
 	}
 	a.printf("Your activity is sent to %s (%s).\n", d.URL, who)
-	a.printf("  what           %s. See it: ocluso log --to --preview\n", map[string]string{"names": "time, key name, who, result", "full": "time, key name, who, result, program, folder"}[d.Level])
+	a.printf("  what           %s. See it: ocluso log --to --preview\n", "level "+d.Level+": "+levelSays[d.Level])
 	a.printf("  this device    %s\n", firstNonEmpty(x.Device, "no id yet"))
 	last := "never"
 	if x.OK != nil {
@@ -478,13 +513,18 @@ func (a *App) previewLog(f *store.File, level string) error {
 	}
 	enc := json.NewEncoder(a.Stdout)
 	for i, e := range es {
-		r := shiplog.From(e, level, storedIn(f))
+		if e.Extra && level != "trace" {
+			continue
+		}
+		r := logRecord(e, level, f)
 		r.Device, r.Seq = firstNonEmpty(x.Device, "random-id"), x.Seq+int64(i)+1
 		if err := enc.Encode(r); err != nil {
 			return err
 		}
 	}
-	return enc.Encode(shiplog.Record{Device: firstNonEmpty(x.Device, "random-id"), Seq: x.Seq + int64(len(es)) + 1, Time: a.Now().UTC(), Event: "heartbeat", Version: Version})
+	beat := signOfLife(level, f)
+	beat.Device, beat.Seq, beat.Time, beat.Event = firstNonEmpty(x.Device, "random-id"), x.Seq+int64(len(es))+1, a.Now().UTC(), "heartbeat"
+	return enc.Encode(beat)
 }
 
 // logTo reports on sending, for doctor.
@@ -511,6 +551,6 @@ func (d *doctor) logTo() {
 	case x.Oldest != nil && time.Since(*x.Oldest) > 24*time.Hour:
 		d.warn("log-to", title, "entries have been waiting for more than a day: "+printable(firstNonEmpty(x.Error, "no error so far")), fix)
 	default:
-		d.ok("log-to", title, fmt.Sprintf("%s, %s; %s waiting", who, to.Level, plural(int(x.Backlog), "entry")))
+		d.ok("log-to", title, fmt.Sprintf("%s, level %s (%s); %s waiting", who, to.Level, levelSays[to.Level], plural(int(x.Backlog), "entry")))
 	}
 }

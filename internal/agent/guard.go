@@ -221,7 +221,7 @@ func EvaluateWritePath(path string, configDirs ...string) Decision {
 	switch {
 	case strings.HasSuffix(p, "/trusted-projects.json") || p == "trusted-projects.json":
 		return deny("project-trust", "Approving a repository's .ocluso.toml is the user's decision. Ask them to run `ocluso trust` in the repository.")
-	case strings.Contains(p, "ocluso/ship/") || strings.HasSuffix(p, "ocluso/audit.log") || strings.HasSuffix(p, "ocluso/audit.log.1"):
+	case strings.Contains(p, "ocluso/ship/") || strings.HasSuffix(strings.TrimRight(p, "0123456789."), "ocluso/audit.log"):
 		return deny("audit-tamper", "Modifying or deleting ocluso's audit log is blocked for agents.")
 	}
 	return Decision{}

@@ -1,9 +1,11 @@
 package audit
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,5 +73,58 @@ func TestSystemLogNeverDelays(t *testing.T) {
 	atMost(50*time.Millisecond, func() { time.Sleep(5 * time.Second) })
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("waited %s", d)
+	}
+}
+
+// Many commands see a full file at once: one puts it away, and nothing that
+// was kept before gets lost.
+func TestRotationKeepsHistory(t *testing.T) {
+	t.Setenv("OCLUSO_NO_SYSLOG", "1")
+	SetPath(filepath.Join(t.TempDir(), "audit.log"))
+	fill := strings.Repeat(strings.Repeat("x", 100<<10)+"\n", MaxSize/(100<<10)+1)
+	for round := range keepOld + 2 {
+		f, _ := os.OpenFile(Path(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		f.WriteString(fill)
+		f.Close()
+		var wg sync.WaitGroup
+		for i := range 20 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				Log(Entry{Event: "access", ID: fmt.Sprintf("%02d-%02d", round, i), Actor: "codex", Session: fmt.Sprintf("session-%02d", round)})
+			}()
+		}
+		wg.Wait()
+	}
+	files, _ := filepath.Glob(Path() + "*")
+	all, _ := Read(Filter{Old: true})
+	if len(files) != keepOld+2 || len(all) < 20*keepOld { // and the lock
+		t.Fatalf("%d entries in %v", len(all), files)
+	}
+	for i := 1; i < len(all); i++ {
+		if all[i].ID[:2] < all[i-1].ID[:2] {
+			t.Fatalf("%s after %s", all[i].ID, all[i-1].ID)
+		}
+	}
+	if some, _ := Read(Filter{}); len(some) >= len(all)/2 {
+		t.Errorf("everyday reading takes %d of %d", len(some), len(all))
+	}
+	if one, _ := Read(Filter{Old: true, Session: "session-05"}); len(one) != 20 {
+		t.Errorf("session: %d", len(one))
+	}
+	if one, _ := Read(Filter{Old: true, ID: "05-07"}); len(one) != 1 {
+		t.Errorf("id: %d", len(one))
+	}
+}
+
+func TestFilterByKey(t *testing.T) {
+	e := Entry{Keys: []Key{{Name: "A", Print: "sha256:x"}, {Name: "B", ID: "AKIA"}}}
+	for p, want := range map[string]bool{"": true, "sha256:x": true, "AKIA": true, "y": false} {
+		if (Filter{Print: p}).Match(e) != want {
+			t.Error(p)
+		}
+	}
+	if (Filter{ID: "a"}).Match(Entry{}) {
+		t.Error("entries without an id")
 	}
 }

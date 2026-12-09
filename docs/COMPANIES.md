@@ -62,8 +62,8 @@ A file that only root can write sets rules the user can't switch off in Ocluso:
 | `approve_token` | That server's token. Everybody on the laptop can read this file, so it must only allow making requests and reading one by its id |
 | `forbid_no_mask` | No unmasked output |
 | `ca_file` | Extra root certificates for your gateway, log receiver and approval server, in a file only root can write |
-| `log_to` | Send activity there: `https://…` or `syslog+tls://host:6514`. From ocluso 0.5; older versions refuse a policy with it, so update first. See [LOGS.md](LOGS.md) |
-| `log_level` | `names` (time, key name, who, result) or `full` (also the program's name and the folder, not its arguments) |
+| `log_to` | Send activity there: `https://…`, `syslog+tls://host:6514`, or from ocluso 0.11 `splunk+https://`, `datadog+https://`, `loki+https://`, `elastic+https://` or `otlp+https://`. From ocluso 0.5; older versions refuse a policy with it, so update first. See [LOGS.md](LOGS.md) |
+| `log_level` | `names` (time, key name, who, result) or `full` (also the program's name and the folder, not its arguments). From ocluso 0.11 also `trace`: the user's and the computer's name, the AI session, where a key went, why one was refused, and key fingerprints. Older versions refuse a policy with it. See [LOGS.md](LOGS.md#levels-what-each-one-sends) |
 | `log_token` | The receiver's token. Everybody on the laptop can read this file, so it must only allow adding lines |
 | `log_required` | If lines were lost because the queue was full, or the queue can't be used: `warn` says so in `ocluso policy`, `block` stops ocluso from using keys until that is solved |
 

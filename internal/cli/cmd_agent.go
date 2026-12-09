@@ -263,6 +263,7 @@ func (a *App) cmdHook(in []string) error {
 	var input map[string]any
 	_ = json.Unmarshal(raw, &input)
 	str := func(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+	a.session = audit.PlainID(firstNonEmpty(str(input, "session_id"), str(input, "conversation_id")))
 	switch in[0] {
 	case "claude-pre-tool-use", "codex-pre-tool-use": // Codex uses the same tool names and JSON
 		actor := map[bool]string{true: "codex", false: "claude-code"}[in[0] == "codex-pre-tool-use"]

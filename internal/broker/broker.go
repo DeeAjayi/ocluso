@@ -83,7 +83,7 @@ type Daemon struct {
 	// own settings and the company's policy say. nil: nothing more to ask.
 	May func(actor, token string) error
 
-	// audit and now are injectable for tests.
+	// audit and now are injectable for tests, and Log sets the first.
 	audit func(audit.Entry)
 	now   func() time.Time
 
@@ -108,6 +108,9 @@ func New(keys keyring.Backend, p *Policy, owner int) *Daemon {
 		sessions: make(chan struct{}, maxSessions),
 	}
 }
+
+// Log replaces what happens to the daemon's log entries.
+func (d *Daemon) Log(f func(audit.Entry)) { d.audit = f }
 
 // Serve listens on the unix socket at path until the listener is closed. A
 // stale socket from a crashed daemon is removed, a live one is refused, and
@@ -240,7 +243,27 @@ func (d *Daemon) handle(c *net.UnixConn) {
 		writeReply(c, Reply{Error: err.Error()})
 		return
 	}
-	what := req.Op + " " + host
+	// Who asked, not who started the daemon.
+	exe, _ := agent.Program(pid)
+	asks := audit.Entry{Actor: actor, Via: "broker", Tokens: []string{req.Token}, PID: pid, Cwd: "/", Command: req.Op + " -> " + host, Parent: fmt.Sprintf("%s[%d]", filepath.Base(exe), pid)}
+	if exe == "" {
+		asks.Parent = fmt.Sprintf("[%d]", pid)
+	}
+	if actor != "human" {
+		asks.Session = audit.SessionFrom(func(k string) string { return agent.EnvOf(pid, k) })
+	}
+	entry := func(event, result string) audit.Entry {
+		e := asks
+		e.Time, e.Event, e.Result = d.now(), event, result
+		return e
+	}
+	// failed is for a key that was allowed and not given.
+	failed := func(why string) {
+		e := entry("failed", why)
+		e.Extra = true
+		d.audit(e)
+		writeReply(c, Reply{Error: why})
+	}
 
 	logged := false
 	tp, deny := d.Authorize(actor, req.Token, host)
@@ -253,10 +276,7 @@ func (d *Daemon) handle(c *net.UnixConn) {
 	}
 	if deny != "" {
 		if !logged {
-			d.audit(audit.Entry{
-				Time: d.now(), Event: "denied", Actor: actor, Via: "broker",
-				Tokens: []string{req.Token}, PID: pid, Command: what, Result: deny,
-			})
+			d.audit(entry("denied", deny))
 		}
 		writeReply(c, Reply{Error: deny})
 		return
@@ -266,7 +286,7 @@ func (d *Daemon) handle(c *net.UnixConn) {
 	case d.sessions <- struct{}{}:
 		defer func() { <-d.sessions }()
 	default:
-		writeReply(c, Reply{Error: "too many broker sessions are open; close one and try again"})
+		failed("too many broker sessions are open; close one and try again")
 		return
 	}
 
@@ -276,35 +296,29 @@ func (d *Daemon) handle(c *net.UnixConn) {
 		if errors.Is(err, keyring.ErrNotFound) {
 			msg = fmt.Sprintf("no value stored for %q", req.Token)
 		}
-		writeReply(c, Reply{Error: msg})
+		failed(msg)
 		return
 	}
 
 	sess, rep, err := openSession(req.Op, req.Token, host, tp, value)
 	if err != nil {
-		writeReply(c, Reply{Error: err.Error()})
+		failed(err.Error())
 		return
 	}
 	defer sess.close()
 
-	id := audit.NewID()
-	start := d.now()
-	d.audit(audit.Entry{
-		Time: start, ID: id, Event: "access", Actor: actor, Via: "broker",
-		Tokens: []string{req.Token}, PID: pid, Command: what,
-	})
+	asks.ID = audit.NewID()
+	given := entry("access", "")
+	d.audit(given)
 	writeReply(c, rep)
 
 	// The gateway lives as long as the caller holds the control connection.
 	io.Copy(io.Discard, c)
 
 	reqs, errs, red := sess.stats()
-	d.audit(audit.Entry{
-		Time: d.now(), ID: id, Event: "end", Actor: actor, Via: "broker",
-		Tokens: []string{req.Token}, PID: pid, Command: what,
-		DurationMS: d.now().Sub(start).Milliseconds(),
-		Requests:   reqs, Errors: errs, Redactions: red,
-	})
+	end := entry("end", "")
+	end.DurationMS, end.Requests, end.Errors, end.Redactions = end.Time.Sub(given.Time).Milliseconds(), reqs, errs, red
+	d.audit(end)
 }
 
 // gatewaySession is one open gateway, HTTP or git.

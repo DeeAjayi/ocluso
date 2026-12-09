@@ -12,6 +12,9 @@ import (
 type Router struct {
 	// Fetched, if set, is told each value read from another secret manager.
 	Fetched func(name, value string)
+	// Seen, if set, is told of every value that was read for use or stored, and
+	// of every read for use that failed.
+	Seen func(name, value string, use bool, err error)
 	// Allow, if set, is asked before Fetch reads a value, and can refuse.
 	Allow func(name string) error
 	// NewName is where new tokens go (settings), Legacy where tokens with no
@@ -73,7 +76,11 @@ func (r *Router) Set(name, value string) error {
 	if err != nil {
 		return err
 	}
-	return b.Set(name, value)
+	err = b.Set(name, value)
+	if err == nil && r.Seen != nil {
+		r.Seen(name, value, false, nil)
+	}
+	return err
 }
 
 // external is a store that belongs to another secret manager. Reading it can
@@ -135,10 +142,13 @@ func (r *Router) Fetch(name string) (string, error) {
 		return r.Get(name)
 	}
 	b, err := r.For(name)
-	if err != nil {
-		return "", err
+	v := ""
+	if err == nil {
+		v, err = b.Get(name)
 	}
-	v, err := b.Get(name)
+	if r.Seen != nil {
+		r.Seen(name, v, true, err)
+	}
 	if err == nil && r.Fetched != nil && (IsExternal(b) != "" || r.StoreName(name) == OnePasswordName) {
 		r.Fetched(name, v)
 	}

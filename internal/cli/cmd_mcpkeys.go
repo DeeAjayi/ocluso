@@ -529,6 +529,7 @@ func (a *App) cmdMCPRun(in []string) (int, error) {
 				return exitErr, errors.New(why + ". Give the server a key of its own")
 			}
 		}
+		a.want(names...)
 		for _, n := range names {
 			if t := f.Get(n); t == nil || t.AWSProfile != "" {
 				return exitErr, fmt.Errorf("this MCP server needs the token %s, which is not stored; add it: ocluso add %s", n, n)

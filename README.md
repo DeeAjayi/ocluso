@@ -884,8 +884,10 @@ Every time a value leaves the Keychain, ocluso appends one JSON line to
 - the command (masked) and working directory
 - the parent process (e.g. `zsh[812]`, `node[4410]`), and the exit code and duration in a
   matching `end` line
+- which key it was: a fingerprint of random keys in a known format (never of passwords), an AWS access key
+  id or an SSH fingerprint
 
-Blocked attempts (guard hooks, off-limits tokens, refused `copy`/`--no-mask`), checks,
+A key that was wanted and could not be used leaves a `failed` line. Blocked attempts (guard hooks, off-limits tokens, refused `copy`/`--no-mask`), checks,
 copies (CLI and app), add/rotate/edit/remove and setup/teardown are logged too.
 
 ```bash
@@ -893,9 +895,13 @@ ocluso log                         # last 50 events
 ocluso log GITHUB_TOKEN --since 7d # one token
 ocluso log --agents --event denied # what agents tried that was blocked
 ocluso log -f                      # follow live
+ocluso log --session 0b7f9c9e      # one conversation of an AI agent
+ocluso log --id a1b2c3d4e5f6       # one use from start to end; the id is in the last column
+ocluso log --leaked                # paste a key that turned up somewhere: who used it here?
 ```
 
-The file is mode 0600 and rotates at 10 MB to `audit.log.1`. Each event is also mirrored to
+The file is mode 0600. At 10 MB it becomes `audit.log.1`, and nine older files are kept: more than a year for most
+people. Each event is also mirrored to
 the system log (macOS unified log / syslog), where it is harder to quietly rewrite:
 `log show --last 1d --predicate 'eventMessage CONTAINS "ocluso audit"'`. Set
 `OCLUSO_NO_SYSLOG=1` to disable the mirror (agents can't). `ocluso log --verify` compares the two and shows
@@ -909,20 +915,22 @@ Off unless you, or your company's policy, turn it on:
 ```bash
 ocluso log --to --preview                              # exactly what would be sent
 ocluso log --to https://logs.example.com/ocluso        # or syslog+tls://logs.example.com:6514
+ocluso log --to splunk+https://splunk.example.com:8088 # also datadog+, loki+, elastic+ and otlp+https://
 ocluso log --to                                        # where it goes, last success, what is waiting
 ocluso log --to off
 ```
 
 By default only the time, the key's name, who used it and the result are sent. `--level full` adds the
 program's name, the folder and how long it took. What follows the program's name is never sent, because somebody may have typed a
-key there. Commands don't wait for it: a small process
+key there. `--level trace` also says who and where: your user name, the computer's name, the AI agent's session, where a key went,
+why one was refused, and a fingerprint of the key, so that a leak can be traced. Commands don't wait for it: a small process
 sends the entries, tries again later if the receiver is down, and ends when it is done.
 
 Each line has a random device id and the next number, so the receiver sees what is missing or came
 twice. A daily sign of life says how many lines were lost, or removed from the local log. It is sent when
 you use ocluso, so a laptop that is off is silent too. With syslog there are no receipts, so a line can get
-lost when a connection breaks. [docs/LOGS.md](docs/LOGS.md) has an example receiver and settings for Vector
-and Datadog.
+lost when a connection breaks. [docs/LOGS.md](docs/LOGS.md) has an example receiver and the settings for Splunk, Datadog, Grafana Loki,
+Elasticsearch, OpenTelemetry, Axiom, Better Stack, Sumo Logic and Vector.
 
 ### Providers and checks
 

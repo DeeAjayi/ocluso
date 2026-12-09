@@ -2,7 +2,7 @@
 // the value itself.
 //
 // Entries are JSON lines appended to ~/.config/ocluso/audit.log (0600,
-// rotated at 10 MB to audit.log.1) and mirrored to the system log (macOS
+// rotated at 10 MB to audit.log.1 and on to audit.log.9) and mirrored to the system log (macOS
 // unified log / syslog) as a second copy that a process running as you can
 // add to but not quietly rewrite:
 //
@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,7 +37,7 @@ import (
 type Entry struct {
 	Time    time.Time `json:"time"`
 	ID      string    `json:"id,omitempty"`     // links an "access" to its "end"
-	Event   string    `json:"event"`            // access | end | denied | check | copy | add | rotate | cancel | edit | remove | setup | teardown
+	Event   string    `json:"event"`            // access | end | denied | failed | read | check | copy | add | rotate | cancel | edit | remove | setup | teardown
 	Actor   string    `json:"actor"`            // "human" or the agent's name (claude-code, codex, cursor, mcp-client…)
 	Client  string    `json:"client,omitempty"` // what an MCP client calls itself, e.g. "Zed 1.2"
 	Via     string    `json:"via,omitempty"`    // run | shim | mcp | check | cli | gui | hook
@@ -46,7 +48,7 @@ type Entry struct {
 	Parent  string    `json:"parent,omitempty"` // parent process name and pid, e.g. "zsh[123]"
 	Chain   []string  `json:"chain,omitempty"`  // the programs behind it, nearest first: sh, node, npm install, zsh, Terminal
 	// Session is the agent's own id for the conversation it runs in, when it
-	// says so. It tells two sessions of one agent apart; it is never sent on.
+	// says so. It tells two sessions of one agent apart. Only level trace sends it.
 	Session    string `json:"session,omitempty"`
 	Result     string `json:"result,omitempty"` // exit code, check status, guard rule…
 	DurationMS int64  `json:"duration_ms,omitempty"`
@@ -55,6 +57,22 @@ type Entry struct {
 	Requests   int64 `json:"requests,omitempty"`
 	Errors     int64 `json:"errors,omitempty"`
 	Redactions int64 `json:"redactions,omitempty"`
+	// Keys tells which key was behind a name. Only level trace sends it.
+	Keys []Key `json:"keys,omitempty"`
+	// Extra marks entries that did not exist when people agreed to the levels
+	// names and full. Only level trace sends them.
+	Extra bool `json:"extra,omitempty"`
+}
+
+// Key identifies a key without giving it away.
+type Key struct {
+	Name     string `json:"name"`
+	Provider string `json:"provider,omitempty"`
+	// Print is "sha256:" and the base64 of the key's SHA-256, as in GitHub's
+	// audit log. Only for long random keys: anything else could be guessed.
+	Print string `json:"print,omitempty"`
+	// ID is public: an AWS access key id, or the fingerprint sshd logs.
+	ID string `json:"id,omitempty"`
 }
 
 var sessionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_-]{7,63}$`)
@@ -65,17 +83,69 @@ func session() string { return SessionID() }
 
 // SessionID is the id the agent that started this process gives its
 // conversation, "" if it gives none or something that isn't a plain id.
-func SessionID() string {
+func SessionID() string { return SessionFrom(os.Getenv) }
+
+// SessionFrom is SessionID for another process's variables.
+func SessionFrom(getenv func(string) string) string {
 	for _, v := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"} {
-		if s := os.Getenv(v); sessionRe.MatchString(s) {
+		if s := PlainID(getenv(v)); s != "" {
 			return s
 		}
 	}
 	return ""
 }
 
-// MaxSize triggers rotation.
-const MaxSize = 10 << 20
+// PlainID returns s if it is a plain id, else "".
+func PlainID(s string) string {
+	if !sessionRe.MatchString(s) {
+		return ""
+	}
+	return s
+}
+
+// MaxSize triggers rotation. With keepOld older files that is 100 MB at most:
+// months for most people, and some weeks for somebody whose agents use keys
+// thousands of times a day. Leaks are often found that late.
+const (
+	MaxSize = 10 << 20
+	keepOld = 9
+)
+
+// files returns the log's files, oldest first. recent leaves out all but the
+// newest two, which is enough for everything that runs often.
+func files(recent bool) (out []string) {
+	for i := keepOld; i > 0; i-- {
+		if i == 1 || !recent {
+			out = append(out, path+"."+strconv.Itoa(i))
+		}
+	}
+	return append(out, path)
+}
+
+// rotate makes room if the file is full. One process at a time, and it looks
+// again: a second one would push out what the first has just put away.
+func rotate() {
+	full := func() bool { fi, err := os.Stat(path); return err == nil && fi.Size() > MaxSize }
+	if !full() {
+		return
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil || !full() {
+		return
+	}
+	fs := files(false)
+	for i := range fs[1:] {
+		if _, err := os.Lstat(fs[i+1]); err == nil {
+			if os.Rename(fs[i+1], fs[i]) != nil {
+				return
+			}
+		}
+	}
+}
 
 var path string
 
@@ -145,9 +215,7 @@ func Log(e Entry, secrets ...redact.Secret) {
 	}
 	b = append(b, '\n')
 	_ = os.MkdirAll(filepath.Dir(path), 0o700)
-	if fi, err := os.Stat(path); err == nil && fi.Size() > MaxSize {
-		_ = os.Rename(path, path+".1")
-	}
+	rotate()
 	// O_APPEND writes below PIPE_BUF are atomic, so concurrent ocluso
 	// processes don't interleave lines.
 	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
@@ -253,7 +321,7 @@ func Missing(system []string) ([]Entry, error) {
 	have := map[string]bool{}
 	const n = 120 // holds the time to the microsecond and the id
 	key := func(l string) string { return l[:min(len(l), n)] }
-	for _, p := range []string{path + ".1", path} {
+	for _, p := range files(true) {
 		b, err := os.ReadFile(p)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
@@ -282,17 +350,25 @@ type Filter struct {
 	Token     string
 	AgentOnly bool
 	Event     string
-	Limit     int // newest N; 0 = all
+	Session   string // the start is enough
+	ID        string // one use, from its start to its end
+	Print     string // a key's print or public id
+	Limit     int    // newest N; 0 = all
+	Old       bool   // look in the older files too
 }
 
-func (f Filter) match(e Entry) bool {
+// Match reports whether e passes the filter.
+func (f Filter) Match(e Entry) bool {
 	if !f.Since.IsZero() && e.Time.Before(f.Since) {
 		return false
 	}
 	if f.AgentOnly && (e.Actor == "" || e.Actor == "human") {
 		return false
 	}
-	if f.Event != "" && e.Event != f.Event {
+	if f.Event != "" && e.Event != f.Event || !strings.HasPrefix(e.Session, f.Session) || f.ID != "" && (e.ID == "" || !strings.HasPrefix(e.ID, f.ID)) {
+		return false
+	}
+	if f.Print != "" && !slices.ContainsFunc(e.Keys, func(k Key) bool { return k.Print == f.Print || k.ID == f.Print }) {
 		return false
 	}
 	if f.Token != "" {
@@ -307,31 +383,37 @@ func (f Filter) match(e Entry) bool {
 	return true
 }
 
-// Each calls fn for every entry, oldest first (rotated file included). Lines
+// Each calls fn for the entries of the newest two files, oldest first. Lines
 // that are damaged or absurdly long are skipped.
-func Each(fn func(Entry)) error {
-	// The current file is opened first: if the log rotates in between, the
-	// older name then leads to the same file, which must not count twice.
-	cur, err := os.Open(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	old, err := os.Open(path + ".1")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		old = nil // the newer half is still worth having
-	}
-	if cur != nil && old != nil {
-		a, _ := cur.Stat()
-		if b, _ := old.Stat(); os.SameFile(a, b) {
-			old.Close()
-			old = nil
+func Each(fn func(Entry)) error { return each(true, fn) }
+
+func each(recent bool, fn func(Entry)) error {
+	// The newest file is opened first: if the log rotates in between, the next
+	// name then leads to the same file, which must not count twice.
+	names := files(recent)
+	var open []*os.File
+	defer func() {
+		for _, f := range open {
+			f.Close()
 		}
-	}
-	for _, fh := range []*os.File{old, cur} {
-		if fh == nil {
+	}()
+	for i := len(names) - 1; i >= 0; i-- {
+		f, err := os.Open(names[i])
+		if err != nil {
+			if i == len(names)-1 && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			continue // the newer part is still worth having
+		}
+		fi, err := f.Stat()
+		same := func(o *os.File) bool { x, err := o.Stat(); return err == nil && os.SameFile(x, fi) }
+		if err != nil || slices.ContainsFunc(open, same) {
+			f.Close()
 			continue
 		}
-		defer fh.Close()
+		open = append(open, f)
+	}
+	for _, fh := range slices.Backward(open) {
 		r := bufio.NewReaderSize(fh, 256<<10)
 		for long := false; ; {
 			line, err := r.ReadSlice('\n')
@@ -348,26 +430,16 @@ func Each(fn func(Entry)) error {
 	return nil
 }
 
-// Read returns matching entries, oldest first (rotated file included).
+// Read returns matching entries, oldest first.
 func Read(f Filter) ([]Entry, error) {
 	var out []Entry
-	for _, p := range []string{path + ".1", path} {
-		fh, err := os.Open(p)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
+	err := each(!f.Old, func(e Entry) {
+		if f.Match(e) {
+			out = append(out, e)
 		}
-		if err != nil {
-			return nil, err
-		}
-		sc := bufio.NewScanner(fh)
-		sc.Buffer(make([]byte, 64*1024), 1<<20)
-		for sc.Scan() {
-			var e Entry
-			if json.Unmarshal(sc.Bytes(), &e) == nil && f.match(e) {
-				out = append(out, e)
-			}
-		}
-		fh.Close()
+	})
+	if err != nil {
+		return nil, err
 	}
 	if f.Limit > 0 && len(out) > f.Limit {
 		out = out[len(out)-f.Limit:]

@@ -292,6 +292,7 @@ type sshSession struct {
 	withheld []string // keys this agent may not use
 	given    approvals
 	signed   bool
+	refused  bool // it asked for one of those
 }
 
 // app is the App that acts for whoever is asking.
@@ -322,8 +323,8 @@ func (x *sshSession) close() {
 		x.upConn.Close()
 	}
 	// Every ssh sees the whole list, so only say so if it got nothing at all.
-	if len(x.withheld) > 0 && !x.signed {
-		x.s.a.audit(x.entry(audit.Entry{Event: "denied", Tokens: x.withheld, Result: "off-limits to agents"}))
+	if len(x.withheld) > 0 && (!x.signed || x.refused) {
+		x.s.a.audit(x.entry(audit.Entry{Event: "denied", Tokens: x.withheld, Result: "off-limits to agents", Extra: x.signed}))
 	}
 }
 
@@ -467,6 +468,7 @@ func (x *sshSession) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagen
 		}
 	}
 	if x.isWithheld(want) {
+		x.refused = true
 		return nil, errors.New("this key is off-limits to AI agents")
 	}
 	if up := x.upstream(); up != nil {
@@ -496,7 +498,11 @@ func (x *sshSession) allow(a *App, t *store.Token) error {
 
 func (x *sshSession) sign(t *store.Token, data []byte, flags sshagent.SignatureFlags) (*ssh.Signature, error) {
 	a := x.app()
+	failed := func(err error) {
+		x.s.a.audit(x.entry(audit.Entry{Event: "failed", Tokens: []string{t.Name}, Result: why(err), Extra: true}))
+	}
 	if err := logRequired(); err != nil {
+		failed(err)
 		return nil, err
 	}
 	var k fileBox
@@ -505,6 +511,9 @@ func (x *sshSession) sign(t *store.Token, data []byte, flags sshagent.SignatureF
 		k, err = a.openBox(t, t.KeyFile.Box)
 	}
 	if err != nil {
+		if a.wasRead(t.Name) { // otherwise the user said no, and that is logged
+			failed(err)
+		}
 		// Whoever started this process may have had less access than others (a
 		// sandbox, a remote login). The next ssh starts a new one.
 		var no notApproved
@@ -517,6 +526,7 @@ func (x *sshSession) sign(t *store.Token, data []byte, flags sshagent.SignatureF
 	clear(k.Sign)
 	clear(k.File)
 	if err != nil {
+		failed(err)
 		return nil, err
 	}
 	algo := ""
@@ -529,7 +539,8 @@ func (x *sshSession) sign(t *store.Token, data []byte, flags sshagent.SignatureF
 		}
 	}
 	x.signed = true
-	x.s.a.audit(x.entry(audit.Entry{Event: "access", Tokens: []string{t.Name}}))
+	x.s.a.audit(x.entry(audit.Entry{Event: "access", Tokens: []string{t.Name},
+		Keys: []audit.Key{{Name: t.Name, Provider: "ssh", ID: ssh.FingerprintSHA256(signer.PublicKey())}}})) // as in sshd's log
 	if as, ok := signer.(ssh.AlgorithmSigner); ok && algo != "" {
 		return as.SignWithAlgorithm(rand.Reader, data, algo)
 	}

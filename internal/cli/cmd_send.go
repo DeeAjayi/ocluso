@@ -101,6 +101,7 @@ func sendable(t *store.Token) error {
 // valueToSend reads t's value, and when: a rotation after that moment makes
 // the copy an old one.
 func (a *App) valueToSend(t *store.Token, where string) (string, time.Time, error) {
+	a.want(t.Name)
 	if err := sendable(t); err != nil {
 		return "", time.Time{}, err
 	}

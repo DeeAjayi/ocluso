@@ -145,8 +145,8 @@ func (x *Policy) check() error {
 	if x.LogTo == "" && x.LogLevel+x.LogToken+x.LogRequired != "" {
 		return errors.New(`"log_level", "log_token" and "log_required" need "log_to"`)
 	}
-	if x.LogLevel != "" && x.LogLevel != "names" && x.LogLevel != "full" {
-		return errors.New(`"log_level" must be names or full`)
+	if x.LogLevel != "" && x.LogLevel != "names" && x.LogLevel != "full" && x.LogLevel != "trace" {
+		return errors.New(`"log_level" must be names, full or trace`)
 	}
 	if x.LogRequired != "" && x.LogRequired != "warn" && x.LogRequired != "block" {
 		return errors.New(`"log_required" must be warn or block`)

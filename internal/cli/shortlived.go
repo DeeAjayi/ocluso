@@ -119,7 +119,11 @@ func (a *App) awsTemporary(t *store.Token, c checks.AWSCreds, d time.Duration) (
 	defer cancel()
 	x := *t
 	x.APIURL = firstNonEmpty(t.APIURL, awsAPI())
-	return checks.AWSSession(ctx, &x, c, d, checks.Env{HTTP: a.HTTP, Now: a.Now})
+	tmp, until, err := checks.AWSSession(ctx, &x, c, d, checks.Env{HTTP: a.HTTP, Now: a.Now})
+	if err == nil {
+		a.handed(t.Name, tmp.ID) // the one that AWS will see
+	}
+	return tmp, until, err
 }
 
 // shorten replaces AWS keys in r that are only for making temporary ones.
@@ -146,6 +150,9 @@ func (a *App) shorten(f *store.File, r *resolved) error {
 			return fmt.Errorf("no temporary key for %s: %w", n, err)
 		}
 		done[c.ID], done[c.Secret] = true, true
+		if o := awsOther(f, t); o != nil {
+			a.handed(o.Name, tmp.ID)
+		}
 		// Both halves go to the command, or neither is of any use.
 		hasID, hasSecret := false, false
 		for k, v := range r.env {

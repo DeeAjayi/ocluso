@@ -30,6 +30,9 @@ var shapes = sync.OnceValue(func() []shape {
 	}
 	// Code and hosting
 	add("GitHub token", true, `[A-Za-z0-9]{36,255}`, "ghp_", "gho_", "ghu_", "ghs_", "ghr_")
+	// Those of GitHub Apps are ghs_APPID_JWT since 2026:
+	// https://github.blog/changelog/2026-05-15-github-app-installation-tokens-per-request-override-header
+	add("GitHub token", true, `[A-Za-z0-9_]{0,40}eyJ[A-Za-z0-9_-]{10,400}\.eyJ[A-Za-z0-9_-]{10,900}\.[A-Za-z0-9_-]{40,700}`, "ghs_")
 	add("GitHub token", true, `[A-Za-z0-9]{22}_[A-Za-z0-9]{59}`, "github_pat_")
 	add("GitLab token", true, `[A-Za-z0-9_-]{20,300}(?:\.[0-9a-z]{2}\.[0-9a-z]{9})?`, "glpat-", "gldt-", "glrt-")
 	add("npm token", true, `[A-Za-z0-9]{36}`, "npm_")

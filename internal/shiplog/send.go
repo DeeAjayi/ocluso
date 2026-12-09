@@ -24,12 +24,13 @@ import (
 // Dest is where the log goes.
 type Dest struct {
 	URL   *url.URL
-	Level string // names or full
-	Token string // for https; only ever sent to URL's host
+	Level string // names, full or trace
+	Token string // for all but syslog; only ever sent to URL's host
 	CA    []byte // extra root certificates
 }
 
-// ParseDest checks an address: https://… or syslog+tls://host[:6514]
+// ParseDest checks an address: https://…, syslog+tls://host[:6514] or one of
+// the places, such as splunk+https://host:8088
 func ParseDest(s string) (*url.URL, error) {
 	if rest, ok := strings.CutPrefix(s, "syslog+tls://"); ok {
 		u, err := standin.ParseBase("https://" + rest)
@@ -42,8 +43,15 @@ func ParseDest(s string) (*url.URL, error) {
 		}
 		return u, nil
 	}
+	if kind, rest, ok := strings.Cut(s, "+https://"); ok && places[kind] != nil {
+		u, err := standin.ParseBase("https://" + rest)
+		if err != nil {
+			return nil, fmt.Errorf("the address must look like %s+https://logs.example.com, without spaces, a user name, ? or #", kind)
+		}
+		return parsePlace(kind, u)
+	}
 	if !strings.HasPrefix(s, "https://") {
-		return nil, errors.New("the address must start with https:// or syslog+tls://")
+		return nil, errors.New("the address must start with https://, syslog+tls://, splunk+https://, datadog+https://, loki+https://, elastic+https:// or otlp+https://")
 	}
 	u, err := standin.ParseBase(s)
 	if err != nil {
@@ -60,6 +68,14 @@ const (
 // Send delivers the lines. The answer only says whether they arrived;
 // whatever else the receiver sends is thrown away.
 func (d *Dest) Send(ctx context.Context, lines [][]byte) error {
+	if p := placeOf(d.URL.Scheme); p != nil {
+		tr, err := standin.Transport(d.CA)
+		if err != nil {
+			return err
+		}
+		defer tr.CloseIdleConnections()
+		return d.sendTo(ctx, p, tr, lines)
+	}
 	ctx, cancel := context.WithTimeout(ctx, attempt)
 	defer cancel()
 	if d.URL.Scheme == "syslog+tls" {
@@ -243,7 +259,11 @@ func (q Queue) Run(ctx context.Context, dest func() (*Dest, error), beat func(da
 		if err != nil {
 			return err
 		}
-		if err := d.Send(ctx, atLevel(b.lines, d.Level)); err != nil {
+		lines := atLevel(b.lines, d.Level)
+		if len(lines) > 0 { // none if somebody else wrote them
+			err = d.Send(ctx, lines)
+		}
+		if err != nil {
 			var s *status
 			if errors.As(err, &s) && s.code == http.StatusRequestEntityTooLarge && len(b.lines) > 1 {
 				size = len(b.lines) / 2

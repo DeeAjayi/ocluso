@@ -53,6 +53,15 @@ type Record struct {
 	Removed   int    `json:"removed,omitempty"` // lines missing from the local log, by the system log's copy
 	Before    string `json:"before,omitempty"`  // the id this device had before
 	BeforeSeq int64  `json:"before_seq,omitempty"`
+	// level "trace"; see trace.go
+	User    string      `json:"user,omitempty"`
+	Host    string      `json:"host,omitempty"`
+	Session string      `json:"session,omitempty"`
+	Client  string      `json:"client,omitempty"`
+	To      string      `json:"to,omitempty"`
+	Reason  string      `json:"reason,omitempty"`
+	Keys    []audit.Key `json:"keys,omitempty"`
+	Extra   bool        `json:"extra,omitempty"` // only sent at this level
 }
 
 // From makes a record of a log entry. Level "names" leaves out everything
@@ -62,7 +71,7 @@ type Record struct {
 // a project's file can ask for anything, also for a key in place of its name.
 func From(e audit.Entry, level string, stored func(name string) bool) Record {
 	actor := e.Actor
-	if actor != "" && actor != "human" && !agent.Known(actor) {
+	if actor != "" && actor != "human" && actor != "unverified" && !agent.Known(actor) { // unverified: the broker can't tell
 		actor = "another agent"
 	}
 	var names []string
@@ -74,9 +83,18 @@ func From(e audit.Entry, level string, stored func(name string) bool) Record {
 	}
 	r := Record{Time: e.Time, Event: e.Event, Actor: actor, Via: e.Via, Tokens: names, Requests: e.Requests, Errors: e.Errors, Redactions: e.Redactions, Result: result(e)}
 	if level == "full" {
-		r.ID, r.Program, r.Cwd, r.DurationMS = e.ID, program(e), e.Cwd, e.DurationMS
+		r.Program, r.Cwd, r.DurationMS = program(e), e.Cwd, e.DurationMS
+		if linked(e.Event, e.Via) {
+			r.ID = e.ID
+		}
 	}
 	return r
+}
+
+// linked reports whether level full has the id that links a use to its end.
+// Since trace, other entries have one too.
+func linked(event, via string) bool {
+	return (event == "access" || event == "end") && (via == "run" || via == "shim" || via == "mcp" || via == "broker")
 }
 
 var (
@@ -125,7 +143,7 @@ func program(e audit.Entry) string {
 // atLevel returns the lines as d may have them: they can have been queued
 // when more was sent, or for somebody else.
 func atLevel(lines [][]byte, level string) [][]byte {
-	if level == "full" {
+	if level == "trace" {
 		return lines
 	}
 	out := make([][]byte, 0, len(lines))
@@ -134,8 +152,7 @@ func atLevel(lines [][]byte, level string) [][]byte {
 		if json.Unmarshal(l, &r) != nil {
 			continue
 		}
-		r.ID, r.Program, r.Cwd, r.DurationMS = "", "", "", 0
-		b, _ := json.Marshal(r)
+		b, _ := json.Marshal(r.cut(level))
 		out = append(out, b)
 	}
 	return out

@@ -28,6 +28,113 @@ To know which laptop an id belongs to, collect `ocluso log --to --json` with you
 `ocluso log --to --send` daily from there too, as the user, if you want a sign of life from laptops where
 nobody types ocluso commands.
 
+## Levels: what each one sends
+
+| Level | Sent |
+|---|---|
+| `names` (the default) | Time, what happened, who (the person or which AI agent), the key's name, how it ended |
+| `full` | Also the program's name, the folder, how long it took, and `id`, which links the start of a command to its end |
+| `trace`, from ocluso 0.11 | Also the fields below, so that you can find out later who used a key, from where, in which AI session, and where it went |
+
+No level sends a key, a command's arguments or free text. `names` and `full` send exactly what they did before there was a
+`trace`. Ocluso before 0.11 refuses a policy with `"log_level": "trace"`, so update first. Tell people before you switch it on: it
+shows who worked on what, and when.
+
+```json
+{"device":"5f2c…","seq":43,"time":"2026-12-09T09:00:00Z","event":"access","actor":"claude-code","via":"run","tokens":["GITHUB_TOKEN"],
+ "id":"a1b2c3d4e5f6","program":"gh","cwd":"/Users/jane/shop","user":"jane","host":"Janes-MacBook","session":"0b7f9c9e-3a55-4b7e-9a51-6f1f0d6f2f11",
+ "keys":[{"name":"GITHUB_TOKEN","provider":"github","print":"sha256:ZYBtpvP9xoXsjZE6F0GavU0bTMvcif9eeBnFEfc3C7w="}]}
+```
+
+| Field of `trace` | Meaning |
+|---|---|
+| `user`, `host` | The account's and the computer's name, as the system has them. Also in heartbeats, so you know whose laptop an id is |
+| `session` | The conversation's id, as Claude Code and Codex give it to the commands they start. An MCP server can keep the id it was started with |
+| `client` | Which MCP client asked, if it is a well-known one. Others are `another client` |
+| `program` | Also for MCP, git, Kubernetes, AWS and `ocluso send`. `sh` for a longer line of shell. It is the program ocluso started or answered, not what that program started |
+| `to` | Where the key went, if ocluso knows for sure: `github:acme/shop` after `ocluso send`, the host after a git or Kubernetes login, a stand-in or the [broker](BROKER.md). Missing for everything else: a program that has a key can send it anywhere |
+| `reason` | Why a key was not given: `off-limits`, `not-for-agents`, `policy`, `approval`, `guard`, `touch-id`, `not-trusted`, `asking-program`, `host-not-allowed`, `unknown-cluster`, `stand-in`, `short-lived`, `not-stored`, `not-readable`, `log-not-sent`, `other-settings`, `prints-values`, `key-in-commit`, `key-in-message`, `other` |
+| `keys` | Which key was behind the name. `print` is its SHA-256 in base64, only for random keys in a provider's known format, never for passwords. `id` is the AWS access key id, or an SSH key's fingerprint as sshd logs it |
+| `extra` | A line that only this level has: events `failed` (a key was wanted and not given) and `read` (ocluso read a key for something without a line of its own) |
+
+If you go back to a lower level, lines that were already waiting lose these fields, and a waiting `extra` line arrives as an empty heartbeat.
+
+The clock of a laptop can be wrong, so note the time of arrival too.
+
+The broker's entries (`via: broker`) are sent like all others while it runs as the user. If it runs as its own user, it has its own log, queue and
+device id. It can read the company's policy, so a `log_to` there works, but not what a user set with `ocluso log --to`: that setting and its token
+are in the user's home folder and keychain. The system then doesn't show it the caller's variables either, so there is no `session`, and `actor` is
+`unverified` unless it recognises an agent. `user` is the person the broker works for. Running as its own user is a preview and was not tried.
+
+### A key turned up somewhere. Who used it?
+
+1. On any computer with ocluso, a person runs `ocluso log --leaked` and pastes the key at the hidden prompt. It is not stored or sent.
+   This prints its fingerprint, or the AWS access key id, and lists the uses that this computer's own log knows.
+2. Search your receiver for that text in `keys.print` or `keys.id`. The lines tell `user`, `host`, `session`, `program` and `to`.
+   `id` finds the end of the same use. The lines `add` and `rotate` have the fingerprint too, so you see since when a laptop had the key.
+3. What was done with it is in the provider's log:
+   - GitHub: search the organization's audit log for `hashed_token:"…"`, with the text after `sha256:`. Git events are not in that search; export
+     them. See [GitHub's page](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/identifying-audit-log-events-performed-by-an-access-token).
+   - AWS: CloudTrail's `accessKeyId`. Commands that got a temporary key have its `ASIA…` id here.
+   - SSH: the fingerprint in the server's log.
+
+Without a receiver, `ocluso log --session ID` shows one conversation and `ocluso log --id ID` one use. The log on the laptop keeps
+10 files of 10 MB, about 130,000 uses: more than a year at 300 a day, six weeks at 3,000. It was a fifth of that before 0.11.
+
+## Log products
+
+From ocluso 0.11, it speaks to these itself. The part before `+https` says which. Older versions refuse a policy with such an address, so
+update first; if you set one yourself and go back to an older version, that one sends nothing. `--stdin` reads the token from a pipe.
+
+| Product | Address | Token |
+|---|---|---|
+| Splunk (HTTP Event Collector) | `splunk+https://splunk.example.com:8088`, Splunk Cloud `splunk+https://http-inputs-NAME.splunkcloud.com` | An HEC token. It can only add events, to the indexes you allow it |
+| Datadog Logs | `datadog+https://http-intake.logs.datadoghq.eu` (the host of [your site](https://docs.datadoghq.com/api/latest/logs/)) | An API key. **Not limited to logs**: it can add any kind of data, such as metrics and events. Reading takes an application key as well |
+| Grafana Loki | `loki+https://logs-prod-NNN.grafana.net` | Grafana Cloud: `USER:TOKEN`, with an access policy that has only `logs:write`. Your own Loki has no sign-in; put a proxy before it that lets through `/loki/api/v1/push` only |
+| Elasticsearch | `elastic+https://es.example.com:9243/ocluso-activity` (the index or data stream) | The `encoded` form of an API key that has only `create_doc` and `auto_configure` on that index: it can't read, change or delete documents |
+| OpenTelemetry (OTLP/HTTP with JSON) | `otlp+https://collector.example.com:4318`, Grafana Cloud `otlp+https://otlp-gateway-REGION.grafana.net/otlp` | `TOKEN` (sent as Bearer) or `USER:TOKEN` (Basic). What it may do depends on the product; with Grafana Cloud, `logs:write` only |
+
+The token lies on every laptop, and with a policy everybody there can read it. Where the product has none that can only add lines (Datadog, many
+OTLP products), or wants another header than `Authorization`, send to a collector of your own, such as Vector or the OpenTelemetry Collector, and
+keep the product's key there. Anybody with the token can add false lines, so don't take a single line for proof.
+
+When does a line count as stored? Until then it stays in the queue, and all of a batch is sent again.
+
+| Product | Stored means | Doubles after a retry |
+|---|---|---|
+| Splunk | `code` 0. Splunk says so before the event is on its disks. With indexer acknowledgment on the token, ocluso waits for that too, up to 5 minutes. Splunk Cloud doesn't offer it here | Possible. Remove them by `device` and `seq` |
+| Datadog | 202. Datadog may still drop lines later, for example by a quota | Possible |
+| Loki | 204 only. A Loki that was told to stop taking lines answers 260 | Loki drops them, except for lines older than 30 minutes |
+| Elasticsearch | Every item of the answer was created, or was there already | None in the same index: the document's id is made of `device`, `seq` and the text |
+| OTLP | 2xx and no `rejectedLogRecords`. The protocol says not to repeat a partly refused request. Ocluso does, because a double is better than a missing line | Possible |
+
+If a product keeps refusing a line, nothing after it is sent, and `ocluso log --to` and `ocluso doctor` say why. After a failure ocluso waits
+one minute, then longer, up to an hour. A batch that is too large (413) is made smaller. Redirects are not followed.
+
+- Datadog and Loki refuse lines that are some hours or days old, and a laptop can be off for longer. So the date there is the time of arrival (Loki,
+  OTLP: if the line is older than 30 minutes). The time on the laptop is in the field `time`.
+- Elasticsearch: the fields are under `ocluso`, for example `ocluso.user`. The API key (`auto_configure` lets it make the index and add fields that are
+  new; leave it out if you make the index and its mapping yourself):
+
+```
+POST /_security/api_key
+{"name":"ocluso","role_descriptors":{"add":{"indices":[{"names":["ocluso-activity"],"privileges":["create_doc","auto_configure"]}]}}}
+```
+
+- Loki: the stream is `{service_name="ocluso"}`. `| json` gives the fields.
+
+These follow the products' documentation and are tested with stand-ins that behave like it, not with the products.
+
+### Products that take the plain lines
+
+| Product | Settings |
+|---|---|
+| Axiom | `https://us-east-1.aws.edge.axiom.co/v1/ingest/DATASET` or `https://eu-central-1.aws.edge.axiom.co/v1/ingest/DATASET`. A basic API token, which can only add to the datasets you choose. Its answer to a partly refused batch counts as success here |
+| Better Stack | `https://` and the source's ingesting host. The source token |
+| Sumo Logic | The HTTP source's address with the code in it, `https://ENDPOINT/receiver/v1/http/CODE`, and no token. Whoever knows the address can add lines. It is shown in `ocluso log --to`. Switch off "One Message Per Request" |
+
+Amazon S3: see below.
+
 ## Example receiver
 
 [log-receiver/main.go](log-receiver/main.go) is about 70 lines of Go without dependencies. It adds lines to one file per

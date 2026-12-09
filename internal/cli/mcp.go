@@ -483,6 +483,7 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 		}
 	}
 	sel := applyUses(f, firstNonEmpty(args.Cwd, "."), "", names, aliases, explicit, false)
+	defer a.settleFailed()
 	by := time.Now().Add(approveMCP)
 	var ticks atomic.Int64 // progress must grow, also when the command starts
 	a.use = keyUse{program: "sh", via: "mcp", by: by, ctx: ctx, open: &s.open, given: a.use.given,
@@ -502,10 +503,12 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 		err = sel.enforce(r)
 	}
 	if err != nil {
+		a.failed(err)
 		return cmdFail(err.Error())
 	}
 	done, err := a.useStandIns(f, r, []string{args.Command}, "", nil)
 	if err != nil {
+		a.failed(err)
 		return cmdFail("not run: " + err.Error())
 	}
 	defer done()
@@ -523,6 +526,7 @@ func (s *mcpServer) runCommand(ctx context.Context, a *App, raw json.RawMessage,
 		timeout = time.Duration(min(args.Timeout, 3600)) * time.Second
 	}
 	id, start := audit.NewID(), time.Now()
+	a.useID = id
 	a.audit(audit.Entry{ID: id, Event: "access", Via: "mcp", Tokens: r.names, Command: args.Command, Cwd: args.Cwd}, r.secrets...)
 	stop := make(chan struct{})
 	go func() {

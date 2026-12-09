@@ -58,7 +58,13 @@ func startMCP(t *testing.T, s *sandbox, extraEnv ...string) *mcpClient {
 			c.mu.Unlock()
 		}
 	}()
-	c.send(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	info := `{"name":"t","version":"1"}`
+	for _, kv := range extraEnv {
+		if v, ok := strings.CutPrefix(kv, "MCP_CLIENT_INFO="); ok {
+			info = v
+		}
+	}
+	c.send(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":` + info + `}}`)
 	c.wait(0, 5*time.Second)
 	c.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	t.Cleanup(func() { c.in.Close(); c.cmd.Wait() })

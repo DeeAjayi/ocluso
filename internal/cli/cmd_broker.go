@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/DeeAjayi/ocluso/internal/audit"
 	"github.com/DeeAjayi/ocluso/internal/broker"
 	"github.com/DeeAjayi/ocluso/internal/config"
 	"github.com/DeeAjayi/ocluso/internal/keyring"
@@ -66,6 +67,18 @@ func brokerClientSocket() string {
 	return brokerSocket()
 }
 
+// notedKeys tells the trail which keys the broker reads.
+type notedKeys struct {
+	keyring.Backend
+	a *App
+}
+
+func (k notedKeys) Get(name string) (string, error) {
+	v, err := k.Backend.Get(name)
+	k.a.noteRead(name, v, true, err)
+	return v, err
+}
+
 func (a *App) brokerServe(in []string) error {
 	path, policyFile := brokerSocket(), brokerPolicyFile()
 	owner := os.Getuid()
@@ -117,7 +130,19 @@ func (a *App) brokerServe(in []string) error {
 	if err != nil {
 		return err
 	}
-	d := broker.New(kr, pol, owner)
+	// The daemon's own session is not its callers', and neither is its account.
+	os.Unsetenv("CLAUDE_CODE_SESSION_ID")
+	os.Unsetenv("CODEX_THREAD_ID")
+	actingFor = owner
+	if keychain != "" { // the user's list of keys is out of sight
+		brokerHas = func(n string) bool { _, ok := pol.Tokens[n]; return ok }
+	}
+	d := broker.New(notedKeys{kr, a}, pol, owner)
+	d.Log(func(e audit.Entry) {
+		b := *a // sessions run at the same time
+		b.addKeys(&e)
+		audit.Log(e) // also to the log's receiver, if the daemon can see one
+	})
 	d.May = func(actor, token string) error {
 		return a.brokerMay(actor, token, keychain != "", owner != os.Getuid())
 	}

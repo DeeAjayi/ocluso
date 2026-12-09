@@ -15,6 +15,7 @@ import (
 func (a *App) cmdLog(in []string) error {
 	p, err := parse(in, []spec{{"since", "", kString}, {"token", "t", kString}, {"agents", "", kBool},
 		{"event", "", kString}, {"limit", "n", kString}, {"json", "", kBool}, {"follow", "f", kBool}, {"verify", "", kBool},
+		{"session", "", kString}, {"id", "", kString}, {"leaked", "", kBool},
 		{"to", "", kOpt}, {"level", "", kString}, {"preview", "", kBool}, {"send", "", kBool}, {"stdin", "", kBool}, {"ca-file", "", kString}, {"yes", "y", kBool}}, false)
 	if err != nil {
 		return err
@@ -23,14 +24,21 @@ func (a *App) cmdLog(in []string) error {
 		return a.cmdLogTo(p)
 	}
 	for _, o := range []string{"level", "preview", "send", "stdin", "ca-file", "yes"} {
-		if p.has(o) {
+		if p.has(o) && !(o == "stdin" && p.has("leaked")) {
 			return usagef("--%s only goes with --to", o)
 		}
 	}
 	if p.has("verify") {
 		return a.verifyLog(p)
 	}
-	f := audit.Filter{Token: p.str("token"), AgentOnly: p.has("agents"), Event: p.str("event"), Limit: 50}
+	if p.has("leaked") {
+		return a.leakedKey(p)
+	}
+	if p.has("id") && len(p.str("id")) < 4 || p.has("session") && len(p.str("session")) < 4 {
+		return usagef("--id and --session need at least the first 4 characters")
+	}
+	// One session, one use or a time further back: the older files count too.
+	f := audit.Filter{Token: p.str("token"), AgentOnly: p.has("agents"), Event: p.str("event"), Session: p.str("session"), ID: p.str("id"), Limit: 50, Old: p.has("session") || p.has("id") || p.has("since")}
 	if len(p.pos) == 1 && f.Token == "" {
 		f.Token = p.pos[0]
 	}
@@ -65,6 +73,9 @@ func (a *App) cmdLog(in []string) error {
 		}
 		return nil
 	}
+	if f.ID != "" && !p.has("follow") {
+		return a.printUse(entries)
+	}
 	a.printEntries(entries)
 	if !p.has("follow") {
 		return nil
@@ -83,34 +94,13 @@ func (a *App) cmdLog(in []string) error {
 		f.Limit = 0
 		var fresh []audit.Entry
 		for _, e := range all[seen:] {
-			if matched, _ := matchOne(f, e); matched {
+			if f.Match(e) {
 				fresh = append(fresh, e)
 			}
 		}
 		seen = len(all)
 		a.printEntries(fresh)
 	}
-}
-
-func matchOne(f audit.Filter, e audit.Entry) (bool, error) {
-	if !f.Since.IsZero() && e.Time.Before(f.Since) {
-		return false, nil
-	}
-	if f.AgentOnly && (e.Actor == "" || e.Actor == "human") {
-		return false, nil
-	}
-	if f.Event != "" && e.Event != f.Event {
-		return false, nil
-	}
-	if f.Token != "" {
-		for _, t := range e.Tokens {
-			if t == f.Token {
-				return true, nil
-			}
-		}
-		return false, nil
-	}
-	return true, nil
 }
 
 func (a *App) printEntries(es []audit.Entry) {
@@ -138,11 +128,127 @@ func (a *App) printEntries(es []audit.Entry) {
 		if e.DurationMS > 0 {
 			res += fmt.Sprintf(" (%s)", (time.Duration(e.DurationMS) * time.Millisecond).Round(time.Millisecond))
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			e.Time.Local().Format("Jan 02 15:04:05"), e.Actor, eventLabel(e), firstNonEmpty(strings.Join(e.Tokens, ","), "-"),
-			what, firstNonEmpty(res, "-"), firstNonEmpty(cwd, "-"), e.Parent)
+			what, firstNonEmpty(res, "-"), firstNonEmpty(cwd, "-"), e.Parent, e.ID)
 	}
 	tw.Flush()
+}
+
+// printUse shows one use of a key from its start to its end.
+func (a *App) printUse(es []audit.Entry) error {
+	first := es[0]
+	for _, e := range es {
+		if e.ID != first.ID {
+			return usagef("more than one use starts with that id; give more of it")
+		}
+	}
+	line := func(what, v string) {
+		if v != "" {
+			a.printf("%-10s %s\n", what, printable(v))
+		}
+	}
+	line("id", first.ID)
+	line("who", strings.TrimSpace(first.Actor+" "+first.Client))
+	line("session", first.Session)
+	line("via", first.Via)
+	line("keys", strings.Join(first.Tokens, ", "))
+	for _, k := range first.Keys {
+		line("", strings.TrimSpace(k.Name+" "+k.Provider+" "+k.ID+k.Print))
+	}
+	line("command", first.Command)
+	line("folder", tilde(first.Cwd))
+	line("started by", first.Parent)
+	ended := false
+	for _, e := range es {
+		what := e.Event
+		switch e.Event {
+		case "access":
+			what = "key given"
+		case "end":
+			what, ended = "ended", true
+		}
+		res := e.Result
+		if e.Hidden > 0 {
+			res += ", value hidden from output"
+		}
+		if e.DurationMS > 0 {
+			res += fmt.Sprintf(" after %s", (time.Duration(e.DurationMS) * time.Millisecond).Round(time.Millisecond))
+		}
+		a.printf("%s  %-10s %s\n", e.Time.Local().Format("Jan 02 15:04:05"), what, printable(strings.TrimSpace(res)))
+	}
+	if !ended {
+		a.printf("No end is noted: it is still running, or ocluso was stopped.\n")
+	}
+	return nil
+}
+
+// leakedKey tells what a key that turned up somewhere looks like in logs, and
+// who used it here. The key comes from a hidden prompt or a pipe.
+func (a *App) leakedKey(p *args) error {
+	if err := a.refuseAgent("looking up a leaked key"); err != nil {
+		return err
+	}
+	if len(p.pos) > 0 || p.has("token") {
+		return usagef("don't put the key on the command line, where your shell keeps it. Paste it when asked, or pipe it in: ocluso log --leaked")
+	}
+	v, err := a.readValue(p, "the leaked key", nil)
+	if err == nil {
+		v = strings.TrimSpace(v)
+		err = validateValue(v)
+	}
+	if err != nil {
+		return err
+	}
+	f, err := a.load()
+	if err != nil {
+		return err
+	}
+	k := identifyKey("", v)
+	name, old := "", false
+	if t, _ := f.Retired(v); t != nil {
+		name, old = t.Name, true
+	}
+	f.Printed([]byte(v), func(_, _ int, n string) { name, old = n, false })
+	entries := []audit.Entry{}
+	if mark := k.Print + k.ID; mark != "" {
+		es, err := audit.Read(audit.Filter{Print: mark, Old: true})
+		if err != nil {
+			return err
+		}
+		entries = append(entries, es...)
+		for _, e := range es {
+			for _, x := range e.Keys {
+				if name == "" && x.Print+x.ID == mark {
+					name = x.Name
+				}
+			}
+		}
+	}
+	if p.has("json") {
+		return a.printJSON(map[string]any{"provider": k.Provider, "print": k.Print, "id": k.ID, "name": name, "replaced": old, "entries": entries})
+	}
+	switch {
+	case k.ID != "":
+		a.printf("AWS access key id: %s\nFind it in CloudTrail as accessKeyId, and at your log receiver in keys.id.\n", k.ID)
+	case k.Print != "":
+		a.printf("Fingerprint: %s\nFind it at your log receiver in keys.print (level trace).\n", k.Print)
+		if k.Provider == "github" {
+			a.printf("In GitHub's audit log: hashed_token:%q\n", strings.TrimPrefix(k.Print, "sha256:"))
+		}
+	default:
+		a.printf("Ocluso makes no fingerprint of this kind of value, because it could be guessed from one. An AWS secret key is found by its access key id.\n")
+	}
+	if name != "" {
+		a.printf("Here it is %s%s.\n", name, map[bool]string{true: ", but replaced since"}[old])
+	}
+	if len(entries) == 0 {
+		a.printf("The log on this computer has no use of it. It knows fingerprints since ocluso 0.11.\n")
+		return nil
+	}
+	a.printf("\n")
+	a.printEntries(entries)
+	return nil
 }
 
 func eventLabel(e audit.Entry) string {

@@ -26,6 +26,13 @@ func Program(pid int) (exe string, argv []string) {
 	return p.exe, p.argv
 }
 
+// EnvOf returns a variable of another process, as far as the system shows it.
+func EnvOf(pid int, name string) string {
+	p, _ := inspect(pid)
+	v, _ := (&Parent{env: p.env}).Getenv(name)
+	return v
+}
+
 // Ancestor returns the nearest process called name, from pid upwards, or 0.
 func Ancestor(pid int, name string) int {
 	for range 10 {

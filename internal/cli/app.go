@@ -53,6 +53,9 @@ type App struct {
 	use                    keyUse   // what a key is for, if a person has to approve it
 	lendFiles              bool     // resolveTokens may lend key files; the caller takes them back
 	toolDirs               []string // where to look for secret managers' tools besides PATH
+	wanted                 []string // keys asked for and in no log entry yet, see trail.go
+	useID                  string   // the log's id for the command that is running
+	session                string   // the conversation's id, if a hook told it
 }
 
 // NewApp builds an App from the real environment.
@@ -97,6 +100,10 @@ func (a *App) audit(e audit.Entry, secrets ...redact.Secret) {
 	if e.Via == "mcp" {
 		e.Client = a.Client
 	}
+	if e.Session == "" && e.Actor != "human" {
+		e.Session = a.session
+	}
+	a.addKeys(&e)
 	a.watch(&e, secrets)
 	audit.Log(e, secrets...)
 }
@@ -156,7 +163,7 @@ func (a *App) keyring() (*keyring.Router, error) {
 		}
 		return keyring.OpenNamed(name, config.KeychainService(), vault)
 	})
-	a.kr.Fetched = a.noteFetched
+	a.kr.Fetched, a.kr.Seen = a.noteFetched, a.noteRead
 	a.kr.Allow = a.allow
 	a.kr.Background = os.Getenv(checks.BackgroundEnv) != ""
 	return a.kr, nil
@@ -476,6 +483,9 @@ type resolved struct {
 // cmd (basename of the program, "" if unknown) selects per-command env names.
 func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]string, explicit bool, cmd string) (out *resolved, _ error) {
 	r := &resolved{env: map[string]string{}}
+	if len(names) > 0 {
+		a.want(names...)
+	}
 	defer func() {
 		if out == nil {
 			r.keys.close()
@@ -586,6 +596,7 @@ func (a *App) resolveTokens(f *store.File, names []string, aliases map[string]st
 			for k, v := range c.Env() {
 				r.env[k] = v
 			}
+			a.handed(t.Name, c.AccessKeyID)
 			r.secrets = append(r.secrets, redact.Secret{Name: t.Name, Value: c.SecretAccessKey})
 			if c.SessionToken != "" {
 				r.secrets = append(r.secrets, redact.Secret{Name: t.Name, Value: c.SessionToken})

@@ -1,0 +1,29 @@
+POST /in
+Authorization: [Bearer write-only-token]
+Content-Type: [application/x-ndjson]
+User-Agent: [ocluso]
+4 headers
+{"device":"D","seq":1,"time":"T","event":"device"}
+{"device":"D","seq":2,"time":"2026-12-09T08:07:06.005Z","event":"access","actor":"claude-code","via":"run","tokens":["GITHUB_TOKEN"],"id":"a1b2c3d4e5f6","program":"sh","cwd":"/w/shop"}
+{"device":"D","seq":3,"time":"2026-12-09T08:07:07.005Z","event":"end","actor":"claude-code","via":"run","tokens":["GITHUB_TOKEN"],"result":"exit 3","id":"a1b2c3d4e5f6","program":"sh","cwd":"/w/shop","duration_ms":1200}
+{"device":"D","seq":4,"time":"2026-12-09T08:07:08.005Z","event":"access","actor":"human","via":"shim","tokens":["GITHUB_TOKEN","(not stored)"],"id":"b1b2c3d4e5f6","program":"ls","cwd":"/w/shop"}
+{"device":"D","seq":5,"time":"2026-12-09T08:07:09.005Z","event":"access","actor":"another agent","via":"mcp","tokens":["GITHUB_TOKEN"],"id":"c1b2c3d4e5f6","cwd":"/w/shop"}
+{"device":"D","seq":6,"time":"2026-12-09T08:07:10.005Z","event":"end","actor":"another agent","via":"mcp","tokens":["GITHUB_TOKEN"],"result":"exit 0","id":"c1b2c3d4e5f6","cwd":"/w/shop","duration_ms":7}
+{"device":"D","seq":7,"time":"2026-12-09T08:07:11.005Z","event":"access","actor":"human","via":"mcp-server","tokens":["GITHUB_TOKEN"],"cwd":"/w/shop"}
+{"device":"D","seq":8,"time":"2026-12-09T08:07:12.005Z","event":"access","actor":"codex","via":"git","tokens":["GITHUB_TOKEN"],"cwd":"/w/shop"}
+{"device":"D","seq":9,"time":"2026-12-09T08:07:13.005Z","event":"access","actor":"codex","via":"kube","tokens":["KUBE"],"cwd":"/w/shop"}
+{"device":"D","seq":10,"time":"2026-12-09T08:07:14.005Z","event":"access","actor":"human","via":"aws","tokens":["AWS_SECRET_ACCESS_KEY"],"cwd":"/w/shop"}
+{"device":"D","seq":11,"time":"2026-12-09T08:07:15.005Z","event":"access","actor":"human","via":"ssh","tokens":["SSH_KEY"],"cwd":"/w/shop"}
+{"device":"D","seq":12,"time":"2026-12-09T08:07:16.005Z","event":"access","actor":"human","via":"send","tokens":["GITHUB_TOKEN"],"cwd":"/w/shop"}
+{"device":"D","seq":13,"time":"2026-12-09T08:07:17.005Z","event":"send","actor":"human","via":"cli","tokens":["NPM_TOKEN"],"cwd":"/w/shop"}
+{"device":"D","seq":14,"time":"2026-12-09T08:07:18.005Z","event":"send","actor":"human","via":"cli","tokens":["NPM_TOKEN"],"cwd":"/w/shop"}
+{"device":"D","seq":15,"time":"2026-12-09T08:07:19.005Z","event":"copy","actor":"human","via":"cli","tokens":["NPM_TOKEN"],"cwd":"/w/shop"}
+{"device":"D","seq":16,"time":"2026-12-09T08:07:20.005Z","event":"gateway","actor":"human","requests":3,"errors":1,"redactions":2,"cwd":"/w/shop"}
+{"device":"D","seq":17,"time":"2026-12-09T08:07:21.005Z","event":"denied","actor":"claude-code","via":"hook","result":"guard: print-token","cwd":"/w/shop"}
+{"device":"D","seq":18,"time":"2026-12-09T08:07:22.005Z","event":"denied","actor":"claude-code","via":"cli","tokens":["DB_PROD"],"cwd":"/w/shop"}
+{"device":"D","seq":19,"time":"2026-12-09T08:07:23.005Z","event":"denied","actor":"claude-code","via":"touch-id","tokens":["DB_PROD"],"cwd":"/w/shop"}
+{"device":"D","seq":20,"time":"2026-12-09T08:07:24.005Z","event":"check","actor":"human","via":"check","tokens":["GITHUB_TOKEN"],"result":"valid","cwd":"/w/shop"}
+{"device":"D","seq":21,"time":"2026-12-09T08:07:25.005Z","event":"cancel","actor":"human","via":"cli","tokens":["GITHUB_TOKEN"],"cwd":"/w/shop"}
+{"device":"D","seq":22,"time":"2026-12-09T08:07:26.005Z","event":"remove","actor":"human","via":"cli","tokens":["NOT_HERE"],"cwd":"/w/shop"}
+{"device":"D","seq":23,"time":"2026-12-09T08:07:27.005Z","event":"request","actor":"claude-code","via":"mcp","tokens":["(not stored)"],"cwd":"/w/shop"}
+{"device":"D","seq":24,"time":"2026-12-09T08:07:28.005Z","event":"log-to","actor":"human","via":"cli","result":"on","cwd":"/w/shop"}

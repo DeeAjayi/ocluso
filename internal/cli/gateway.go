@@ -310,7 +310,7 @@ func (a *App) sumUp(servers []*standin.Server, argv []string) {
 		if len(argv) > 0 {
 			program = filepath.Base(strings.Fields(argv[0] + " ")[0])
 		}
-		a.audit(audit.Entry{Event: "gateway", Command: program, Result: res, Requests: x.Requests, Errors: x.Errors, Redactions: x.Found})
+		a.audit(audit.Entry{ID: a.useID, Event: "gateway", Command: program, Result: res, Requests: x.Requests, Errors: x.Errors, Redactions: x.Found})
 	}
 }
 
@@ -504,7 +504,8 @@ func (a *App) cmdPolicy(in []string) error {
 	rule(pol.ForbidNoMask, "--no-mask is not allowed")
 	rule(pol.CAFile != "", "extra certificates: %s", printable(pol.CAFile))
 	if pol.LogTo != "" {
-		rule(true, "your activity is sent to %s (%s; see it: ocluso log --to --preview)", printable(pol.LogTo), firstNonEmpty(pol.LogLevel, "names"))
+		level := firstNonEmpty(pol.LogLevel, "names")
+		rule(true, "your activity is sent to %s (%s: %s; see it: ocluso log --to --preview)", printable(pol.LogTo), level, levelSays[level])
 		rule(pol.LogRequired == "block", "no key is used while activity is lost unsent")
 		if why := logProblem(); why != "" && pol.LogRequired != "" {
 			a.printf("\nNow: %s.\n", why)

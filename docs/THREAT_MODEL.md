@@ -127,6 +127,14 @@ Other limits:
   you can stop ocluso, delete the queue, set it back or add false lines. Lines deleted after they got their number leave a gap, and a
   stopped sender is silent, so somebody has to look at the receiving end. A laptop that never sends can't be
   told from one that is switched off.
+- **Key fingerprints (in the local log, and sent at level `trace`).** A plain SHA-256, so that it can be compared with GitHub's
+  audit log. Whoever has one can test guesses, billions a second, and it has no secret part that would slow that down. So only keys in
+  a provider's known format with at least about 120 random bits get one, and only if the text doesn't look typed by a person. Passwords, database
+  addresses, JWTs (except GitHub's own) and unknown formats never do. A GitLab administrator can give a token a value of their own choice after
+  `glpat-`; a guessable one could pass for random. With a fingerprint and the key itself, anybody can tell that they belong together.
+- **Level `trace` can't be used to send a key out by the usual ways, but a UUID is a UUID.** Fields from outside are fixed words, names
+  from a list, or have a strict form and are compared with key formats and the keys the command has read. Claude Code's and Codex' session ids
+  are UUIDs, and so are some providers' keys. A program that already has such a key could pass it off as a session id, to your own log receiver.
 - **A copy made with `ocluso send` is outside ocluso.** Whoever can push to the repository can use it in a workflow, and
   code the workflow runs can read it. The key goes to the `gh` on your PATH (not ocluso's own shim), so a program that
   takes its place gets the key. `tokens.json` says where copies go after a rotation; a program running as you could add

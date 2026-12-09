@@ -210,6 +210,7 @@ func (a *App) Run(argv []string) int {
 	}
 	defer a.noteUpgrade(cmd)
 	a.noteRemoved(argv)
+	a.settle(err)
 	if err != nil {
 		var ee exitError
 		var ue usageError

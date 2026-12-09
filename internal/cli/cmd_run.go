@@ -249,6 +249,7 @@ func (a *App) cmdRun(in []string) (int, error) {
 		pty = "auto"
 	}
 	id, start := audit.NewID(), time.Now()
+	a.useID = id
 	res := ""
 	if p.has("no-mask") {
 		res = "unmasked (interactive)"
@@ -452,6 +453,7 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 		}
 		if err != nil {
 			a.eprintf("ocluso: warning: %v\n", err)
+			a.settle(err)
 		} else {
 			if useEnv || linked {
 				if err := a.addEnvRefs(f, r, env, false, true, filepath.Base(cmd)); err != nil {
@@ -466,6 +468,7 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 					return exitErr, fmt.Errorf("not run: %w", err)
 				}
 				a.eprintf("ocluso: key not given to %s: %v\n", filepath.Base(cmd), err)
+				a.settle(err)
 			} else {
 				defer done()
 			}
@@ -492,9 +495,11 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 		}
 	}
 	if len(injected) == 0 {
+		a.settleFailed()
 		return runner.Run(in, opts) // nothing injected: plain exec, nothing to audit
 	}
 	id, start := audit.NewID(), time.Now()
+	a.useID = id
 	a.audit(audit.Entry{ID: id, Event: "access", Via: "shim", Tokens: injected, Command: strings.Join(in, " "), Result: res}, opts.Secrets...)
 	var hidden atomic.Int64
 	opts.Hidden = &hidden
@@ -544,6 +549,7 @@ func (a *App) cmdCopy(in []string) error {
 	if t.KeyFile != nil {
 		return fmt.Errorf("%s is a key file. To write it to disk: ocluso keep --back %s", t.Name, t.Name)
 	}
+	a.want(t.Name)
 	if err := copyRefused(t, ""); err != nil {
 		return err
 	}

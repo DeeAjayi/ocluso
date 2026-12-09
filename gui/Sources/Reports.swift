@@ -111,7 +111,7 @@ struct DoctorResponse: Codable, Equatable {
 struct LogToResponse: Codable, Equatable {
     var on: Bool
     var to: String
-    var level: String // names | full
+    var level: String // names | full | trace
     var by: String // you | company
     var last_success: Date?
     var backlog: Int
@@ -119,7 +119,11 @@ struct LogToResponse: Codable, Equatable {
     var error: String
     var host: String { URLComponents(string: to)?.host ?? to }
     var text: String {
-        let what = level == "full" ? "key names, who used them, programs and folders" : "key names and who used them"
+        let what = switch level {
+        case "trace": "key names, who used them, programs, folders, your user name, this Mac's name, the AI session, where a key went and key fingerprints (level trace)"
+        case "full": "key names, who used them, programs and folders (level full)"
+        default: "key names and who used them (level names)"
+        }
         let late = error.isEmpty ? "" : " Nothing is arriving there right now."
         return (by == "company" ? "Your company's policy sends this activity there: " : "You send this activity there: ") + what + ". Never a key." + late
     }
@@ -288,6 +292,8 @@ struct ActivityTask: Identifiable, Hashable {
         case "request": return "\(who) asked for \(keys)"
         case "trust": return "\(who) approved a folder"
         case "untrust": return "\(who) withdrew a folder's approval"
+        case "failed": return "\(who) could not use \(keys)"
+        case "read": return "Ocluso read \(keys)"
         case "cleanup": return "\(who) removed plain-text copies of \(keys)"
         default: return "\(who): \(entries[0].event.replacingOccurrences(of: "_", with: " "))"
         }
