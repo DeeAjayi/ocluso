@@ -154,7 +154,7 @@ In increasing order of value and effort:
 2. **Split to `_ocluso`.** The real boundary. This is the phase that defeats the keychain-read,
    memory-read and binary-replacement attacks — i.e. the phase that makes the broker worth
    building.
-3. **git-over-proxy and ssh-sign** moved into the daemon.
+3. **git-over-proxy** (built) **and ssh-sign** into the daemon — see below.
 4. **Allowlist enforcement, per-operation audit, presence gates.**
 5. **Signed-app path.** Once the macOS app is code-signed, pin the Keychain item ACL to the
    signing identity, which allows a strong *same-user* mode and drops the separate-user install
@@ -199,3 +199,26 @@ via an approved command) was already closed in Phase 1 by the host allowlist; Ph
 the *value itself* is now unreachable, so even a gateways-are-same-user weakness is gone. What
 stays open is unchanged: an allowlisted host is still a destination, the confused-deputy choice is
 still the caller's, and root defeats everything.
+
+## Phase 3: git and ssh
+
+**git-over-proxy** (built). A second gateway type serves git's smart-HTTP protocol. git is pointed
+at the loopback gateway with `git -c url.http://127.0.0.1:PORT/.insteadOf=https://<host>/`; the
+gateway attaches `Authorization: Basic base64(<git-user>:<token>)` (git-user defaults to
+`x-access-token`, which GitHub and GitLab accept) and forwards to the one allowlisted host over
+verified TLS. The token never enters the git process. `ocluso broker git TOKEN HOST` opens it and
+prints the exact `git -c …` prefix; the daemon op is `{"op":"git","token":…,"host":…}`.
+
+The caveat it shares with the HTTP gateway: the listener is on loopback, so while it is open any
+process on this machine can send git requests through it to the pinned host. The host allowlist
+still bounds *where* the token can go (not `attacker.example`), and the gateway closes when the
+caller disconnects — but on loopback it is not owner-only. A unix-socket transport would fix that;
+git cannot speak one as an HTTP remote, so it is left for later.
+
+**ssh-sign** is already a broker. ocluso's SSH agent (`internal/cli/sshagent.go`) signs on a unix
+socket, never releases the private key, authenticates the peer with `agent.Peer()`, detects agents
+with `agent.Of()`, and offers keys per policy — the broker guarantee, already shipped. Phase 2's
+UID split applies to it unchanged: run that agent as `_ocluso` (a launchd/user change, not a
+rewrite) and its keys move off your UID like the HTTP/git keychain. There is deliberately no code
+change here — relocating a mature, tested signing path blind would be a regression risk for no
+security gain. For production logins, `--no-agents` and `--touch-id` remain the per-key controls.

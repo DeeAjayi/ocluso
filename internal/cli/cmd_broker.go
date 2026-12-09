@@ -38,10 +38,12 @@ func (a *App) cmdBroker(in []string) error {
 		return a.brokerServe(rest)
 	case "http":
 		return a.brokerHTTP(rest)
+	case "git":
+		return a.brokerGit(rest)
 	case "install", "uninstall", "migrate":
 		return a.brokerInstall(sub, rest)
 	default:
-		return usagef("broker: unknown subcommand %q (serve, http, install, uninstall, migrate)", sub)
+		return usagef("broker: unknown subcommand %q (serve, http, git, install, uninstall, migrate)", sub)
 	}
 }
 
@@ -124,6 +126,24 @@ func (a *App) brokerHTTP(in []string) error {
 	// The stand-in is a random placeholder, not the key: safe to print.
 	a.printf("base_url  %s\nheader    %s\nscheme    %s\nstand-in  %s\n", rep.BaseURL, rep.Header, rep.Scheme, rep.StandIn)
 	a.eprintf("gateway open for %s -> %s; Ctrl-C to close\n", in[0], in[1])
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	<-ctx.Done()
+	return nil
+}
+
+func (a *App) brokerGit(in []string) error {
+	if len(in) != 2 {
+		return usagef("broker git TOKEN HOST")
+	}
+	rep, sess, err := broker.Open(brokerSocket(), broker.Request{Op: "git", Token: in[0], Host: in[1]})
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	// Run git so the credential is attached by the broker, never seen by git:
+	a.printf("git -c url.%s.insteadOf=https://%s/ <command>\n", rep.BaseURL, in[1])
+	a.eprintf("git gateway open for %s -> %s; Ctrl-C to close\n", in[0], in[1])
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	<-ctx.Done()

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,7 +156,7 @@ func (d *Daemon) handle(c *net.UnixConn) {
 	}
 	c.SetReadDeadline(time.Time{})
 
-	if req.Op != "http" {
+	if req.Op != "http" && req.Op != "git" {
 		writeReply(c, Reply{Error: fmt.Sprintf("unknown op %q", req.Op)})
 		return
 	}
@@ -164,12 +165,13 @@ func (d *Daemon) handle(c *net.UnixConn) {
 		writeReply(c, Reply{Error: err.Error()})
 		return
 	}
+	what := req.Op + " " + host
 
 	tp, deny := d.Authorize(actor, req.Token, host)
 	if deny != "" {
 		d.audit(audit.Entry{
 			Time: d.now(), Event: "denied", Actor: actor, Via: "broker",
-			Tokens: []string{req.Token}, PID: pid, Command: host, Result: deny,
+			Tokens: []string{req.Token}, PID: pid, Command: what, Result: deny,
 		})
 		writeReply(c, Reply{Error: deny})
 		return
@@ -181,37 +183,75 @@ func (d *Daemon) handle(c *net.UnixConn) {
 		return
 	}
 
-	prov := standin.Custom(req.Token, host, []string{tp.header()}, "")
-	srv, err := standin.Start(prov, []standin.Key{{Name: req.Token, Value: value}}, standin.Options{})
+	sess, rep, err := openSession(req.Op, req.Token, host, tp, value)
 	if err != nil {
-		writeReply(c, Reply{Error: "could not open gateway: " + err.Error()})
+		writeReply(c, Reply{Error: err.Error()})
 		return
 	}
-	defer srv.Close()
+	defer sess.close()
 
 	id := audit.NewID()
 	start := d.now()
 	d.audit(audit.Entry{
 		Time: start, ID: id, Event: "access", Actor: actor, Via: "broker",
-		Tokens: []string{req.Token}, PID: pid, Command: host,
+		Tokens: []string{req.Token}, PID: pid, Command: what,
 	})
-	writeReply(c, Reply{
-		BaseURL: srv.BaseURL(),
-		StandIn: srv.For(value),
-		Header:  tp.header(),
-		Scheme:  string(tp.scheme()),
-	})
+	writeReply(c, rep)
 
 	// The gateway lives as long as the caller holds the control connection.
 	io.Copy(io.Discard, c)
 
-	st := srv.Stats()
+	reqs, errs, red := sess.stats()
 	d.audit(audit.Entry{
 		Time: d.now(), ID: id, Event: "end", Actor: actor, Via: "broker",
-		Tokens: []string{req.Token}, PID: pid, Command: host,
+		Tokens: []string{req.Token}, PID: pid, Command: what,
 		DurationMS: d.now().Sub(start).Milliseconds(),
-		Requests:   st.Requests, Errors: st.Errors, Redactions: st.Found,
+		Requests:   reqs, Errors: errs, Redactions: red,
 	})
+}
+
+// gatewaySession is one open gateway, HTTP or git.
+type gatewaySession interface {
+	close()
+	stats() (requests, errors, redactions int64)
+}
+
+// httpSession wraps a standin.Server (the stand-in-swapping HTTP gateway).
+type httpSession struct {
+	srv   *standin.Server
+	value string
+}
+
+func (s httpSession) close() { s.srv.Close() }
+func (s httpSession) stats() (int64, int64, int64) {
+	st := s.srv.Stats()
+	return st.Requests, st.Errors, st.Found
+}
+
+// openSession starts the gateway for op and builds the reply the caller uses
+// to point its tool at the loopback address.
+func openSession(op, name, host string, tp TokenPolicy, value string) (gatewaySession, Reply, error) {
+	switch op {
+	case "http":
+		prov := standin.Custom(name, host, []string{tp.header()}, "")
+		srv, err := standin.Start(prov, []standin.Key{{Name: name, Value: value}}, standin.Options{})
+		if err != nil {
+			return nil, Reply{}, errors.New("could not open gateway: " + err.Error())
+		}
+		s := httpSession{srv: srv, value: value}
+		return s, Reply{BaseURL: srv.BaseURL(), StandIn: srv.For(value), Header: tp.header(), Scheme: string(tp.scheme())}, nil
+	case "git":
+		tr, err := standin.Transport(nil)
+		if err != nil {
+			return nil, Reply{}, err
+		}
+		gw, err := startGitGateway(tp.gitUser(), value, &url.URL{Scheme: "https", Host: host}, tr)
+		if err != nil {
+			return nil, Reply{}, errors.New("could not open git gateway: " + err.Error())
+		}
+		return gw, Reply{BaseURL: gw.baseURL(), Scheme: "git", Header: "insteadOf https://" + host + "/"}, nil
+	}
+	return nil, Reply{}, fmt.Errorf("unknown op %q", op)
 }
 
 func writeReply(w io.Writer, r Reply) {

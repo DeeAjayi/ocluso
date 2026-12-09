@@ -32,6 +32,18 @@ type TokenPolicy struct {
 	// Off by default: prod/billing tokens stay human-only, as with
 	// --no-agents elsewhere in ocluso.
 	AgentAllowed bool `json:"agent_allowed,omitempty"`
+	// GitUser is the HTTP Basic username for the git op (the token is the
+	// password). Default "x-access-token", which GitHub and GitLab accept.
+	GitUser string `json:"git_user,omitempty"`
+}
+
+// gitUser is the Basic-auth username for git-over-HTTPS, defaulting to a value
+// GitHub and GitLab both accept with the token as the password.
+func (tp TokenPolicy) gitUser() string {
+	if tp.GitUser != "" {
+		return tp.GitUser
+	}
+	return "x-access-token"
 }
 
 // header is the request header this policy's value goes in.

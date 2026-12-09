@@ -134,6 +134,16 @@ func TestServeGateway(t *testing.T) {
 	}
 	sess.Close()
 
+	// git op on the same allowlisted host: a git gateway opens (no stand-in).
+	grep, gsess, err := Open(path, Request{Op: "git", Token: "GH", Host: "api.github.com"})
+	if err != nil {
+		t.Fatalf("Open git: %v", err)
+	}
+	if grep.BaseURL == "" || grep.Scheme != "git" || grep.StandIn != "" {
+		t.Fatalf("git reply: %+v", grep)
+	}
+	gsess.Close()
+
 	// Disallowed host: refused.
 	if _, _, err := Open(path, Request{Op: "http", Token: "GH", Host: "evil.com"}); err == nil {
 		t.Fatal("Open to disallowed host should fail")
