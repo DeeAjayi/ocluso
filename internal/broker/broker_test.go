@@ -71,11 +71,11 @@ func TestAuthorize(t *testing.T) {
 		allowed            bool
 	}{
 		{"human", "GH", "api.github.com", true},
-		{"claude-code", "GH", "api.github.com", true},      // agent allowed on GH
-		{"human", "GH", "evil.com", false},                 // host not on allowlist
-		{"human", "MISSING", "api.github.com", false},      // no policy
-		{"human", "PROD", "api.stripe.com", true},          // human ok
-		{"claude-code", "PROD", "api.stripe.com", false},   // agent barred from PROD
+		{"claude-code", "GH", "api.github.com", true},    // agent allowed on GH
+		{"human", "GH", "evil.com", false},               // host not on allowlist
+		{"human", "MISSING", "api.github.com", false},    // no policy
+		{"human", "PROD", "api.stripe.com", true},        // human ok
+		{"claude-code", "PROD", "api.stripe.com", false}, // agent barred from PROD
 	}
 	for _, c := range cases {
 		_, deny := d.Authorize(c.actor, c.token, c.host)
