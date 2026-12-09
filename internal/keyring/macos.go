@@ -53,7 +53,7 @@ func (k *macOS) unlock() error {
 		return nil
 	}
 	cmd := exec.Command(k.bin, "-i")
-	cmd.Stdin = strings.NewReader("unlock-keychain -p " + k.unlockPW + " " + quote(k.keychain) + "\n")
+	cmd.Stdin = strings.NewReader("unlock-keychain -p " + quote(k.unlockPW) + " " + quote(k.keychain) + "\n")
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {

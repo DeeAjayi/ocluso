@@ -4,9 +4,10 @@ Step 2 of the [threat model](THREAT_MODEL.md)'s "stronger setup": a process that
 credentials and *performs* privileged actions, so the value never enters any process the
 attacker controls.
 
-This is a design, not a shipped feature. It builds on `internal/standin` (a single-command,
-same-user, in-process version of the same idea) and `internal/agent` (local-socket peer
-authentication is already there).
+Phases 1 to 3 below are built (`ocluso broker`, `internal/broker`); the rest is design, and each
+section says which is which. It builds on `internal/standin` (a single-command, same-user,
+in-process version of the same idea) and `internal/agent` (local-socket peer authentication is
+already there).
 
 ## The problem it solves
 
@@ -81,8 +82,12 @@ is code-signed (see Phase 5).
 
 ## Channel and caller identity
 
-- The socket lives in a directory owned by `_ocluso`, mode `0600`, so you can't delete it or
-  pre-create a fake one.
+- The socket lives in a directory owned by `_ocluso`, inside one owned by root
+  (`/var/db/ocluso-broker/run/broker.sock`), so you can't delete it or pre-create a fake one.
+  `ocluso broker http|git` use it when it exists, else the socket of a broker you run yourself.
+- A broker you run yourself makes its socket `0600`. One that runs as `_ocluso` can't: you are
+  another user and could not connect. Its socket is `0666`, and who gets an answer is decided by
+  the next point alone.
 - Authenticate every connection with the existing `agent.Peer()` (macOS `LOCAL_PEERCRED`, Linux
   `SO_PEERCRED`): it returns the caller's `pid` and `uid`. Require `uid == owner`.
 - Map `pid` to an agent (or not) with `agent.Of(pid)`. **This drives policy only, never the
@@ -90,6 +95,14 @@ is code-signed (see Phase 5).
   detaching, so the broker never trusts it as a wall. Detection is used only to *downgrade*
   capability — e.g. force a presence prompt, or apply a stricter allowlist, when the caller looks
   like an agent.
+- **A broker that runs as another user is nearly blind here.** The system shows it another
+  user's process name and nothing else: not the environment (`CLAUDECODE`, …) and not the command
+  line (`node …/claude-code/…`), which is most of what detection goes by. So it does not call a
+  caller "human" because it saw no agent: such a caller is `unverified`, and gets only tokens
+  with `agent_allowed`. A token for people only is refused, with the reason. That is a real cost
+  of the UID split — until a presence gate (Touch ID, Phase 4) can vouch for a person, human-only
+  tokens can't be used through an installed broker — and the alternative was a gate that every
+  agent passes.
 
 ## Operation surface
 
@@ -110,13 +123,39 @@ The `exec` exclusion is the real capability cut versus today's shims and `--for`
 
 ## Policy
 
-Per token, in a file owned by `_ocluso` (plus a policy section in `tokens.json`):
+Per token, in `broker.json`: in your config folder for a broker you run yourself, and for an
+installed one `/var/db/ocluso-broker/broker.json`, owned by root, so neither you nor the daemon can
+widen it without `sudo`. The daemon reads it when it starts.
 
-- `hosts[]`, `methods[]`, `path_prefix[]` — the allowlist the http/git verbs enforce.
-- `rate`, `max_ttl` — ceilings on how often and how long.
+```json
+{"tokens": {
+  "GITHUB_TOKEN": {"hosts": ["api.github.com", "github.com"], "agent_allowed": true},
+  "VAULT_TOKEN":  {"hosts": ["vault.corp.example:8200"], "scheme": "header", "header": "X-Vault-Token"}
+}}
+```
+
+Built:
+
+- `hosts[]` — the allowlist the http/git verbs enforce. An exact name, or `*.example.com` for
+  its subdomains (not the apex). **The port is part of it**: an entry without one means 443 only,
+  `host:8200` means that port only, so an allowed host does not also allow every other service on
+  it.
+- `scheme`, `header` — `bearer` (the default: `Authorization: Bearer <value>`) or `header` with
+  the name of the header that takes the value alone.
+- `agent_allowed` — whether a caller that looks like an agent, or that the broker can't look at,
+  may use this token at all.
+- `git_user` — the Basic-auth user name for git; `x-access-token` unless set.
+
+A field the broker does not know stops it from starting. A limit written down and silently
+ignored would be a limit that isn't there, and the ones below are not there yet.
+
+Designed, not built:
+
+- `methods[]`, `path_prefix[]` — narrower than a host.
+- `rate`, `max_ttl` — ceilings on how often and how long. (Built: at most 64 gateways open at
+  once.)
 - `require_presence` — Touch ID or a 1Password approval before use; default on for `--no-agents`
   and production tokens.
-- `agent_allowed` — whether a caller that looks like an agent may use this token at all.
 
 Reuses `internal/keyring` (already a single interface — the threat model notes this was
 deliberate groundwork for exactly this), `internal/touchid`, and `internal/standin`'s transport
@@ -168,7 +207,15 @@ defense in the threat model that actually closes exfiltration-via-approved-comma
 The daemon runs as a service account `_ocluso`, and the token values live in a keychain only
 that account can read. The pieces:
 
-- **The account.** `_ocluso`, hidden, no shell, no login — created once with `sysadminctl`.
+- **The account.** `_ocluso`, hidden, no shell — created once with `sysadminctl`. Its home is
+  closed to everyone else (`0700`).
+- **Its own copy of ocluso**, at `/Library/PrivilegedHelperTools/com.ocluso.broker`, owned by
+  root. The daemon must not run the copy in your folders (`~/.local/bin`, Homebrew): anything
+  running as you can replace that file, and would then be running as `_ocluso` with the keychain
+  open. Run the install script again after you update ocluso.
+- **State in `/var/db/ocluso-broker`**, owned by root: the policy (`broker.json`, root's), the
+  socket's folder (`run/`, the daemon's) and the daemon's audit log (`home/`, the daemon's, closed
+  to you). `/var/run` would be emptied at every restart.
 - **A dedicated keychain**, not a login keychain. A launchd daemon has no GUI login session, so
   there is no login keychain to unlock. The daemon instead uses its own keychain file at
   `/Users/_ocluso/Library/Keychains/ocluso.keychain-db`, created with `security create-keychain`
@@ -180,16 +227,30 @@ that account can read. The pieces:
   running as root can — which is fine, root is already out of scope. This is the honest crux: the
   boundary is the UID, so its strength is exactly "the attacker is not root and not `_ocluso`".
 - **The daemon** is a root-owned LaunchDaemon (`/Library/LaunchDaemons/com.ocluso.broker.plist`)
-  with `UserName = _ocluso`, running `ocluso broker serve --owner <your-uid> --keychain … 
-  --keychain-password-file …`. `--owner` is the human uid the control socket accepts; the daemon
-  itself is `_ocluso`, so the Phase-1 "owner == my uid" assumption is replaced by an explicit,
-  different owner.
+  with `UserName = _ocluso`, running `broker serve --owner <your-uid> --socket … --policy …
+  --keychain … --keychain-password-file …`. `--owner` is the human uid the control socket accepts;
+  the daemon itself is `_ocluso`, so the Phase-1 "owner == my uid" assumption is replaced by an
+  explicit, different owner.
 
 **ocluso does not perform any of this.** Creating a user, a keychain and a system daemon are
 changes the person makes. `ocluso broker install` prints a reviewable script to run with `sudo`;
 `ocluso broker migrate` prints a script that copies your tokens from your login keychain into the
-daemon's (values read as you, written as `_ocluso` over stdin, never on `argv`); `ocluso broker
-uninstall` reverses it. Review them, then run them yourself.
+daemon's (values read as you, written as `_ocluso` over stdin, never on `argv` — the keychain
+password too: every user of the machine can read a command line with `ps`); `ocluso broker
+uninstall` reverses it, and deletes the daemon's keychain with the keys in it. Review them, then
+run them yourself.
+
+**Migrating copies; it does not move.** After it, each key is in both keychains, and the copy in
+your login keychain is exactly as readable as before. A key is out of reach of programs running
+as you only once you remove it there (`ocluso remove NAME`) — and from then on it works through
+the broker only, not through `ocluso run` or the shims.
+
+Not yet checked on a real machine, because it needs an administrator: the scripts are tested for
+their content and syntax, the keychain backend against a real temporary keychain, the daemon and
+its gateways end to end as one user — but the install has not been run from start to finish.
+One thing to look at when it is: whether `sysadminctl -addUser` without `-password` leaves the
+account with an empty password. No shell means no `su` or `ssh`, but an empty password at the
+login window would be a way in.
 
 What this buys, mapped to the walkthrough's attacks: **B** (`security …-w`, directly or via
 `python -c`) now fails — the items are in `_ocluso`'s keychain, which your processes can't read.
@@ -203,17 +264,31 @@ still the caller's, and root defeats everything.
 ## Phase 3: git and ssh
 
 **git-over-proxy** (built). A second gateway type serves git's smart-HTTP protocol. git is pointed
-at the loopback gateway with `git -c url.http://127.0.0.1:PORT/.insteadOf=https://<host>/`; the
-gateway attaches `Authorization: Basic base64(<git-user>:<token>)` (git-user defaults to
+at the loopback gateway with `git -c url.http://127.0.0.1:PORT/<random>/.insteadOf=https://<host>/`;
+the gateway attaches `Authorization: Basic base64(<git-user>:<token>)` (git-user defaults to
 `x-access-token`, which GitHub and GitLab accept) and forwards to the one allowlisted host over
 verified TLS. The token never enters the git process. `ocluso broker git TOKEN HOST` opens it and
 prints the exact `git -c …` prefix; the daemon op is `{"op":"git","token":…,"host":…}`.
 
-The caveat it shares with the HTTP gateway: the listener is on loopback, so while it is open any
-process on this machine can send git requests through it to the pinned host. The host allowlist
-still bounds *where* the token can go (not `attacker.example`), and the gateway closes when the
-caller disconnects — but on loopback it is not owner-only. A unix-socket transport would fix that;
-git cannot speak one as an HTTP remote, so it is left for later.
+Two things keep it a gateway for git and for its caller:
+
+- **Only git's requests are forwarded**: `GET …/info/refs?service=git-upload-pack|git-receive-pack`,
+  `POST …/git-upload-pack`, `POST …/git-receive-pack`, and the Git LFS API under `…/info/lfs/`.
+  Everything else the host serves under the same name — GitLab's `/api/v4`, a GitHub Enterprise
+  `/api/v3` — is refused, so a token allowed for `git` is not a pass to the host's whole API.
+- **The address starts with a random path** only the caller is told. A loopback port can be found
+  and connected to by any program of any user on the machine; unlike the HTTP gateway, which wants
+  the stand-in, git sends nothing that could tell the caller from a stranger. The path does that.
+
+A redirect to the same host (a renamed repository) is rewritten to stay on the gateway; git would
+otherwise follow it to the real host, where it has no credential. A redirect elsewhere is passed
+on, and git follows it without the token. LFS objects that a host serves from an address of its
+own choosing are fetched by git-lfs directly, not through the gateway.
+
+The caveat that remains: the random path is in git's command line while it runs, where a process
+running as you can read it (as it can read the stand-in). It lasts as long as the session and
+leads only to the pinned host's git endpoints. A unix-socket transport would close that; git
+cannot speak one as an HTTP remote.
 
 **ssh-sign** is already a broker. ocluso's SSH agent (`internal/cli/sshagent.go`) signs on a unix
 socket, never releases the private key, authenticates the peer with `agent.Peer()`, detects agents

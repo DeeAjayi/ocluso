@@ -1,26 +1,46 @@
 package broker
 
 import (
+	"bytes"
+	"encoding/xml"
+	"errors"
 	"fmt"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"text/template"
 )
 
-// InstallPlan describes running the broker as a separate macOS user — the
-// Phase-2 boundary (see docs/BROKER.md). The steps need administrator rights
-// (create a user, create a keychain, load a LaunchDaemon), so ocluso prints a
-// script for the user to review and run with sudo; it never performs them
-// itself. Creating a user and loading a system daemon are changes only the
-// person should make.
+// Where a broker that runs as its own user lives. /var/db survives a restart
+// (/var/run does not) and only root can add to it, so a process running as
+// the person can neither remove the socket nor put a fake one in its place.
+const (
+	SystemDir    = "/var/db/ocluso-broker"
+	SystemSocket = SystemDir + "/run/broker.sock"
+	SystemPolicy = SystemDir + "/broker.json"
+)
+
+// InstallPlan describes running the broker as a separate macOS user: the
+// boundary in docs/BROKER.md. The steps need administrator rights (create a
+// user, create a keychain, load a LaunchDaemon), so ocluso prints a script for
+// the user to review and run with sudo; it never performs them itself.
+// Creating a user and loading a system daemon are changes only the person
+// should make.
 type InstallPlan struct {
 	Label        string // launchd label, e.g. com.ocluso.broker
 	DaemonUser   string // the service account, e.g. _ocluso
+	UserHome     string // its home folder
 	OwnerUID     int    // the human uid allowed to connect
-	Exe          string // absolute path to the ocluso binary the daemon runs
-	Socket       string // control socket path
+	SourceExe    string // the ocluso binary to copy
+	Exe          string // the root-owned copy the daemon runs
+	StateDir     string // root-owned folder for everything below
+	Socket       string // control socket, in a folder of the daemon's
+	Policy       string // root-owned policy file
+	Home         string // the daemon's OCLUSO_HOME: its audit log
 	Keychain     string // dedicated keychain file for the daemon
-	PasswordFile string // root/_ocluso-only file holding the keychain password
+	PasswordFile string // daemon-only file holding the keychain password
 	PlistPath    string // where the LaunchDaemon plist is written
+	Service      string // keychain service name the items are stored under
 }
 
 // DefaultPlan fills in the conventional paths for a daemon user named user,
@@ -30,31 +50,86 @@ func DefaultPlan(user string, ownerUID int, exe string) InstallPlan {
 	return InstallPlan{
 		Label:        "com.ocluso.broker",
 		DaemonUser:   user,
+		UserHome:     home,
 		OwnerUID:     ownerUID,
-		Exe:          exe,
-		Socket:       "/var/run/ocluso-broker.sock",
+		SourceExe:    exe,
+		Exe:          "/Library/PrivilegedHelperTools/com.ocluso.broker",
+		StateDir:     SystemDir,
+		Socket:       SystemSocket,
+		Policy:       SystemPolicy,
+		Home:         SystemDir + "/home",
 		Keychain:     home + "/Library/Keychains/ocluso.keychain-db",
 		PasswordFile: home + "/.ocluso-keychain-pw",
 		PlistPath:    "/Library/LaunchDaemons/com.ocluso.broker.plist",
+		Service:      "ocluso",
 	}
 }
 
-var plistTmpl = template.Must(template.New("plist").Parse(`<?xml version="1.0" encoding="UTF-8"?>
+var (
+	userRe  = regexp.MustCompile(`^_?[a-z][a-z0-9_-]{0,30}$`)
+	labelRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
+// Validate refuses a plan whose values would not survive being written into a
+// shell script, a property list and a `security -i` command line.
+func (p InstallPlan) Validate() error {
+	if !userRe.MatchString(p.DaemonUser) {
+		return fmt.Errorf("%q is not a usable account name (lowercase letters, digits, _ and -)", p.DaemonUser)
+	}
+	if !labelRe.MatchString(p.Label) || !labelRe.MatchString(p.Service) {
+		return errors.New("the launchd label and keychain service may hold only letters, digits, '.', '_' and '-'")
+	}
+	if p.OwnerUID <= 0 {
+		return errors.New("the broker is for a person's account, not root: run this as yourself, without sudo")
+	}
+	for _, path := range []string{p.UserHome, p.SourceExe, p.Exe, p.StateDir, p.Socket, p.Policy, p.Home, p.Keychain, p.PasswordFile, p.PlistPath} {
+		if !filepath.IsAbs(path) || strings.ContainsFunc(path, func(r rune) bool { return r < ' ' || r == 0x7f || r == '"' || r == '\\' }) {
+			return fmt.Errorf("%q can't be used in the install script: it must be a full path without quotes or backslashes", path)
+		}
+	}
+	return nil
+}
+
+// shq quotes s for sh.
+func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+func xmlText(s string) string {
+	var b bytes.Buffer
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+var funcs = template.FuncMap{"sh": shq, "xml": xmlText, "dir": filepath.Dir}
+
+func render(t *template.Template, p InstallPlan) string {
+	var b strings.Builder
+	_ = t.Execute(&b, p)
+	return b.String()
+}
+
+var plistTmpl = template.Must(template.New("plist").Funcs(funcs).Parse(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>{{.Label}}</string>
-  <key>UserName</key><string>{{.DaemonUser}}</string>
+  <key>Label</key><string>{{xml .Label}}</string>
+  <key>UserName</key><string>{{xml .DaemonUser}}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>{{.Exe}}</string>
+    <string>{{xml .Exe}}</string>
     <string>broker</string>
     <string>serve</string>
-    <string>--socket</string><string>{{.Socket}}</string>
+    <string>--socket</string><string>{{xml .Socket}}</string>
     <string>--owner</string><string>{{.OwnerUID}}</string>
-    <string>--keychain</string><string>{{.Keychain}}</string>
-    <string>--keychain-password-file</string><string>{{.PasswordFile}}</string>
+    <string>--policy</string><string>{{xml .Policy}}</string>
+    <string>--keychain</string><string>{{xml .Keychain}}</string>
+    <string>--keychain-password-file</string><string>{{xml .PasswordFile}}</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>{{xml .UserHome}}</string>
+    <key>OCLUSO_HOME</key><string>{{xml .Home}}</string>
+  </dict>
+  <key>StandardErrorPath</key><string>{{xml .Home}}/broker.log</string>
   <key>KeepAlive</key><true/>
   <key>RunAtLoad</key><true/>
 </dict>
@@ -62,98 +137,158 @@ var plistTmpl = template.Must(template.New("plist").Parse(`<?xml version="1.0" e
 `))
 
 // Plist is the LaunchDaemon that runs the broker as the daemon user.
-func (p InstallPlan) Plist() string {
-	var b strings.Builder
-	_ = plistTmpl.Execute(&b, p)
-	return b.String()
-}
+func (p InstallPlan) Plist() string { return render(plistTmpl, p) }
 
-// Script is a reviewable shell script that performs the privileged setup. It
-// is idempotent where it can be. The user runs it with sudo; ocluso does not.
-func (p InstallPlan) Script() string {
-	return fmt.Sprintf(`#!/bin/sh
-# ocluso broker — Phase 2 install (run with sudo; review first).
-# Creates a service account, a dedicated keychain it alone can read, and a
-# LaunchDaemon. Move your tokens into it afterwards with: ocluso broker migrate
+// vars is the head every script shares: each value quoted once, here.
+const vars = `SVC={{sh .DaemonUser}}
+HOMEDIR={{sh .UserHome}}
+SRC={{sh .SourceExe}}
+EXE={{sh .Exe}}
+STATE={{sh .StateDir}}
+SOCKET={{sh .Socket}}
+POLICY={{sh .Policy}}
+DATA={{sh .Home}}
+KEYCHAIN={{sh .Keychain}}
+PWFILE={{sh .PasswordFile}}
+PLIST={{sh .PlistPath}}
+LABEL={{sh .Label}}
+SERVICE={{sh .Service}}
+`
+
+var installTmpl = template.Must(template.New("install").Funcs(funcs).Parse(`#!/bin/sh
+# ocluso broker: run the daemon as its own user. Run with sudo; review first.
+#
+# It creates the account {{.DaemonUser}}, a copy of ocluso only root can
+# replace, a keychain only that account can read, an empty policy and a
+# LaunchDaemon. Afterwards:
+#   sudo nano {{.Policy}}     # which key may reach which host
+#   ocluso broker migrate     # prints the script that copies your keys in
 set -eu
 
-USER=%[1]s
-KEYCHAIN=%[2]s
-PWFILE=%[3]s
-PLIST=%[4]s
-SOCKET=%[5]s
+` + vars + `
+if [ "$(id -u)" != 0 ]; then echo "run this with sudo" >&2; exit 1; fi
 
-# 1. Service account (no login, no shell), if absent.
-if ! dscl . -read /Users/$USER >/dev/null 2>&1; then
-  sysadminctl -addUser "$USER" -fullName "ocluso broker" -home "/Users/$USER" -shell /usr/bin/false
-  dscl . -create /Users/$USER IsHidden 1
+# 1. The account: hidden, no shell. Its home is closed to everyone else.
+if ! dscl . -read "/Users/$SVC" >/dev/null 2>&1; then
+  sysadminctl -addUser "$SVC" -fullName "ocluso broker" -home "$HOMEDIR" -shell /usr/bin/false
+  dscl . -create "/Users/$SVC" IsHidden 1
 fi
-install -d -o "$USER" -g staff -m 700 "/Users/$USER/Library/Keychains"
+install -d -o "$SVC" -g staff -m 700 "$HOMEDIR" "$HOMEDIR/Library" "$HOMEDIR/Library/Keychains"
 
-# 2. Random keychain password in a file only the daemon user can read.
-if [ ! -f "$PWFILE" ]; then
-  umask 077
-  openssl rand -hex 32 > "$PWFILE"
-  chown "$USER" "$PWFILE"
-  chmod 600 "$PWFILE"
-fi
-PW=$(cat "$PWFILE")
+# 2. A copy of ocluso that only root can replace. The daemon runs this one:
+#    the copy in your own folders could be swapped by anything running as you.
+#    Run this script again after you update ocluso.
+install -d -o root -g wheel -m 755 "$(dirname "$EXE")"
+install -o root -g wheel -m 755 "$SRC" "$EXE"
 
-# 3. Dedicated keychain, created and unlocked as the daemon user.
+# 3. Where the daemon keeps things. The policy is root's: neither you nor the
+#    daemon can widen it without sudo.
+install -d -o root -g wheel -m 755 "$STATE"
+install -d -o "$SVC" -g wheel -m 755 "$(dirname "$SOCKET")"
+install -d -o "$SVC" -g wheel -m 700 "$DATA"
+if [ ! -f "$POLICY" ]; then printf '{"tokens": {}}\n' > "$POLICY"; fi
+chown root:wheel "$POLICY"
+chmod 644 "$POLICY"
+
+# 4. A random keychain password in a file only the daemon user can read.
+if [ ! -f "$PWFILE" ]; then (umask 077; openssl rand -hex 32 > "$PWFILE"); fi
+chown "$SVC" "$PWFILE"
+chmod 600 "$PWFILE"
+
+# 5. The keychain, created as the daemon user. The password goes to
+#    "security -i" on stdin (printf is part of the shell), never on a command
+#    line, where every user of this Mac could read it with ps.
 if [ ! -f "$KEYCHAIN" ]; then
-  sudo -u "$USER" /usr/bin/security create-keychain -p "$PW" "$KEYCHAIN"
+  printf 'create-keychain -p %s "%s"\n' "$(cat "$PWFILE")" "$KEYCHAIN" | sudo -u "$SVC" /usr/bin/security -i >/dev/null
+  if [ ! -f "$KEYCHAIN" ]; then echo "could not create $KEYCHAIN" >&2; exit 1; fi
 fi
-sudo -u "$USER" /usr/bin/security set-keychain-settings "$KEYCHAIN"   # no auto-lock timeout
-sudo -u "$USER" /usr/bin/security unlock-keychain -p "$PW" "$KEYCHAIN"
+sudo -u "$SVC" /usr/bin/security set-keychain-settings "$KEYCHAIN"   # no auto-lock timeout
 
-# 4. LaunchDaemon owned by root.
-cat > "$PLIST" <<'PLIST'
-%[6]s
-PLIST
+# 6. The LaunchDaemon, owned by root.
+cat > "$PLIST" <<'OCLUSO_PLIST'
+{{.Plist}}OCLUSO_PLIST
 chown root:wheel "$PLIST"
 chmod 644 "$PLIST"
-launchctl bootstrap system "$PLIST" 2>/dev/null || launchctl load "$PLIST"
+launchctl bootout "system/$LABEL" 2>/dev/null || true
+launchctl bootstrap system "$PLIST"
 
-echo "broker installed: socket $SOCKET, owner uid %[7]d"
-echo "next: ocluso broker migrate   # copy your tokens into the daemon keychain"
-`, p.DaemonUser, p.Keychain, p.PasswordFile, p.PlistPath, p.Socket, p.Plist(), p.OwnerUID)
-}
+echo "broker installed: socket $SOCKET, for uid {{.OwnerUID}}"
+echo "next: sudo nano $POLICY, then: ocluso broker migrate"
+`))
+
+// Script is a reviewable shell script that performs the privileged setup. It
+// can be run again (after an update of ocluso, say). The user runs it with
+// sudo; ocluso does not.
+func (p InstallPlan) Script() string { return render(installTmpl, p) }
+
+var migrateTmpl = template.Must(template.New("migrate").Funcs(funcs).Parse(`#!/bin/sh
+# ocluso broker: copy your keys into the daemon's keychain. Run as yourself
+# (it calls sudo for the daemon's side). Review first.
+#
+# Values are read from your login keychain and handed to "security -i" on
+# stdin; they are never on a command line. The originals STAY in your login
+# keychain: until you remove them there, a program running as you can still
+# read them, and the broker protects nothing. See the last lines.
+set -eu
+
+` + vars + `
+if [ "$(id -u)" = 0 ]; then echo "run this as yourself, not with sudo" >&2; exit 1; fi
+
+PW=$(sudo cat "$PWFILE")
+FAILED=0
+for NAME in $(ocluso list --quiet); do
+  if ! VALUE=$(/usr/bin/security find-generic-password -s "$SERVICE" -a "$NAME" -w 2>/dev/null); then
+    echo "skipped $NAME (not in your login keychain)"
+    continue
+  fi
+  HEX=$(printf %s "$VALUE" | xxd -p | tr -d '\n')
+  unset VALUE
+  printf 'unlock-keychain -p %s "%s"\nadd-generic-password -U -s %s -a %s -l "ocluso: %s" -X %s "%s"\n' \
+    "$PW" "$KEYCHAIN" "$SERVICE" "$NAME" "$NAME" "$HEX" "$KEYCHAIN" | sudo -u "$SVC" /usr/bin/security -i >/dev/null 2>&1 || true
+  unset HEX
+  # "security -i" reports success even when a command in it failed: look.
+  if sudo -u "$SVC" /usr/bin/security find-generic-password -s "$SERVICE" -a "$NAME" "$KEYCHAIN" >/dev/null 2>&1; then
+    echo "copied $NAME"
+  else
+    echo "FAILED $NAME" >&2
+    FAILED=1
+  fi
+done
+unset PW
+
+echo
+echo "Check one:  ocluso broker http SOME_KEY its.host.example"
+echo "The copies in your login keychain are still there. A key is only out of"
+echo "reach of programs running as you once you remove it:  ocluso remove NAME"
+exit $FAILED
+`))
 
 // MigrateScript copies the user's tokens from their login keychain into the
 // daemon's dedicated keychain. Values are read by the user (their login
 // keychain) and written as the daemon user over stdin (never on argv). The
 // user runs it; ocluso does not touch the daemon keychain itself.
-func (p InstallPlan) MigrateScript() string {
-	return fmt.Sprintf(`#!/bin/sh
-# ocluso broker — move tokens into the daemon keychain (run as yourself; it
-# calls sudo for the daemon-user write). Review first.
-set -eu
-KEYCHAIN=%[1]s
-PWFILE=%[2]s
-USER=%[3]s
-PW=$(sudo cat "$PWFILE")
-sudo -u "$USER" /usr/bin/security unlock-keychain -p "$PW" "$KEYCHAIN"
-for NAME in $(ocluso list --quiet); do
-  VALUE=$(/usr/bin/security find-generic-password -s ocluso -a "$NAME" -w 2>/dev/null) || continue
-  HEX=$(printf %%s "$VALUE" | xxd -p | tr -d '\n'); unset VALUE
-  printf 'add-generic-password -U -s ocluso -a %%s -l "ocluso: %%s" -X %%s %%s\n' "$NAME" "$NAME" "$HEX" "$KEYCHAIN" \
-    | sudo -u "$USER" /usr/bin/security -i
-  echo "moved $NAME"
-done
-echo "done. Verify: ocluso broker http SOME_TOKEN api.example.com"
-`, p.Keychain, p.PasswordFile, p.DaemonUser)
-}
+func (p InstallPlan) MigrateScript() string { return render(migrateTmpl, p) }
+
+var uninstallTmpl = template.Must(template.New("uninstall").Funcs(funcs).Parse(`#!/bin/sh
+# ocluso broker: remove the daemon. Run with sudo; review first.
+#
+# THIS DELETES THE DAEMON'S KEYCHAIN AND EVERY KEY IN IT. A key you removed
+# from your login keychain after migrating exists nowhere else: add it again
+# with "ocluso add NAME" first, or it is gone.
+set -u
+
+` + vars + `
+if [ "$(id -u)" != 0 ]; then echo "run this with sudo" >&2; exit 1; fi
+
+launchctl bootout "system/$LABEL" 2>/dev/null || true
+rm -f "$PLIST" "$EXE" "$SOCKET"
+sudo -u "$SVC" /usr/bin/security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+rm -f "$KEYCHAIN" "$PWFILE"
+
+echo "broker daemon removed. Left in place: the policy and audit log in $STATE,"
+echo "and the account $SVC with its home. Remove them yourself if you want:"
+echo "  sudo rm -r $STATE && sudo sysadminctl -deleteUser $SVC"
+`))
 
 // UninstallScript reverses Script. The user runs it with sudo.
-func (p InstallPlan) UninstallScript() string {
-	return fmt.Sprintf(`#!/bin/sh
-# ocluso broker — Phase 2 uninstall (run with sudo).
-set -u
-launchctl bootout system %[1]s 2>/dev/null || launchctl unload %[1]s 2>/dev/null || true
-rm -f %[1]s
-sudo -u %[2]s /usr/bin/security delete-keychain %[3]s 2>/dev/null || true
-rm -f %[4]s %[5]s
-echo "broker daemon removed. The account %[2]s and its home are left in place;"
-echo "remove them yourself with: sudo sysadminctl -deleteUser %[2]s"
-`, p.PlistPath, p.DaemonUser, p.Keychain, p.PasswordFile, p.Socket)
-}
+func (p InstallPlan) UninstallScript() string { return render(uninstallTmpl, p) }

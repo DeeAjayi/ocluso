@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,12 +16,13 @@ import (
 )
 
 // cmdBroker is the credential broker (see docs/BROKER.md): a daemon that holds
-// values and performs HTTP requests on a caller's behalf, pinned to a
+// values and performs HTTP and git requests on a caller's behalf, pinned to a
 // per-token host allowlist, so the value never enters the caller's process.
 //
-//   - serve runs the daemon. Phase 1 uses the login keychain (same user);
-//     Phase 2 passes --keychain and --owner so it runs as a separate user.
-//   - install/uninstall/migrate print reviewable scripts for the Phase-2
+//   - serve runs the daemon. By default it uses the login keychain and runs as
+//     you; with --keychain and --owner it runs as a separate user.
+//   - http and git open a gateway and keep it open until Ctrl-C.
+//   - install/uninstall/migrate print reviewable scripts for the separate-user
 //     setup. ocluso never performs the privileged steps itself: creating a
 //     user, a keychain and a LaunchDaemon are changes the person makes.
 //
@@ -30,16 +32,14 @@ func (a *App) cmdBroker(in []string) error {
 		return err
 	}
 	if len(in) == 0 {
-		return usagef("broker serve | http TOKEN HOST | install | uninstall | migrate")
+		return usagef("broker serve | http TOKEN HOST | git TOKEN HOST | install | uninstall | migrate")
 	}
 	sub, rest := in[0], in[1:]
 	switch sub {
 	case "serve":
 		return a.brokerServe(rest)
-	case "http":
-		return a.brokerHTTP(rest)
-	case "git":
-		return a.brokerGit(rest)
+	case "http", "git":
+		return a.brokerOpen(sub, rest)
 	case "install", "uninstall", "migrate":
 		return a.brokerInstall(sub, rest)
 	default:
@@ -50,8 +50,19 @@ func (a *App) cmdBroker(in []string) error {
 func brokerSocket() string     { return filepath.Join(config.Dir(), "broker.sock") }
 func brokerPolicyFile() string { return filepath.Join(config.Dir(), "broker.json") }
 
+// brokerClientSocket is where http and git look for the daemon: the installed
+// one if there is one, else the one this user runs. Only root can put a socket
+// at the installed address, so a program running as the user can't stand in
+// for it.
+func brokerClientSocket() string {
+	if fi, err := os.Lstat(broker.SystemSocket); err == nil && fi.Mode()&os.ModeSocket != 0 {
+		return broker.SystemSocket
+	}
+	return brokerSocket()
+}
+
 func (a *App) brokerServe(in []string) error {
-	path := brokerSocket()
+	path, policyFile := brokerSocket(), brokerPolicyFile()
 	owner := os.Getuid()
 	var keychain, pwFile string
 	for i := 0; i < len(in); i++ {
@@ -61,12 +72,17 @@ func (a *App) brokerServe(in []string) error {
 				return usagef("--socket needs a path")
 			}
 			path = in[i]
+		case "--policy":
+			if i++; i >= len(in) {
+				return usagef("--policy needs a path")
+			}
+			policyFile = in[i]
 		case "--owner":
 			if i++; i >= len(in) {
 				return usagef("--owner needs a uid")
 			}
 			n, err := strconv.Atoi(in[i])
-			if err != nil {
+			if err != nil || n < 0 {
 				return usagef("--owner: %q is not a uid", in[i])
 			}
 			owner = n
@@ -81,15 +97,18 @@ func (a *App) brokerServe(in []string) error {
 			}
 			pwFile = in[i]
 		default:
-			return usagef("broker serve [--socket PATH] [--owner UID] [--keychain PATH --keychain-password-file PATH]")
+			return usagef("broker serve [--socket PATH] [--policy FILE] [--owner UID] [--keychain PATH --keychain-password-file PATH]")
 		}
+	}
+	if (keychain == "") != (pwFile == "") {
+		return usagef("--keychain and --keychain-password-file go together")
 	}
 
 	kr, err := a.brokerKeyring(keychain, pwFile)
 	if err != nil {
 		return err
 	}
-	pol, err := broker.Load(brokerPolicyFile())
+	pol, err := broker.Load(policyFile)
 	if err != nil {
 		return err
 	}
@@ -97,12 +116,15 @@ func (a *App) brokerServe(in []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-ctx.Done(); d.Close() }()
-	a.eprintf("broker listening at %s (owner uid %d, %d token(s) in policy)\n", path, owner, len(pol.Tokens))
+	a.eprintf("broker listening at %s (owner uid %d, %d token(s) in policy %s)\n", path, owner, len(pol.Tokens), policyFile)
+	if owner != os.Getuid() {
+		a.eprintf("running as another user than uid %d: callers can't be told apart from agents, so only tokens with agent_allowed can be used\n", owner)
+	}
 	return d.Serve(path)
 }
 
 // brokerKeyring is the dedicated daemon keychain when --keychain is given
-// (Phase 2), else the user's normal store (Phase 1, same user).
+// (the daemon runs as its own user), else the user's normal store.
 func (a *App) brokerKeyring(keychain, pwFile string) (keyring.Backend, error) {
 	if keychain == "" {
 		return a.keyring()
@@ -114,36 +136,41 @@ func (a *App) brokerKeyring(keychain, pwFile string) (keyring.Backend, error) {
 	return keyring.OpenDaemonKeychain(config.KeychainService(), keychain, strings.TrimSpace(string(pw)))
 }
 
-func (a *App) brokerHTTP(in []string) error {
-	if len(in) != 2 {
-		return usagef("broker http TOKEN HOST")
+// brokerOpen asks the daemon for an HTTP or git gateway and holds it open.
+func (a *App) brokerOpen(op string, in []string) error {
+	socket := brokerClientSocket()
+	var args []string
+	for i := 0; i < len(in); i++ {
+		if in[i] == "--socket" {
+			if i++; i >= len(in) {
+				return usagef("--socket needs a path")
+			}
+			socket = in[i]
+			continue
+		}
+		args = append(args, in[i])
 	}
-	rep, sess, err := broker.Open(brokerSocket(), broker.Request{Op: "http", Token: in[0], Host: in[1]})
+	if len(args) != 2 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[1], "-") {
+		return usagef("broker %s [--socket PATH] TOKEN HOST", op)
+	}
+	token, host := args[0], args[1]
+	rep, sess, err := broker.Open(socket, broker.Request{Op: op, Token: token, Host: host})
 	if err != nil {
+		if rep.Error == "" { // the daemon never answered
+			return fmt.Errorf("ocluso: no broker answered at %s (%v). Start one with: ocluso broker serve", socket, err)
+		}
 		return err
 	}
 	defer sess.Close()
-	// The stand-in is a random placeholder, not the key: safe to print.
-	a.printf("base_url  %s\nheader    %s\nscheme    %s\nstand-in  %s\n", rep.BaseURL, rep.Header, rep.Scheme, rep.StandIn)
-	a.eprintf("gateway open for %s -> %s; Ctrl-C to close\n", in[0], in[1])
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	<-ctx.Done()
-	return nil
-}
-
-func (a *App) brokerGit(in []string) error {
-	if len(in) != 2 {
-		return usagef("broker git TOKEN HOST")
+	if op == "git" {
+		// Run git so the credential is attached by the broker, never seen by git.
+		// rep.Header is "insteadOf https://<host>/", with the host as the broker reads it.
+		a.printf("git -c url.%s.%s <command>\n", rep.BaseURL, strings.Replace(rep.Header, " ", "=", 1))
+	} else {
+		// The stand-in is a random placeholder, not the key: safe to print.
+		a.printf("base_url  %s\nheader    %s\nscheme    %s\nstand-in  %s\n", rep.BaseURL, rep.Header, rep.Scheme, rep.StandIn)
 	}
-	rep, sess, err := broker.Open(brokerSocket(), broker.Request{Op: "git", Token: in[0], Host: in[1]})
-	if err != nil {
-		return err
-	}
-	defer sess.Close()
-	// Run git so the credential is attached by the broker, never seen by git:
-	a.printf("git -c url.%s.insteadOf=https://%s/ <command>\n", rep.BaseURL, in[1])
-	a.eprintf("git gateway open for %s -> %s; Ctrl-C to close\n", in[0], in[1])
+	a.eprintf("%s gateway open for %s -> %s; Ctrl-C to close\n", op, token, host)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	<-ctx.Done()
@@ -163,14 +190,23 @@ func (a *App) brokerInstall(sub string, in []string) error {
 	if err != nil {
 		return err
 	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
 	plan := broker.DefaultPlan(user, os.Getuid(), exe)
+	plan.Service = config.KeychainService()
+	if err := plan.Validate(); err != nil {
+		return usagef("broker %s: %v", sub, err)
+	}
 	switch sub {
 	case "install":
-		a.eprintf("# Review this, then run it with sudo. ocluso does not run it for you.\n# It creates the %s account, a dedicated keychain, and a LaunchDaemon.\n", user)
+		a.eprintf("# Review this, then run it with sudo. ocluso does not run it for you.\n# It creates the %s account, a root-owned copy of ocluso, a dedicated keychain, and a LaunchDaemon.\n", user)
 		a.printf("%s", plan.Script())
 	case "uninstall":
+		a.eprintf("# Review this, then run it with sudo. It deletes the daemon's keychain and the keys in it.\n")
 		a.printf("%s", plan.UninstallScript())
 	case "migrate":
+		a.eprintf("# Review this, then run it as yourself. It copies your keys into the daemon's keychain.\n")
 		a.printf("%s", plan.MigrateScript())
 	}
 	return nil

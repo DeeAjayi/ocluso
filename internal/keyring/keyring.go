@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -90,6 +92,15 @@ func Open(service string) (Backend, error) { return OpenNamed(PlatformDefault(),
 func OpenDaemonKeychain(service, keychainPath, pw string) (Backend, error) {
 	if runtime.GOOS != "darwin" {
 		return nil, fmt.Errorf("a dedicated broker keychain is only supported on macOS, not %s", runtime.GOOS)
+	}
+	// Both end up on a line `security -i` reads: nothing that could end it or
+	// start another command.
+	bad := func(s string) bool { return strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f }) }
+	if !filepath.IsAbs(keychainPath) || bad(keychainPath) {
+		return nil, fmt.Errorf("the broker keychain must be a full path, not %q", keychainPath)
+	}
+	if pw == "" || bad(pw) {
+		return nil, errors.New("the broker keychain's password file is empty or not one line of text")
 	}
 	return newMacOSKeychain(service, keychainPath, pw), nil
 }
