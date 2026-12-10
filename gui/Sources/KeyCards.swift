@@ -93,9 +93,13 @@ struct KeyCard: View {
         return goes.isEmpty ? what : "\(what) · \(goes)"
     }
 
+    /// "used 2 min ago · 5,259 times"
     private func used(_ u: (when: Date, who: String?)?) -> String {
         guard let u else { return "never used" }
-        return Date().timeIntervalSince(u.when) < 150 ? "in use now" : "used " + Fmt.ago(u.when)
+        let when = Date().timeIntervalSince(u.when) < 150 ? "in use now" : "used " + Fmt.ago(u.when)
+        let e = store.places?.tokens.first { $0.name == token.name }
+        let n = e?.uses ?? (e?.places ?? []).reduce(0) { $0 + ($1.uses ?? 0) }
+        return n > 1 ? "\(when) · \(n.formatted(.number)) times" : when
     }
 
     private var state: String {

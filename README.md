@@ -561,7 +561,7 @@ has been used in. It changes nothing.
 ### Where is a key used?
 
 ```bash
-ocluso where [NAME…]     # folders, commands, last use, how often
+ocluso where [NAME…]     # folders, commands, last use, how often, and the total
 ```
 
 This comes from the audit log, approved `.ocluso.toml` files, `ocluso use` and approved MCP

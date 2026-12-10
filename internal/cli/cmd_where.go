@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -409,6 +410,32 @@ type whereView struct {
 	Commands []string   `json:"commands"`
 	Places   []*place   `json:"places"`
 	Copies   []copyView `json:"copies"`
+	Uses     int        `json:"uses"`    // all of them, in every place, as far as the log goes back
+	Folders  int        `json:"folders"` // the places that are folders
+}
+
+// total is "used 5,259 times in 143 folders".
+func (v whereView) total() string {
+	if v.Uses == 0 {
+		return "not used yet"
+	}
+	s := "used " + thousands(v.Uses) + " time"
+	if v.Uses != 1 {
+		s += "s"
+	}
+	if v.Folders > 0 {
+		s += " in " + plural(v.Folders, "folder")
+	}
+	return s
+}
+
+// thousands writes 5259 as 5,259.
+func thousands(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // copyView is a place outside this computer that has the value too.
@@ -452,7 +479,13 @@ func (a *App) cmdWhere(in []string) error {
 		if len(p.pos) > 0 && !contains(p.pos, t.Name) {
 			continue
 		}
-		v := whereView{t.Name, t.ID, t.Ver(), append([]string{}, t.Commands...), u.of(t.Name), copiesView(t)}
+		v := whereView{Name: t.Name, ID: t.ID, Version: t.Ver(), Commands: append([]string{}, t.Commands...), Places: u.of(t.Name), Copies: copiesView(t)}
+		for _, x := range v.Places {
+			v.Uses += x.Uses
+			if x.Folder != "" {
+				v.Folders++
+			}
+		}
 		views = append(views, v)
 		for _, x := range v.Places {
 			if x.Folder != "" {
@@ -475,7 +508,7 @@ func (a *App) cmdWhere(in []string) error {
 	}
 	a.printf("%s, %s. %s\n", plural(len(views), "token"), plural(len(folders), "folder"), log)
 	for _, v := range views {
-		a.printf("\n%s\n", v.Name)
+		a.printf("\n%s   %s\n", v.Name, v.total())
 		tw := tabwriter.NewWriter(a.Stdout, 0, 0, 3, ' ', 0)
 		used := map[string]bool{}
 		for _, x := range v.Places {

@@ -35,6 +35,8 @@ struct WhereResponse: Codable, Equatable {
         var places: [Place]?
         var copies: [Copy]?
         var version: Int?
+        var uses: Int? // every use, as far as the log goes back; nil from older CLIs
+        var folders: Int?
     }
     var since: Date?
     var tokens: [Entry]

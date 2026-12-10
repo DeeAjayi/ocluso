@@ -120,7 +120,7 @@ struct KeyPage: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                Heading(text: "Where it was used").padding(.bottom, 4)
+                Heading(text: "Where it was used", detail: total(t, places)).padding(.bottom, 4)
                 if !places.isEmpty {
                     ForEach(Array((allFolders ? places : Array(places.prefix(shown))).enumerated()), id: \.element.id) { i, p in
                         if i > 0 { Hairline() }
@@ -135,6 +135,15 @@ struct KeyPage: View {
             }
             changes(t, tasks, today: !now.isEmpty)
         }
+    }
+
+    /// "5,259 uses · 143 folders", as far as the log goes back.
+    private func total(_ t: Token, _ places: [WhereResponse.Place]) -> String {
+        let e = store.places?.tokens.first { $0.name == t.name }
+        let uses = e?.uses ?? places.reduce(0) { $0 + ($1.uses ?? 0) }
+        let folders = e?.folders ?? places.filter { !$0.isUnknown }.count
+        guard uses > 0 else { return "" }
+        return (uses == 1 ? "1 use" : "\(uses.formatted(.number)) uses") + (folders > 0 ? " · " + Fmt.count(folders, "folder") : "")
     }
 
     private func line(_ l: KeyLine, open: Bool) -> some View {

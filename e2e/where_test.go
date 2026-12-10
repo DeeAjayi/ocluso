@@ -137,7 +137,7 @@ func TestWhere(t *testing.T) {
 
 	out, errb, code = s.tw("", []string{"CLAUDECODE=1"}, "where") // like `log`, agents may
 	must(t, code == 0, "agent: %s", errb)
-	for _, want := range []string{"The activity log goes back to 4 Mar 2025", "Also goes to tofu, not used yet", "4 times", "last used today", "folder moved or deleted", "MCP server one (Cursor)", "approved .ocluso.toml"} {
+	for _, want := range []string{"The activity log goes back to 4 Mar 2025", "Also goes to tofu, not used yet", "4 times", "last used today", "folder moved or deleted", "MCP server one (Cursor)", "approved .ocluso.toml", "GITHUB_TOKEN   used 10 times in 6 folders"} {
 		must(t, strings.Contains(out, want), "missing %q in:\n%s", want, out)
 	}
 	t.Log("\n" + out)
