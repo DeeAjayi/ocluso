@@ -121,17 +121,21 @@ var places = map[string]*place{
 			if json.Unmarshal(b, &x) != nil || len(x.Items) != n {
 				return errNotIt
 			}
-			bad, why := 0, ""
+			bad, why, theirs := 0, "", true
 			for _, it := range x.Items {
 				c := it["create"]
 				if c.Status/100 == 2 || c.Status == http.StatusConflict { // there already, from a try before
 					continue
 				}
 				bad++
+				theirs = theirs && c.Status/100 == 4 && c.Status != http.StatusTooManyRequests // a line it can't take, as opposed to a full cluster
 				why = fmt.Sprint(c.Status)
 				if word := regexp.MustCompile(`^[a-z_]{1,60}$`); word.MatchString(c.Error.Type) {
 					why += " " + c.Error.Type
 				}
+			}
+			if bad > 0 && theirs {
+				return &refused{fmt.Errorf("it did not store %d of %d lines (%s)", bad, n, why)}
 			}
 			if bad > 0 {
 				return fmt.Errorf("it did not store %d of %d lines (%s)", bad, n, why)
@@ -177,7 +181,7 @@ var places = map[string]*place{
 			// The protocol says not to send a partly refused request again. For a log
 			// of who used which key, a double is better than a hole.
 			if r := strings.Trim(string(x.PartialSuccess.RejectedLogRecords), `"`); r != "" && r != "0" && r != "null" {
-				return fmt.Errorf("it did not store all of %d lines", n)
+				return &refused{fmt.Errorf("it did not store all of %d lines", n)}
 			}
 			return nil
 		}},
@@ -285,6 +289,9 @@ func (d *Dest) sendTo(ctx context.Context, p *place, tr http.RoundTripper, lines
 		return err
 	}
 	if err := p.stored(code, answer, len(lines)); err != nil {
+		if r, ok := err.(*refused); ok {
+			return &refused{fmt.Errorf("%s: %w", d.URL.Host, r.err)}
+		}
 		return fmt.Errorf("%s: %w", d.URL.Host, err)
 	}
 	if d.URL.Scheme == "splunk+https" {

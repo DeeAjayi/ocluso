@@ -242,7 +242,10 @@ func TestPlacesLoseNothing(t *testing.T) {
 					q.Add(Record{Event: "access", Time: at, Tokens: []string{fmt.Sprint("K", i, `<&"`)}})
 				}
 				p.fail = fail
-				for try := 0; fail != "" && try < 2; try++ {
+				// Loki, Splunk and OTLP say that they refused lines, not that they are
+				// busy: smaller batches get them in at once.
+				lineLevel := fail == "partial" && (kind == "loki" || kind == "splunk" || kind == "otlp")
+				for try := 0; fail != "" && !lineLevel && try < 2; try++ {
 					if err := run(q, p.dest("s3same")); err == nil || strings.Contains(err.Error(), "s3same") {
 						t.Fatalf("counted as delivered, or says the token: %v", err)
 					}
