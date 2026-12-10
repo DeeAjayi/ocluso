@@ -31,7 +31,7 @@ var metaSpecs = []spec{
 	{"no-agents", "", kBool}, {"agents", "", kOpt}, {"api-url", "", kString},
 	{"check-cmd", "", kString}, {"check-url", "", kString}, {"check-header", "", kMulti},
 	{"with", "", kMulti}, {"note", "", kString}, {"json", "", kBool},
-	{"command-env", "", kMulti}, {"stand-in", "", kBool}, {"no-stand-in", "", kBool},
+	{"command-env", "", kMulti}, {"stand-in", "", kBool}, {"no-stand-in", "", kBool}, {"record-hosts", "", kBool}, {"no-record-hosts", "", kBool},
 	{"base-url", "", kString}, {"ca-file", "", kString}, {"header", "", kString},
 	{"short-lived", "", kBool}, {"no-short-lived", "", kBool},
 }
@@ -175,6 +175,12 @@ func (a *App) applyMeta(t *store.Token, p *args) error {
 			return usagef("choose --stand-in or --no-stand-in")
 		}
 		t.StandIn = p.has("stand-in")
+	}
+	if p.has("record-hosts") || p.has("no-record-hosts") {
+		if p.has("record-hosts") && p.has("no-record-hosts") {
+			return usagef("choose --record-hosts or --no-record-hosts")
+		}
+		t.RecordHosts = p.has("record-hosts")
 	}
 	if t.BaseURL != "" && !t.StandIn {
 		return usagef("a key with a --base-url is only used through a stand-in, so that it goes nowhere else. To drop the address: --base-url ''")

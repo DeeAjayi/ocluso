@@ -20,6 +20,7 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/clip"
 	"github.com/DeeAjayi/ocluso/internal/config"
 	"github.com/DeeAjayi/ocluso/internal/dotenv"
+	"github.com/DeeAjayi/ocluso/internal/hostlog"
 	"github.com/DeeAjayi/ocluso/internal/policy"
 	"github.com/DeeAjayi/ocluso/internal/project"
 	"github.com/DeeAjayi/ocluso/internal/runner"
@@ -263,13 +264,17 @@ func (a *App) cmdRun(in []string) (int, error) {
 		base = cleanEnv(os.Environ())
 	}
 	r.keys.running()
+	penv, stopRec := a.recorder(f, used, base)
+	for k, v := range penv {
+		r.env[k] = v
+	}
 	code, err := runner.Run(argv, runner.Options{Hidden: &hidden, Base: base, Env: r.env, Secrets: r.secrets, Mask: !p.has("no-mask"),
 		PTY: pty, ExcludePathDir: config.ShimDir(), Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr, Pipes: files.pipes})
 	if err == nil {
 		files.explain(a, code)
 	}
 	a.audit(audit.Entry{ID: id, Event: "end", Via: "run", Tokens: used, Command: strings.Join(argv, " "),
-		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load()}, r.secrets...)
+		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load(), Hosts: stopRec()}, r.secrets...)
 	return code, err
 }
 
@@ -509,9 +514,13 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 	a.audit(audit.Entry{ID: id, Event: "access", Via: "shim", Tokens: injected, Command: strings.Join(in, " "), Result: res}, opts.Secrets...)
 	var hidden atomic.Int64
 	opts.Hidden = &hidden
+	penv, stopRec := a.recorder(f, injected, opts.Base)
+	for k, v := range penv {
+		opts.Env[k] = v
+	}
 	code, err := runner.Run(in, opts)
 	a.audit(audit.Entry{ID: id, Event: "end", Via: "shim", Tokens: injected, Command: strings.Join(in, " "),
-		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load()}, opts.Secrets...)
+		Result: fmt.Sprintf("exit %d", code), DurationMS: time.Since(start).Milliseconds(), Hidden: hidden.Load(), Hosts: stopRec()}, opts.Secrets...)
 	return code, err
 }
 
@@ -702,4 +711,39 @@ func shimAgain(cmd string) (path string, again bool) {
 	}
 	os.Setenv(shimSeenEnv, line)
 	return pick, len(went) > 0
+}
+
+// recorder starts a hostlog proxy when one of the keys going to a command asks
+// for its hosts to be noted. Its variables go into the command's environment;
+// stop ends it and returns the hosts. A proxy the user already set stays, and
+// then nothing is noted.
+func (a *App) recorder(f *store.File, names []string, base []string) (map[string]string, func() []string) {
+	none := func() []string { return nil }
+	if f == nil {
+		return nil, none
+	}
+	want := false
+	for _, n := range names {
+		if t := f.Get(n); t != nil && t.RecordHosts {
+			want = true
+		}
+	}
+	if !want {
+		return nil, none
+	}
+	r, err := hostlog.Start()
+	if err != nil {
+		a.eprintf("ocluso: warning: can't note where the key goes: %v\n", err)
+		return nil, none
+	}
+	if base == nil {
+		base = os.Environ()
+	}
+	env := r.Env(base)
+	if env == nil {
+		r.Stop()
+		a.eprintf("ocluso: a proxy is set already, so where the key goes isn't noted\n")
+		return nil, none
+	}
+	return env, r.Stop
 }

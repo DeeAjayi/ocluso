@@ -29,16 +29,20 @@ struct TracePage: View {
     @ObservedObject private var names = SessionNames.shared
     @State private var trace: TraceResponse?
     @State private var failed: String?
+    @State private var session = false // the whole session on a line of time, instead of this one's story
 
     var body: some View {
         Scroll {
             VStack(alignment: .leading, spacing: 18) {
                 if let t = trace {
                     let entries = Array(AuditEntry.joined(t.entries).reversed())
+                    let commands = entries.filter { $0.role != "change" && $0.event != "end" }.count
                     header(t)
                     if let f = t.flags, !f.isEmpty { WorthALook(flags: f, focus: t.ref) }
-                    WhatHappened(trace: t, entries: entries)
-                    if entries.filter({ $0.role != "change" }).count > 1 { SessionTrace(entries: entries) }
+                    if commands > 1 {
+                        ViewSwitch(choices: ["This one", "The whole session"], picked: Binding(get: { session ? 1 : 0 }, set: { session = $0 == 1 }))
+                    }
+                    if session, commands > 1 { SessionTrace(entries: entries) } else { WhatHappened(trace: t, entries: entries) }
                 } else if let f = failed {
                     Blank(title: "This can't be traced", text: f, failed: true).frame(minHeight: 280)
                 } else {
@@ -51,6 +55,7 @@ struct TracePage: View {
     }
 
     private func load() async {
+        session = false // another one was picked on the line of time: show its story
         let r = await CLI.run(["log", "--trace", ref, "--json"], timeout: 30)
         if let t = r.json(TraceResponse.self) { trace = t } else { failed = r.ok ? "Your ocluso command can't trace yet. Update it with: brew upgrade ocluso" : KeyWords.sentence(r.message) }
     }
@@ -231,6 +236,7 @@ private struct TraceMark: View {
             if let t = e.took, t > 0 { p.append(Fmt.took(t)) }
             if let x = e.exit { p.append(x) }
             if let h = e.hidden, h > 0 { p.append("key hidden \(h == 1 ? "once" : "\(h) times") in the output") }
+            if let h = e.hosts, !h.isEmpty { p.append(Fmt.wentTo(h)) }
             if e.role == "change" || e.isAgent == false { p.append("by you") }
             return p.joined(separator: " · ")
         case "edit": return e.command.map { Outside.shorten($0, 80) } ?? ""
@@ -348,5 +354,27 @@ private struct SessionTrace: View {
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.edge))
+    }
+}
+
+/// Two or more views of one thing, one shown at a time.
+struct ViewSwitch: View {
+    let choices: [String]
+    @Binding var picked: Int
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(choices.enumerated()), id: \.offset) { i, c in
+                let on = picked == i
+                Button { picked = i } label: {
+                    Text(c).font(.ui(size: 12.5, weight: on ? .semibold : .medium)).foregroundStyle(on ? Theme.ink : Theme.soft).monospacedDigit()
+                        .padding(.horizontal, 12).frame(minHeight: S(26))
+                        .background { if on { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.raised).strokeBorder(Theme.edge) } }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2).background(Theme.field, in: Theme.shape).overlay(Theme.shape.strokeBorder(Theme.line))
+        .fixedSize()
     }
 }

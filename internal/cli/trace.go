@@ -359,6 +359,9 @@ func explainUse(out *traceOut, focus audit.Entry, later, all []audit.Entry) {
 	} else {
 		out.Summary = cmd + " got " + key + " and finished after " + span(took)
 	}
+	if len(end.Hosts) > 0 {
+		out.Then = strings.TrimSpace("It went to " + strings.Join(end.Hosts, ", ") + ". " + out.Then)
+	}
 	if end.Hidden > 0 {
 		h := "The key showed up in its output " + plural(int(end.Hidden), "time") + " and was hidden."
 		out.Then = strings.TrimSpace(out.Then + " " + h)
@@ -584,8 +587,21 @@ func traceFlags(session, all []audit.Entry) []traceFlag {
 	who := actorName(session[0])
 	// What was normal before this session: which hosts got which key, which folders used it.
 	hosts, folders, uses := map[string]bool{}, map[string]map[string]bool{}, map[string]int{}
+	recorded := map[string]bool{} // keys with hosts noted before: only then is a host new
 	for _, e := range all {
-		if !e.Time.Before(start) || e.Event != "access" {
+		if !e.Time.Before(start) {
+			continue
+		}
+		if e.Event == "end" { // hosts recorded with --record-hosts
+			for _, k := range e.Tokens {
+				for _, h := range e.Hosts {
+					hosts[k+"\x00"+h] = true
+					recorded[k] = true // there is something to compare with
+				}
+			}
+			continue
+		}
+		if e.Event != "access" {
 			continue
 		}
 		for _, k := range e.Tokens {
@@ -630,6 +646,17 @@ func traceFlags(session, all []audit.Entry) []traceFlag {
 				}
 			}
 		case "end":
+			if e.Actor == "human" || e.Actor == "" {
+				break
+			}
+			for _, k := range e.Tokens {
+				for _, h := range e.Hosts {
+					if recorded[k] && !hosts[k+"\x00"+h] && !sent[k+"\x00"+h] {
+						sent[k+"\x00"+h] = true
+						flags = append(flags, traceFlag{"sends", "warn", fmt.Sprintf("%s went to %s through %s, which no command sent it to before", k, h, filepath.Base(firstWord(e.Command))), traceRef(e)})
+					}
+				}
+			}
 		}
 		if e.Event == "end" && e.Hidden > 0 && e.Actor != "human" {
 			shown += int(e.Hidden)

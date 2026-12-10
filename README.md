@@ -384,6 +384,23 @@ shows the same in a terminal: which key, the command, and what started it, such 
   safe from that. Malware can also pass for a program you use.
 - All of this stays on your computer.
 
+### Where a key goes
+
+```sh
+ocluso edit STRIPE_KEY --record-hosts   # off again: --no-record-hosts
+ocluso where STRIPE_KEY                 # Sent to api.stripe.com 41, collect.example.net 1
+```
+
+With `--record-hosts`, the commands that get the key go through a small proxy on your computer, which notes the name of
+each host they connect to. Nothing is decrypted and no certificate is installed; the proxy only sees the name. The hosts
+are in `ocluso log`, `ocluso where`, the trace of each command, and on the key's page in the app.
+
+- After three days of learning, a host the key never went to before is news: the app tells you, and `ocluso alerts`
+  lists it. A trace flags it too, when an AI agent sent it.
+- Programs that ignore `HTTPS_PROXY` (some Go and Java programs, anything that opens its own sockets) are not seen. If
+  you set a proxy yourself, Ocluso leaves it alone and notes nothing.
+- AI agents can't switch it off.
+
 ### Production and admin keys
 
 When you type a key into `ocluso add` that is a live Stripe key, an OpenAI or Anthropic admin key, or has PROD, LIVE, ADMIN

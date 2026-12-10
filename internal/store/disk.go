@@ -51,8 +51,9 @@ type extraToken struct {
 	Rules string `json:"rules,omitempty"`
 	// Kept here, as versions before 0.13 drop what they don't know from
 	// tokens.json. An entry they replace is another key, with another id.
-	ID      string `json:"id,omitempty"`
-	Version int    `json:"version,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Version     int    `json:"version,omitempty"`
+	RecordHosts bool   `json:"record_hosts,omitempty"`
 }
 
 // vital: without this the entry would be used for something else. Headers and
@@ -62,7 +63,7 @@ func (x *extraToken) vital() bool {
 }
 
 func (x *extraToken) empty() bool {
-	return !x.vital() && x.KeptIn == "" && x.CAFile == "" && len(x.Headers) == 0 && x.ID == "" && x.Version == 0
+	return !x.vital() && x.KeptIn == "" && x.CAFile == "" && len(x.Headers) == 0 && x.ID == "" && x.Version == 0 && !x.RecordHosts
 }
 
 // kubeMark is an entry in tokens.json's "repos" that stands for no folder. 0.3
@@ -221,6 +222,9 @@ func load(path string) (f *File, whole bool, err error) {
 		if same && t.ID == "" {
 			t.ID, t.Version = e.ID, e.Version
 		}
+		if same && e.RecordHosts {
+			t.RecordHosts = true // an older version may have dropped it from tokens.json
+		}
 		fits := same && (e.vital() || !t.Incomplete())
 		if !fits || t.From != "" || t.AWSProfile != "" {
 			whole = whole && !t.Incomplete()
@@ -290,7 +294,7 @@ func Save(path string, f *File) error {
 	main.Settings = markKube(f.Settings)
 	tokens := []json.RawMessage{}
 	for _, t := range f.Tokens {
-		e := extraToken{CreatedAt: t.CreatedAt, KeptIn: t.KeptIn, BaseURL: t.BaseURL, CAFile: t.CAFile, CASum: t.CASum, Headers: t.Headers, ID: t.ID, Version: t.Version}
+		e := extraToken{CreatedAt: t.CreatedAt, KeptIn: t.KeptIn, BaseURL: t.BaseURL, CAFile: t.CAFile, CASum: t.CASum, Headers: t.Headers, ID: t.ID, Version: t.Version, RecordHosts: t.RecordHosts}
 		if t.Kube != nil {
 			e.Kube = enc(t.Kube, t.Kube.rest)
 		}

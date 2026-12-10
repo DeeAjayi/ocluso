@@ -4,7 +4,8 @@ import SwiftUI
 struct AlertsResponse: Codable {
     struct Item: Codable, Hashable, Identifiable {
         var id: String
-        var kind: String // new | refused
+        var kind: String // new | refused | host (a key went somewhere it never went)
+        var host: String?
         var at: Date
         var last: Date
         var tokens: [String]?
@@ -17,7 +18,7 @@ struct AlertsResponse: Codable {
         var folder: String?
         var count: Int
 
-        private var isAgent: Bool { !["", "human"].contains(who ?? "") }
+        var isAgent: Bool { !["", "human"].contains(who ?? "") }
         var name: String {
             if isAgent { return client.map { Outside.name($0, max: 30) } ?? Outside.name(Agents.label(who ?? ""), max: 30) }
             let f = from ?? ""
@@ -28,8 +29,21 @@ struct AlertsResponse: Codable {
             return t.isEmpty ? "a key" : (t.count > 2 ? "\(t.count) keys" : t.map { Outside.name($0, max: 40) }.joined(separator: " and "))
         }
         var serious: Bool { kind == "new" && why?.isEmpty == false }
-        var title: String { kind == "refused" ? "\(name) was stopped" : "\(name) used \(keys) for the first time" }
+        var title: String {
+            switch kind {
+            case "refused": return "\(name) was stopped"
+            case "host": return "\(keys) went somewhere new"
+            default: return "\(name) used \(keys) for the first time"
+            }
+        }
+        /// For kind host: who sent it where.
+        var sentBy: String {
+            let program = Outside.name(from ?? "", max: 40)
+            let by = isAgent ? "\(name)\u{2019}s \(program.isEmpty ? "command" : program)" : (program.isEmpty ? "A command" : program)
+            return "\(by) sent it to \(Outside.name(host ?? "", max: 80))."
+        }
         var text: String {
+            if kind == "host" { return sentBy + (folder.map { " In \(Outside.name($0, max: 60))." } ?? "") }
             if kind == "refused" { return (tokens?.isEmpty == false ? "\(keys): " : "") + Outside.text(why ?? "", max: 120) }
             if serious { return "Check this: \(Outside.text(why ?? "", max: 120))." }
             return folder.map { "In \(Outside.name($0, max: 60)). " } ?? ""
@@ -99,9 +113,12 @@ struct AlertsResponse: Codable {
 
     /// Home shows what was new until it is answered. What was refused is in Activity.
     var tips: [Tip] {
-        items.filter { $0.kind == "new" }.prefix(3).map { a in
-            Tip(id: "alert-\(a.id)", symbol: a.serious ? "eye" : "sparkles", title: "New: \(a.name) used \(a.keys)", short: "for the first time",
-                text: "For the first time, \(Fmt.ago(a.at)). \(a.serious ? a.text : "Was that you?")", button: "Review", command: "ocluso alerts", hideable: false) { AlertWatch.shared.review(a.id) }
+        items.filter { $0.kind == "new" || $0.kind == "host" }.prefix(3).map { a in
+            a.kind == "host"
+                ? Tip(id: "alert-\(a.id)", symbol: "arrow.up.forward", title: "\(a.keys) went to \(Outside.name(a.host ?? "", max: 50))", short: "somewhere new",
+                      text: "\(a.text) Was that you?", button: "Review", command: "ocluso alerts", hideable: false) { AlertWatch.shared.review(a.id) }
+                : Tip(id: "alert-\(a.id)", symbol: a.serious ? "eye" : "sparkles", title: "New: \(a.name) used \(a.keys)", short: "for the first time",
+                      text: "For the first time, \(Fmt.ago(a.at)). \(a.serious ? a.text : "Was that you?")", button: "Review", command: "ocluso alerts", hideable: false) { AlertWatch.shared.review(a.id) }
         }
     }
 
@@ -112,7 +129,7 @@ struct AlertsResponse: Codable {
         if a.kind == "refused" { Task { await ok([id]) }; return Nav.shared.go(.activity) }
         let d = NSAlert()
         d.messageText = a.title
-        var lines = [a.serious ? a.text : "Was that you?"]
+        var lines = [a.kind == "host" ? a.sentBy + " Was that you?" : (a.serious ? a.text : "Was that you?")]
         if let c = a.command, !c.isEmpty { lines.append("Command: " + Outside.text(c, max: 200)) }
         if let f = a.folder, !f.isEmpty { lines.append("Folder: " + Outside.name(f, max: 100)) }
         if let c = a.chain, !c.isEmpty { lines.append("Started by: " + c.map { Outside.name($0, max: 40) }.joined(separator: " \u{2190} ")) }

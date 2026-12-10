@@ -37,9 +37,56 @@ type pastUses struct {
 	Since   *time.Time `json:"since,omitempty"` // the oldest entry counted
 	Folders []string   `json:"folders,omitempty"`
 	Uses    []pastUse  `json:"uses,omitempty"`
+	Hosts   []pastHost `json:"hosts,omitempty"` // where keys with --record-hosts went
 
 	rows    map[[3]string]int // token, folder, server -> index in Uses
+	hostRow map[[2]string]int // token, host -> index in Hosts
 	folders map[string]bool
+}
+
+// pastHost is a host a key was sent to, as its commands' "end" entries say.
+type pastHost struct {
+	Token    string    `json:"token"`
+	Host     string    `json:"host"`
+	Uses     int       `json:"uses"`
+	First    time.Time `json:"first"`
+	Last     time.Time `json:"last"`
+	Commands []string  `json:"commands,omitempty"`
+	Actors   []string  `json:"actors,omitempty"` // human, or the agent
+}
+
+func (p *pastUses) addHosts(e audit.Entry) {
+	if p.hostRow == nil {
+		p.hostRow = map[[2]string]int{}
+		for i, h := range p.Hosts {
+			p.hostRow[[2]string{h.Token, h.Host}] = i
+		}
+	}
+	for _, n := range e.Tokens {
+		for _, host := range e.Hosts {
+			k := [2]string{n, host}
+			i, ok := p.hostRow[k]
+			if !ok {
+				i = len(p.Hosts)
+				p.hostRow[k] = i
+				p.Hosts = append(p.Hosts, pastHost{Token: n, Host: host, First: e.Time})
+			}
+			h := &p.Hosts[i]
+			h.Uses++
+			if e.Time.Before(h.First) {
+				h.First = e.Time
+			}
+			if e.Time.After(h.Last) {
+				h.Last = e.Time
+			}
+			if c := programOf(e.Command); c != "" && !slices.Contains(h.Commands, c) {
+				h.Commands = append(h.Commands, c)
+			}
+			if a := firstNonEmpty(e.Actor, "human"); !slices.Contains(h.Actors, a) {
+				h.Actors = append(h.Actors, a)
+			}
+		}
+	}
 }
 
 func pastPath() string {
@@ -141,6 +188,9 @@ func (p *pastUses) add(e audit.Entry) {
 	} else if !p.folders[cwd] {
 		p.folders[cwd] = true
 		p.Folders = append(p.Folders, cwd)
+	}
+	if e.Event == "end" && len(e.Hosts) > 0 {
+		p.addHosts(e)
 	}
 	if e.Event != "access" {
 		return

@@ -37,6 +37,17 @@ struct WhereResponse: Codable, Equatable {
         var version: Int?
         var uses: Int? // every use, as far as the log goes back; nil from older CLIs
         var folders: Int?
+        var record_hosts: Bool?
+        var sent_to: [Host]? // with record_hosts: where its commands connected, most used first
+    }
+    struct Host: Codable, Hashable, Identifiable {
+        var id: String { host }
+        var host: String
+        var uses: Int
+        var first: Date
+        var last: Date
+        var commands: [String]?
+        var actors: [String]? // "human" or an agent
     }
     var since: Date?
     var tokens: [Entry]

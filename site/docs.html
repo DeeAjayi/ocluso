@@ -108,6 +108,7 @@
       <li><a href="#backends">Where values are stored</a></li>
       <li><a href="#audit">Audit log</a></li>
       <li><a href="#alerts">Alerts</a></li>
+      <li><a href="#where-it-goes">Where a key goes</a></li>
       <li><a href="#log-to">Send the log elsewhere</a></li>
       <li><a href="#leaked">A key turned up somewhere</a></li>
       <li><a href="#hacked">After a break-in</a></li>
@@ -907,6 +908,13 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
     <h3 id="alerts">Alerts</h3>
     <p>The Mac app tells you when a program or an AI agent uses a key for the first time, and when one is refused. <code>ocluso alerts</code> shows the same in a terminal, with the command and what started it. <code>ocluso alerts ok</code> says it was you.</p>
     <p>Ocluso learns for three days first. What a package install or a program in a temporary folder starts is always news. An alert comes after the key was used, and only for what goes through ocluso.</p>
+    <h3 id="where-it-goes">Where a key goes</h3>
+    <p>New in 0.14. Turn it on for a key, and the commands that get it go through a small proxy on your computer that notes the name of each host they connect to. Nothing is decrypted, and no certificate is installed.</p>
+    <figure class="code">
+<pre><code><span class="p">$ </span>ocluso edit STRIPE_KEY --record-hosts   <span class="cm"># off again: --no-record-hosts</span>
+<span class="p">$ </span>ocluso where STRIPE_KEY                 <span class="cm"># Sent to api.stripe.com 41, collect.example.net 1</span></code></pre>
+    </figure>
+    <p>The hosts show up in the log, in each command's trace, and on the key's page in the app. After three days of learning, a host the key never went to before is an alert. Programs that ignore <code>HTTPS_PROXY</code> are not seen, and a proxy you set yourself is left alone. AI agents can't switch it off.</p>
     <h3 id="log-to">Send a copy somewhere else</h3>
     <p>New in 0.5. To keep a copy where this machine can't change it, send the log to your own collector. It is off unless you, or your company's policy, turn it on.</p>
     <figure class="code">

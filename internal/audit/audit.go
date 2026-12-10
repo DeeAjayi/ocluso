@@ -53,6 +53,9 @@ type Entry struct {
 	Result     string `json:"result,omitempty"` // exit code, check status, guard rule…
 	DurationMS int64  `json:"duration_ms,omitempty"`
 	Hidden     int64  `json:"hidden,omitempty"` // how often a value was masked in the output
+	// Hosts the command connected to through ocluso's recorder ("end" of a use
+	// of a key with --record-hosts): host, or host:port when not the usual one.
+	Hosts []string `json:"hosts,omitempty"`
 	// event "gateway": requests a command sent through ocluso. Counts only.
 	Requests   int64 `json:"requests,omitempty"`
 	Errors     int64 `json:"errors,omitempty"`

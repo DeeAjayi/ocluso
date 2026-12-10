@@ -90,3 +90,22 @@ func TestUpdateTogether(t *testing.T) {
 		t.Errorf("%v %+v", err, s)
 	}
 }
+
+// A key's hosts: the first days only learn; later a new host is news, once.
+func TestLearnHost(t *testing.T) {
+	s := &State{Known: map[string]time.Time{}, Used: map[string]bool{}}
+	now := time.Now()
+	if s.LearnHost("K", "a.example", now) || s.LearnHost("K", "b.example", now.Add(time.Hour)) {
+		t.Fatal("news while learning")
+	}
+	later := now.Add(Learning + time.Hour)
+	if s.LearnHost("K", "a.example", later) {
+		t.Fatal("a known host was news")
+	}
+	if !s.LearnHost("K", "c.example", later) || s.LearnHost("K", "c.example", later) {
+		t.Fatal("a new host: news once")
+	}
+	if s.LearnHost("OTHER", "c.example", later) {
+		t.Fatal("another key starts learning of its own")
+	}
+}

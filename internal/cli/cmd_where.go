@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,6 +103,32 @@ type uses struct {
 	places  map[string]map[string]*place // token -> folder
 	folders map[string]bool              // every folder seen, whatever it used
 	roots   *roots
+	hosts   map[string]map[string]*hostView // token -> host, for keys with --record-hosts
+}
+
+// hostView is a host a key was sent to: how often, since when, by what and whom.
+type hostView struct {
+	Host     string    `json:"host"`
+	Uses     int       `json:"uses"`
+	First    time.Time `json:"first"`
+	Last     time.Time `json:"last"`
+	Commands []string  `json:"commands"`
+	Actors   []string  `json:"actors"` // human, or the agent
+}
+
+// sentTo returns the hosts token went to, the most used first.
+func (u *uses) sentTo(token string) []hostView {
+	out := []hostView{}
+	for _, h := range u.hosts[token] {
+		out = append(out, *h)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Uses != out[j].Uses {
+			return out[i].Uses > out[j].Uses
+		}
+		return out[i].Host < out[j].Host
+	})
+	return out
 }
 
 func (u *uses) at(token, folder string) *place {
@@ -187,7 +214,7 @@ func mcpUses(f *store.File, u *uses) []mcpUse {
 // ocluso's own records; it never searches the disk. If the log can't be read,
 // the rest is returned along with the error.
 func (a *App) findUses(f *store.File) (*uses, error) {
-	u := &uses{now: a.Now(), places: map[string]map[string]*place{}, folders: map[string]bool{}, roots: &roots{map[string]string{}, map[[2]uint64]string{}}}
+	u := &uses{now: a.Now(), places: map[string]map[string]*place{}, folders: map[string]bool{}, roots: &roots{map[string]string{}, map[[2]uint64]string{}}, hosts: map[string]map[string]*hostView{}}
 	count := func(r pastUse, folder string) {
 		p := u.at(r.Token, folder)
 		p.Uses += r.Uses
@@ -213,6 +240,36 @@ func (a *App) findUses(f *store.File) (*uses, error) {
 		}
 		for _, d := range s.Folders {
 			u.folders[u.roots.of(d)] = true
+		}
+		for _, h := range s.Hosts {
+			if f.Get(h.Token) == nil {
+				continue
+			}
+			if u.hosts[h.Token] == nil {
+				u.hosts[h.Token] = map[string]*hostView{}
+			}
+			v := u.hosts[h.Token][h.Host]
+			if v == nil {
+				v = &hostView{Host: h.Host, First: h.First, Commands: []string{}, Actors: []string{}}
+				u.hosts[h.Token][h.Host] = v
+			}
+			v.Uses += h.Uses
+			if h.First.Before(v.First) {
+				v.First = h.First
+			}
+			if h.Last.After(v.Last) {
+				v.Last = h.Last
+			}
+			for _, c := range h.Commands {
+				if !slices.Contains(v.Commands, c) {
+					v.Commands = append(v.Commands, c)
+				}
+			}
+			for _, x := range h.Actors {
+				if !slices.Contains(v.Actors, x) {
+					v.Actors = append(v.Actors, x)
+				}
+			}
 		}
 		for _, r := range s.Uses {
 			switch {
@@ -412,6 +469,8 @@ type whereView struct {
 	Copies   []copyView `json:"copies"`
 	Uses     int        `json:"uses"`    // all of them, in every place, as far as the log goes back
 	Folders  int        `json:"folders"` // the places that are folders
+	Record   bool       `json:"record_hosts"`
+	SentTo   []hostView `json:"sent_to"` // with --record-hosts: the hosts its commands connected to
 }
 
 // total is "used 5,259 times in 143 folders".
@@ -479,7 +538,7 @@ func (a *App) cmdWhere(in []string) error {
 		if len(p.pos) > 0 && !contains(p.pos, t.Name) {
 			continue
 		}
-		v := whereView{Name: t.Name, ID: t.ID, Version: t.Ver(), Commands: append([]string{}, t.Commands...), Places: u.of(t.Name), Copies: copiesView(t)}
+		v := whereView{Name: t.Name, ID: t.ID, Version: t.Ver(), Commands: append([]string{}, t.Commands...), Places: u.of(t.Name), Copies: copiesView(t), Record: t.RecordHosts, SentTo: u.sentTo(t.Name)}
 		for _, x := range v.Places {
 			v.Uses += x.Uses
 			if x.Folder != "" {
@@ -532,6 +591,15 @@ func (a *App) cmdWhere(in []string) error {
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", x.label(), firstNonEmpty(strings.Join(x.Commands, ", "), "-"), last, times, strings.Join(notes, "; "))
 		}
 		tw.Flush()
+		if len(v.SentTo) > 0 {
+			var parts []string
+			for _, h := range v.SentTo {
+				parts = append(parts, h.Host+" "+thousands(h.Uses))
+			}
+			a.printf("  Sent to %s\n", strings.Join(parts, ", "))
+		} else if v.Record {
+			a.printf("  Sent to: nothing noted yet; it is noted from now on\n")
+		}
 		if in := copiesOf(f.Get(v.Name)); in != "" {
 			a.printf("  Copies in %s\n", in)
 		}

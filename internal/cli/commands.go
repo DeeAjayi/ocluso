@@ -62,6 +62,8 @@ var metaOpts = []option{
 	{"no-touch-id", "", "", "undo --touch-id", ""},
 	{"stand-in", "", "", "programs never get the real key, only a stand-in (OpenAI, Anthropic, Gemini, Groq)", ""},
 	{"no-stand-in", "", "", "undo --stand-in", ""},
+	{"record-hosts", "", "", "note which hosts commands send it to (through a local proxy; nothing is decrypted)", ""},
+	{"no-record-hosts", "", "", "undo --record-hosts", ""},
 	{"short-lived", "", "", "AWS keys: commands get a temporary key for an hour, never this one (it can't use IAM)", ""},
 	{"no-short-lived", "", "", "undo --short-lived", ""},
 	{"base-url", "", "URL", "a key for your company's AI gateway at this address (OpenAI or Anthropic style)", ""},

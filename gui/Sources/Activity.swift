@@ -478,6 +478,7 @@ struct EntryRow: View {
     private func detail(_ blocked: Bool) -> String {
         if blocked { return "Blocked: \(e.reason)" }
         var parts: [String] = []
+        if let h = e.hosts, !h.isEmpty { parts.append(Fmt.wentTo(h)) }
         if e.event != "access", let r = e.result, !r.isEmpty { parts.append(r.replacingOccurrences(of: "valid: ", with: "Works: ").replacingOccurrences(of: "inWorks: ", with: "Doesn't work: ")) }
         if let h = e.hidden, h > 0 { parts.append("The key showed up in the output \(h == 1 ? "once" : "\(h) times") and was hidden") }
         if let cwd = e.cwd, let f = Optional(Folder.short(cwd)), e.event == "access" || e.event == "denied", f.split(separator: "/").count > 3 { parts.append(f) }

@@ -22,13 +22,16 @@ struct KeyPage: View {
                         Text("Change this key in \(t.storeLabel). Then press “I've changed it”, and Ocluso checks the new one.").font(.ui(size: 13)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
                     }
                     let columns = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 28)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
+                    // Wide, what replacing it touches goes under the uses, beside the tall panel, so no gap opens between them.
                     columns {
-                        used(t).frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 22) {
+                            used(t)
+                            if wide { replace(t) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         KeyPanel(token: t).frame(width: wide ? S(300) : nil).frame(maxWidth: wide ? nil : .infinity)
                     }
-                    if let i = impact, t.canReplace || t.key_file != nil, !i.places.isEmpty || !i.copies.isEmpty || !i.steps.isEmpty {
-                        ReplaceImpact(impact: i, provider: store.providers.first { $0.name == t.provider }, wide: wide)
-                    }
+                    if !wide { replace(t) }
                 }
                 .page()
             }
@@ -97,6 +100,12 @@ struct KeyPage: View {
     // MARK: Where it was used
 
     /// The last 24 hours, including blocked commands that named this key.
+    @ViewBuilder private func replace(_ t: Token) -> some View {
+        if let i = impact, t.canReplace || t.key_file != nil, !i.places.isEmpty || !i.copies.isEmpty || !i.steps.isEmpty {
+            ReplaceImpact(impact: i, provider: store.providers.first { $0.name == t.provider }, wide: false)
+        }
+    }
+
     private func today(_ t: Token) -> [ActivityTask] {
         let names = Set([t.name] + (t.env ?? []) + (t.command_env ?? [:]).values.flatMap { $0 })
         return ActivityTask.group(store.activity.filter { e in
@@ -133,6 +142,7 @@ struct KeyPage: View {
                     Text(blocked.isEmpty ? "Not used yet. Every use through Ocluso and every blocked attempt shows up here." : "Not used yet.").font(.ui(size: 13)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true).padding(.top, 2)
                 }
             }
+            SentTo(token: t)
             changes(t, tasks, today: !now.isEmpty)
         }
     }
@@ -206,6 +216,7 @@ struct KeyPanel: View {
             if let n = t.note, !n.isEmpty { section("Note") { Text(n).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) } }
             if t.hasValue, !t.isElsewhere { Hairline(); KeyUse(token: t).padding(14) }
             if t.hasValue { Hairline(); AgentAccess(token: t).padding(14) }
+            if t.hasValue, t.aws_profile == nil { Hairline(); RecordHosts(token: t).padding(14) }
         }
         .font(.ui(size: 13)).foregroundStyle(Theme.ink)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -686,5 +697,94 @@ struct ReplaceImpact: View {
                 }
             }
         }
+    }
+}
+
+/// Where the key went: the hosts its commands connected to, for a key with --record-hosts.
+struct SentTo: View {
+    let token: Token
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var alerts = AlertWatch.shared
+    @State private var all = false
+
+    var body: some View {
+        let e = store.places?.tokens.first { $0.name == token.name }
+        let hosts = e?.sent_to ?? []
+        if token.record_hosts == true || !hosts.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Heading(text: "Sent to", detail: hosts.count > 1 ? Fmt.count(hosts.count, "host") : "").padding(.bottom, 4)
+                    .help("The hosts commands connected to while they had this key. Ocluso only sees the name; nothing is decrypted")
+                if hosts.isEmpty {
+                    Text("Nothing yet. The hosts show up after its next use.").font(.ui(size: 13)).foregroundStyle(Theme.soft).padding(.top, 2)
+                }
+                ForEach(Array((all ? hosts : Array(hosts.prefix(5))).enumerated()), id: \.element.id) { i, h in
+                    if i > 0 { Hairline() }
+                    HostRow(host: h, alert: alerts.items.first { $0.kind == "host" && $0.host == h.host && $0.tokens?.contains(token.name) == true })
+                }
+                if hosts.count > 5, !all { Button("\(hosts.count - 5) more") { all = true }.buttonStyle(LinkButton()).padding(.top, 6) }
+                if token.record_hosts != true, !hosts.isEmpty {
+                    Text("Not noted any more.").font(.ui(size: 12)).foregroundStyle(Theme.soft).padding(.top, 6)
+                }
+            }
+        }
+    }
+}
+
+/// One host: its name, who sent the key there with what, how often, and when last.
+struct HostRow: View {
+    let host: WhereResponse.Host
+    var alert: AlertsResponse.Item? // still open: it went there for the first time lately
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.up.forward").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.soft).frame(width: 16).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(Outside.name(host.host, max: 80)).font(.ui(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    if let a = alert {
+                        Button { AlertWatch.shared.review(a.id) } label: { Badge(text: "new", tint: Theme.warn, help: "It never went here before \(Fmt.ago(host.first)). Click to say whether that was you") }.buttonStyle(.plain)
+                    }
+                }
+                Text(detail).font(.ui(size: 12)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.tail)
+            }
+            Spacer(minLength: 6)
+            Text(Fmt.ago(host.last)).font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize()
+                .help("First \(host.first.formatted(date: .abbreviated, time: .shortened)), last \(host.last.formatted(date: .abbreviated, time: .shortened))")
+        }
+        .font(.ui(size: 13)).padding(.vertical, 7).frame(minHeight: S(30))
+    }
+
+    /// "Claude Code, You · curl, node · 12 times"
+    private var detail: String {
+        let who = (host.actors ?? []).map { $0 == "human" ? "You" : Agents.label($0) }.formatted(.list(type: .and))
+        let what = (host.commands ?? []).prefix(3).joined(separator: ", ")
+        return [who, what, host.uses == 1 ? "once" : "\(host.uses.formatted(.number)) times"].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// Whether commands that get the key go through Ocluso's recorder, which notes the hosts they connect to.
+struct RecordHosts: View {
+    let token: Token
+    @EnvironmentObject var store: TokenStore
+    @State private var working = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Note where it goes").font(.ui(size: 13)).foregroundStyle(Theme.ink)
+                Text(token.record_hosts == true ? "You hear when it goes somewhere new" : "Off").font(.ui(size: 12)).foregroundStyle(Theme.soft)
+            }
+            Spacer(minLength: 8)
+            Toggle("Note where it goes", isOn: Binding(get: { token.record_hosts == true }, set: { on in Task { await set(on) } }))
+                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+        }
+        .help("Commands that get this key go through a small proxy on this Mac that notes each host they connect to. Nothing is decrypted, and a proxy you set yourself is left alone")
+        .disabled(working || store.loadState == .cliMissing)
+    }
+
+    private func set(_ on: Bool) async {
+        working = true
+        defer { working = false }
+        let r = await store.perform(["edit", token.name, on ? "--record-hosts" : "--no-record-hosts"])
+        if !r.ok { store.failed(r.message) }
     }
 }

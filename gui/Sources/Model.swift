@@ -45,6 +45,7 @@ struct Token: Codable, Identifiable, Hashable {
     var short_lived: Bool? // AWS: commands get a temporary key made from it
     var agent_denied: Bool?
     var agents_allowed: [String]? // if set, only these agents (with agent_denied)
+    var record_hosts: Bool? // note which hosts its commands connect to
     var note: String?
     var created_at: Date?
     var rotated_at: Date?
@@ -246,6 +247,7 @@ struct AuditEntry: Codable, Identifiable, Hashable {
     var result: String?
     var duration_ms: Int?
     var hidden: Int? // how often a value was masked in the output
+    var hosts: [String]? // where the command connected, for keys with --record-hosts; joined from "end"
     /// For "access": how the command ended. Filled in by `joined`.
     var exit: String?
     var took: Int?
@@ -255,7 +257,7 @@ struct AuditEntry: Codable, Identifiable, Hashable {
     var role: String?
 
     enum CodingKeys: String, CodingKey {
-        case time, event, actor, client, via, tokens, command, cwd, pid, parent, session, result, duration_ms, hidden, ref, role
+        case time, event, actor, client, via, tokens, command, cwd, pid, parent, session, result, duration_ms, hidden, hosts, ref, role
         case entryID = "id"
     }
 
@@ -276,6 +278,7 @@ struct AuditEntry: Codable, Identifiable, Hashable {
                 e.exit = end.result
                 e.took = end.duration_ms
                 e.hidden = end.hidden ?? e.hidden
+                e.hosts = end.hosts
             }
             return e
         }.reversed()
@@ -421,6 +424,11 @@ enum Fmt {
     }()
     static let rel: RelativeDateTimeFormatter = { let f = RelativeDateTimeFormatter(); f.unitsStyle = .abbreviated; return f }()
     static func count(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+    /// Where a command sent its key: "→ api.stripe.com, github.com and 2 more".
+    static func wentTo(_ hosts: [String]) -> String {
+        let h = hosts.map { Outside.name($0, max: 60) }
+        return "\u{2192} " + h.prefix(3).joined(separator: ", ") + (h.count > 3 ? " and \(h.count - 3) more" : "")
+    }
     /// "16 Dec", with the year only if it is a year or more away.
     static func short(_ d: Date) -> String {
         abs(d.timeIntervalSinceNow) < 330 * 86400 ? d.formatted(.dateTime.day().month(.abbreviated)) : d.formatted(.dateTime.day().month(.abbreviated).year())

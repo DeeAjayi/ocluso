@@ -164,6 +164,10 @@ var parentPID = regexp.MustCompile(`\[(\d+)\]$`)
 // watch notes who used a key, or was refused one. It must never fail or slow
 // down a command, so errors are dropped.
 func (a *App) watch(e *audit.Entry, secrets []redact.Secret) {
+	if e.Event == "end" && len(e.Hosts) > 0 && audit.Path() != "" {
+		a.watchHosts(e, secrets)
+		return
+	}
 	if e.Event != "access" && e.Event != "denied" || audit.Path() == "" {
 		return
 	}
@@ -253,4 +257,27 @@ func (a *App) firstAlerts() *alerts.State {
 		}
 	})
 	return s
+}
+
+// watchHosts tells the user when a key went to a host it never went to before
+// (keys with --record-hosts). The first days after a key's first host only
+// learn what is usual, as the other alerts do.
+func (a *App) watchHosts(e *audit.Entry, secrets []redact.Secret) {
+	now := a.Now().UTC()
+	folder := ""
+	if dir := e.Cwd; dir != "" && dir != "/" && filepath.IsAbs(dir) {
+		folder = printable(tilde(dir))
+	}
+	_ = alerts.Update(alertsFile(), a.firstAlerts, func(s *alerts.State) bool {
+		for _, t := range e.Tokens {
+			for _, h := range e.Hosts {
+				if s.LearnHost(t, h, now) {
+					it := alerts.Item{ID: audit.NewID(), At: now, Kind: "host", Host: h, Tokens: []string{t}, Who: e.Actor, Client: e.Client,
+						From: programOf(e.Command), Command: audit.MaskCommand(e.Command, secrets), Folder: folder}
+					s.Tell(it)
+				}
+			}
+		}
+		return true
+	})
 }

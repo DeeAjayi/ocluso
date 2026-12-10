@@ -48,7 +48,8 @@ func (u Use) key() string {
 // Item is something to tell the user.
 type Item struct {
 	ID      string    `json:"id"`
-	Kind    string    `json:"kind"` // new | refused
+	Kind    string    `json:"kind"`           // new | refused | host (a key went to a host it never went to)
+	Host    string    `json:"host,omitempty"` // with kind host
 	At      time.Time `json:"at"`
 	Tokens  []string  `json:"tokens,omitempty"`
 	Who     string    `json:"who,omitempty"` // as in Use
@@ -216,4 +217,19 @@ func same(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// LearnHost notes that token went to host, and reports whether the user should
+// hear about it: not while recording for that key is young (the first
+// Learning period after its first host), nor for a host it went to before.
+func (s *State) LearnHost(token, host string, now time.Time) (news bool) {
+	k, first := "host|"+token+"|"+host, "hosts-since|"+token
+	_, known := s.Known[k]
+	since, recording := s.Known[first]
+	s.Known[k] = now
+	if !recording {
+		s.Known[first] = now
+		return false
+	}
+	return !known && now.Sub(since) >= Learning
 }
