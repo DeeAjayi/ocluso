@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,35 +49,77 @@ func pastPath() string {
 	return filepath.Join(filepath.Dir(audit.Path()), "audit-uses.json")
 }
 
-// loadPast returns the summary of everything before boundary, the oldest
-// entry of the newest two files, first adding what has left them since the
-// last time. It is a summary of the log, so problems only make it smaller.
-func loadPast(boundary time.Time) *pastUses {
-	p := &pastUses{Version: pastVersion}
+// readUses reads what the log says about uses: the newest two files into
+// recent, and what has left them from audit-uses.json, adding first what
+// left them since the last time. Both are read under one lock, so that two
+// runs at once agree on where one ends and the other starts. A summary this
+// ocluso can't read, or one from a newer ocluso, is used as far as it goes
+// and never written over: it may be the only record of old uses.
+func readUses() (recent, past *pastUses, err error) {
+	recent, past = &pastUses{}, &pastUses{Version: pastVersion}
 	file := pastPath()
-	if file == "" {
-		return p
+	write := false
+	if file != "" {
+		if unlock := lockPast(file); unlock != nil {
+			defer unlock()
+			write = true
+		}
+		switch b, rerr := os.ReadFile(file); {
+		case errors.Is(rerr, os.ErrNotExist):
+		case rerr != nil:
+			write = false
+		default:
+			var p pastUses
+			switch jerr := json.Unmarshal(b, &p); {
+			case jerr == nil && p.Version == pastVersion:
+				past = &p
+			case jerr == nil && p.Version > pastVersion:
+				write = false // a newer ocluso's; it adds to it itself
+			} // else damaged, or from before: start again
+		}
 	}
-	if lock, err := os.OpenFile(file+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600); err == nil {
-		defer lock.Close()
-		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX) // one adds, the others then read it
+	upto := past.Upto
+	var boundary time.Time
+	err = audit.Each(func(e audit.Entry) {
+		if t := e.Time; !t.IsZero() && (boundary.IsZero() || t.Before(boundary)) {
+			boundary = t
+		}
+		recent.add(e)
+	})
+	// A boundary before upto means older entries came into the newest files:
+	// imported, written with a wrong clock, or a log put back from a backup.
+	// They count as they are, and the summary stays as it is; only a backup
+	// of files already summed up counts twice.
+	if err != nil || boundary.IsZero() || !boundary.After(upto) {
+		return recent, past, err
 	}
-	if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, p) != nil || p.Version != pastVersion {
-		p = &pastUses{Version: pastVersion}
+	if audit.EachOlder(upto, boundary, past.add) != nil {
+		return recent, past, nil // not saved: the next run tries again
 	}
-	switch {
-	case boundary.IsZero() || boundary.Equal(p.Upto):
-		return p
-	case boundary.Before(p.Upto): // the log was replaced, or the clock went back
-		p = &pastUses{Version: pastVersion}
+	past.Upto = boundary
+	if write {
+		past.tidy()
+		past.save(file)
 	}
-	if audit.EachOlder(p.Upto, boundary, p.add) != nil {
-		return p // not saved: the next run tries again
+	return recent, past, nil
+}
+
+// lockPast waits a little for the summary's lock and returns how to let it
+// go, or nil: then the summary is only read, not added to.
+func lockPast(file string) func() {
+	lock, err := os.OpenFile(file+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil
 	}
-	p.Upto = boundary
-	p.tidy()
-	p.save(file)
-	return p
+	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			return func() { lock.Close() }
+		}
+		if time.Since(start) > 2*time.Second {
+			lock.Close()
+			return nil
+		}
+	}
 }
 
 func (p *pastUses) add(e audit.Entry) {
@@ -145,7 +188,7 @@ func (p *pastUses) save(file string) {
 		return
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(b); err != nil || tmp.Close() != nil {
+	if _, err := tmp.Write(b); err != nil || tmp.Sync() != nil || tmp.Close() != nil {
 		tmp.Close()
 		return
 	}
