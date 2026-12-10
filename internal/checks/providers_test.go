@@ -3,6 +3,8 @@ package checks
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -121,4 +123,105 @@ func TestLiveFakeTokensAreInvalid(t *testing.T) {
 		b.WriteString(p.Name + " ")
 	}
 	t.Log("checked:", b.String())
+}
+
+// Every check, given an answer with everything in it, reports exactly what
+// Capabilities says it does.
+func TestCapabilitiesMatchChecks(t *testing.T) {
+	const expires = "2027-01-02T00:00:00Z"
+	jwtPart := func(v any) string { b, _ := json.Marshal(v); return base64.RawURLEncoding.EncodeToString(b) }
+	for _, p := range table {
+		value, hdr, doc := "abcdefghij0123456789", map[string]string{}, map[string]any{}
+		set := func(path string, v any) { // a.b.c = v
+			m := doc
+			keys := strings.Split(path, ".")
+			for _, k := range keys[:len(keys)-1] {
+				if _, ok := m[k].(map[string]any); !ok {
+					m[k] = map[string]any{}
+				}
+				m = m[k].(map[string]any)
+			}
+			m[keys[len(keys)-1]] = v
+		}
+		tok := &store.Token{Name: "T", Provider: p.Name}
+		e := env()
+		switch p.Name {
+		case "github":
+			value = "ghp_" + value
+			hdr["X-OAuth-Scopes"] = "repo, gist"
+			hdr["GitHub-Authentication-Token-Expiration"] = "2027-01-02 00:00:00 UTC"
+			set("login", "me")
+		case "gitlab":
+			doc = map[string]any{"name": "ci", "active": true, "expires_at": "2027-01-02", "scopes": []string{"api"}, "user_id": 7}
+		case "aws":
+			value = "AKIAIOSFODNN7EXAMPLE"
+			set("GetCallerIdentityResponse.GetCallerIdentityResult.Arn", "arn:aws:iam::1:user/me")
+			e.Lookup = func(string) (string, *store.Token, error) {
+				return "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", &store.Token{Name: "AWS_SECRET_ACCESS_KEY"}, nil
+			}
+		case "jwt":
+			value = jwtPart(map[string]string{"alg": "none"}) + "." + jwtPart(map[string]any{"sub": "me", "iss": "x", "exp": 1798848000}) + ".x"
+		case "slack":
+			set("ok", true) // these two answer 200 to a bad token too
+		case "cloudflare":
+			set("result.status", "active")
+		}
+		for _, path := range p.Identity {
+			set(path, "me")
+		}
+		if p.Expiry != "" {
+			set(p.Expiry, expires)
+		}
+		body, _ := json.Marshal(doc)
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for k, v := range hdr {
+				w.Header().Set(k, v)
+			}
+			w.Write(body)
+		}))
+		tok.APIURL = s.URL
+		if p.Name == "custom" {
+			tok.Check = &store.CustomCheck{URL: s.URL}
+		}
+		r := Run(context.Background(), tok, value, e)
+		s.Close()
+		c := Capabilities(p.Name)
+		got := [4]bool{r.Status == "valid", r.Identity != "", len(r.Scopes) > 0, r.ExpiresAt != nil}
+		if want := [4]bool{c.Check, c.Identity, c.Scopes, c.Expiry}; got != want {
+			t.Errorf("%s: check, identity, scopes, expiry: the check reports %v, Capabilities says %v (%+v)", p.Name, got, want, r)
+		}
+	}
+}
+
+// Exactly the providers Capabilities marks can cancel a key, and each asks
+// for it at an address of its own, or names the action (AWS).
+func TestCapabilitiesMatchCancel(t *testing.T) {
+	for _, p := range table {
+		var asked []string
+		e := Env{Now: time.Now, HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			b := []byte{}
+			if r.Body != nil {
+				b, _ = io.ReadAll(r.Body)
+			}
+			if strings.Trim(r.URL.Path, "/") == "" && !strings.Contains(string(b), "Action=") {
+				t.Errorf("%s: %s %s names no action", p.Name, r.Method, r.URL)
+			}
+			asked = append(asked, r.Method+" "+r.URL.String())
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"revoked":true}`))}, nil
+		})}}
+		value := "abcdefghij0123456789"
+		switch p.Name {
+		case "github":
+			value = "ghp_" + value
+		case "aws":
+			value = "AKIAIOSFODNN7EXAMPLE"
+			e.Lookup = func(string) (string, *store.Token, error) {
+				return "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", &store.Token{Name: "AWS_SECRET_ACCESS_KEY"}, nil
+			}
+		}
+		r := Cancel(context.Background(), &store.Token{Name: "K", Provider: p.Name}, value, e)
+		if want := Capabilities(p.Name).Cancel; want != (r.Status == "cancelled") || want != (len(asked) == 1) {
+			t.Errorf("%s: Capabilities says cancel %v, but Cancel says %+v after asking %q", p.Name, want, r, asked)
+		}
+	}
 }

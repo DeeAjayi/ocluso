@@ -128,7 +128,22 @@ struct ReplaceFlow: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// Folders that use the key now: not gone, not unknown, not quiet for months.
+    private var liveFolders: [WhereResponse.Place] {
+        store.folders(of: token.name).filter { !$0.isGone && !$0.isUnknown && $0.stale != true && $0.folder != "/" }
+    }
+
+    /// One line on what the new key has to reach, before it is made.
+    private var reach: String? {
+        let n = liveFolders.count, copies = store.copies(of: token.name), hand = copies.filter { $0.by_hand == true }.count
+        var parts: [String] = []
+        if n > 0 { parts.append(n == 1 ? "1 folder" : "\(n) folders") }
+        if !copies.isEmpty { parts.append((copies.count == 1 ? "1 copy elsewhere" : "\(copies.count) copies elsewhere") + (hand > 0 ? " (\(hand) you change by hand)" : "")) }
+        return parts.isEmpty ? nil : "Used in " + parts.joined(separator: " and ") + "."
+    }
+
     @ViewBuilder private var make: some View {
+        if let r = reach { Text(r).help("What Ocluso saw or was told about. Other uses are possible: ocluso impact \(token.name)") }
         if let s = token.last_check?.scopes, !s.isEmpty {
             Text("Allow it the same things as now:")
             ChipRow(items: s)
@@ -196,7 +211,11 @@ struct ReplaceFlow: View {
         case nil: Text(several ? "Delete the original key at \(provider), and any other you pasted here before this one. Ocluso can't tell whether they still work." : "Delete the old key at \(provider), if it is still there.")
         }
         if oldStillWorks != false, let url = page { Button("Open \(url.host() ?? provider)") { NSWorkspace.shared.open(url) }.buttonStyle(MainButton(strong: step == 4)) }
-        let places = store.folders(of: token.name).filter { !$0.isGone && !$0.isUnknown }
+        let places = liveFolders
+        let byHand = store.copies(of: token.name).filter { $0.by_hand == true }
+        if !byHand.isEmpty {
+            Text("Change it by hand in \(byHand.map(\.place).joined(separator: ", ")). Ocluso can't reach \(byHand.count == 1 ? "that place" : "those places").")
+        }
         if !places.isEmpty {
             Text("New commands already get the new key. Restart anything still running in:")
             VStack(alignment: .leading, spacing: 5) {

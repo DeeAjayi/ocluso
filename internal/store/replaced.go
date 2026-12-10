@@ -17,8 +17,9 @@ import (
 
 // Replaced is one value a token used to have.
 type Replaced struct {
-	Print string    `json:"print"`
-	At    time.Time `json:"at"`
+	Print   string    `json:"print"`
+	At      time.Time `json:"at"`
+	Version int       `json:"version,omitempty"` // Token.Version of the value replaced; 0 before it was counted
 }
 
 const keepReplaced = 10
@@ -142,7 +143,7 @@ func (f *File) Printed(b []byte, found func(start, end int, name string)) {
 
 func (t *Token) retire(p string, now time.Time) {
 	if p != "" {
-		t.Replaced = append(t.Replaced, Replaced{p, now})
+		t.Replaced = append(t.Replaced, Replaced{p, now, t.Ver()})
 		if n := len(t.Replaced); n > keepReplaced {
 			t.Replaced = t.Replaced[n-keepReplaced:]
 		}
@@ -192,3 +193,10 @@ func (f *File) Seal(s string) string {
 
 // Sealed reports whether s came from Seal.
 func Sealed(s string) bool { return strings.HasPrefix(s, sealed) }
+
+// newID is a random key id: 16 hex digits.
+func newID() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

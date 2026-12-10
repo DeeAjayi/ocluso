@@ -165,17 +165,3 @@ func (a *App) cmdAWSProfiles(in []string) error {
 	}
 	return nil
 }
-
-func (a *App) cmdProviders(in []string) error {
-	p, err := parse(in, []spec{{"json", "", kBool}}, false)
-	if err != nil {
-		return err
-	}
-	if p.has("json") {
-		return json.NewEncoder(a.Stdout).Encode(map[string]any{"providers": checks.All()})
-	}
-	for _, x := range checks.All() {
-		a.printf("%-14s %-14s %s\n", x.Name, x.Label, x.Page)
-	}
-	return nil
-}

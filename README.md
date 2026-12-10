@@ -122,7 +122,7 @@ secret managers, SSH keys, version managers, scripts and cron, and log tools:
 | `convert FILE` / `run --file FILE -- CMD {}` | The same for `.tfvars`, `.npmrc`, `.yarnrc.yml`, Compose and [any other config file](#keys-in-other-config-files) |
 | `keep FILE…` / `ssh` | Take in a key that is a file: an SSH key, `.pem`, `.p8`, `.p12`, a service account. See [below](#key-files-and-ssh-keys). Humans only |
 | `dotenv [FILE…] [--json]` | Which keys the env files here refer to, and which are still plain text |
-| `providers` | List the services ocluso can check tokens against |
+| `providers` | What ocluso can do with each service's keys: check, identity, scopes, expiry, rotate, cancel |
 | `rotate NAME --auto` | GitLab only: GitLab replaces the token itself and revokes the old value at once |
 | `rotate NAME [--check]` | Replace the value and record the rotation date. With `--check`, a rejected value is not stored |
 | `rm NAME` | Delete from the keychain and metadata |
@@ -144,6 +144,7 @@ secret managers, SSH keys, version managers, scripts and cron, and log tools:
 | `cleanup [FILE:LINE…] [--dry-run] [--yes] [--json]` | Remove shell-file lines and history entries whose value ocluso already stores. Asks first. Humans only |
 | `integrations [--json]` | Which tools and MCP servers are connected, and which are missing |
 | `where [NAME…] [--json]` | Which folders use each token |
+| `impact NAME [--json]` | What replacing a key touches, and the steps |
 | `guard -- 'CMD'` | Would the agent guard block this? |
 | `log [NAME] [--since 24h] [--agents] [--event E] [-f] [--json]` | Audit trail: who used which token, when, for what |
 | `doctor [--json]` | Is everything working, and if not, what to type |
@@ -565,7 +566,24 @@ ocluso where [NAME…]     # folders, commands, last use, how often
 
 This comes from the audit log, approved `.ocluso.toml` files, `ocluso use` and approved MCP
 servers. Worktrees count as their main repository, and folders that are gone are marked. `rm` and
-`rotate` also name the folders.
+`rotate` also name the folders. Folders that haven't used a key for 90 days are marked too: they may
+not need it any more, or run rarely. `--json` says how each use is known (`declared` by a file or a
+choice, `seen` in the log), the repository's address (`github.com/owner/name`, the same on every
+computer; a user name or token in the remote is left out), the key's copies elsewhere, and its id and
+version: the id stays the same when the key is replaced, and the version goes up by one. A key from
+an older ocluso gets its id the next time anything about the keys changes.
+
+### Before replacing a key
+
+```bash
+ocluso impact GITHUB_TOKEN          # what replacing it touches, and the steps
+ocluso impact GITHUB_TOKEN --json
+```
+
+It lists the folders that use the key, its copies (which ones ocluso updates and which only you can
+change), commands it goes to that never used it, and the steps for this kind of key. It is only what
+ocluso saw or was told about: a program that reads the key some other way isn't in the list. `rotate`
+prints one line of it first, and the app's Replace sheet shows the same.
 
 ### Copies in GitHub, Kubernetes and other places
 
@@ -997,6 +1015,64 @@ lost when a connection breaks. [docs/LOGS.md](docs/LOGS.md) has an example recei
 Elasticsearch, OpenTelemetry, Axiom, Better Stack, Sumo Logic and Vector.
 
 ### Providers and checks
+
+What ocluso can do with each provider's keys. `ocluso providers` is the source of truth, and this table is
+a copy of it; `ocluso providers --json` has the same for scripts.
+
+| Provider | Check | Identity | Scopes | Expiry | Rotate | Cancel | Notes |
+|---|---|---|---|---|---|---|---|
+| `airtable` | yes | yes | - | - | - | - |  |
+| `anthropic` | yes | - | - | - | - | - |  |
+| `asana` | yes | yes | - | - | - | - |  |
+| `aws` | yes* | yes | - | - | - | yes* | check: needs both halves in ocluso; cancel: switches it off (undo in the console); needs iam:UpdateAccessKey |
+| `buildkite` | yes | yes | - | - | - | yes |  |
+| `circleci` | yes | yes | - | - | - | - |  |
+| `cloudflare` | yes* | yes* | - | yes | - | - | check: user tokens only, not account tokens; identity: only the token's id |
+| `cohere` | yes | - | - | - | - | - |  |
+| `custom` | yes* | - | - | - | - | - | check: runs your --check-cmd or --check-url |
+| `datadog` | yes | - | - | - | - | - |  |
+| `deepseek` | yes | - | - | - | - | - |  |
+| `digitalocean` | yes | yes | - | - | - | - |  |
+| `elevenlabs` | yes | - | - | - | - | - |  |
+| `figma` | yes | yes | - | - | - | - |  |
+| `gemini` | yes | - | - | - | - | - |  |
+| `github` | yes* | yes | yes* | yes* | - | yes* | check: app tokens (ghs_): only whether they work; scopes: classic tokens only; expiry: personal access tokens that have an end date; cancel: not app tokens, not GitHub Enterprise |
+| `gitlab` | yes | yes | yes | yes | yes* | yes* | rotate: access tokens (glpat-) only, while they still work; needs the api or self_rotate scope; cancel: access tokens (glpat-) only |
+| `groq` | yes | - | - | - | - | - |  |
+| `heroku` | yes | yes | - | - | - | - |  |
+| `huggingface` | yes | yes | - | - | - | - |  |
+| `jwt` | yes* | yes* | - | yes* | - | - | check: reads it here, without verifying the signature; identity: from the token itself; expiry: from the token itself |
+| `linear` | yes | yes | - | - | - | - |  |
+| `mistral` | yes | - | - | - | - | - |  |
+| `neon` | yes | yes | - | - | - | - |  |
+| `netlify` | yes | yes | - | - | - | - |  |
+| `notion` | yes | yes | - | - | - | - |  |
+| `npm` | yes | yes | - | - | - | yes* | cancel: not if npm asks for a one-time code |
+| `openai` | yes | - | - | - | - | - |  |
+| `openrouter` | yes | - | - | yes | - | - |  |
+| `pagerduty` | yes | - | - | - | - | - |  |
+| `postman` | yes | yes | - | - | - | - |  |
+| `pulumi` | yes | yes | - | - | - | - |  |
+| `render` | yes | - | - | - | - | - |  |
+| `replicate` | yes | yes | - | - | - | - |  |
+| `resend` | yes | - | - | - | - | - |  |
+| `sendgrid` | yes | - | - | - | - | - |  |
+| `sentry` | yes | yes | - | - | - | - |  |
+| `slack` | yes | yes | - | - | - | yes |  |
+| `snyk` | yes | yes | - | - | - | - |  |
+| `stripe` | yes | - | - | - | - | - |  |
+| `supabase` | yes | - | - | - | - | - |  |
+| `terraform` | yes | yes | - | - | - | - |  |
+| `typesafe` | yes | - | - | - | - | - |  |
+| `vercel` | yes | yes* | - | yes | - | yes | identity: only the token's name |
+| `xai` | yes | yes* | - | - | - | - | identity: only the key's name |
+
+**Check**: whether the key works. **Identity**: whose key it is. **Scopes**: what it may do. **Expiry**: when it
+ends, as the provider says. **Rotate**: the provider replaces it, `ocluso rotate NAME --auto`. **Cancel**: the
+provider revokes it, `ocluso hacked --cancel`. `*`: not for every key, or it needs more; see the notes.
+For any other service, add a custom check.
+
+How the special ones are checked:
 
 | Provider | Check | Expiry |
 |---|---|---|

@@ -17,6 +17,15 @@ import (
 	"github.com/DeeAjayi/ocluso/internal/store"
 )
 
+// rotatesItself says whether rotateAuto can have the provider replace a key,
+// and what that needs. `ocluso providers` shows it; a test keeps the two equal.
+func rotatesItself(provider string) (bool, string) {
+	if provider == "gitlab" {
+		return true, "access tokens (glpat-) only, while they still work; needs the api or self_rotate scope"
+	}
+	return false, ""
+}
+
 // rotateAuto has the provider replace the token itself. Only GitLab offers
 // this with nothing but the token. GitLab revokes the old value at once, so
 // everything that can fail is tried before the call, and the new value is

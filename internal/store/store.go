@@ -90,6 +90,13 @@ type Token struct {
 	Cleaned         bool                `json:"cleaned,omitempty"`      // its value was taken out of a plain-text file
 	Replaced        []Replaced          `json:"replaced,omitempty"`     // fingerprints of values rotated out
 	Copies          []Copy              `json:"copies,omitempty"`       // places outside this machine that have the value too
+	// ID stays the same while the key is replaced or moved to another store; a key
+	// deleted and added again under the same name gets a new one. Put and
+	// Update give it. It is this computer's: a key taken to another one gets another.
+	ID string `json:"id,omitempty"`
+	// Version counts the values, from 1, since this ocluso started counting:
+	// a key from before then is version 1 until it is replaced.
+	Version int `json:"version,omitempty"`
 
 	rest, restExtra jsonkeep.Rest // fields of a newer ocluso (see disk.go)
 }
@@ -339,6 +346,15 @@ func (f *File) Conflict(t *Token) error {
 	return nil
 }
 
+// Ver is the number of the current value, 1 for a key never replaced.
+func (t *Token) Ver() int { return max(t.Version, 1) }
+
+// Renew notes that the value was replaced at at.
+func (t *Token) Renew(at time.Time) {
+	t.RotatedAt = &at
+	t.Version = t.Ver() + 1
+}
+
 // LastRotated is when the value was last set (rotation, else creation).
 func (t *Token) LastRotated() time.Time {
 	if t.RotatedAt != nil {
@@ -445,9 +461,15 @@ func (f *File) Put(t *Token) {
 			if t.Copies == nil { // still out there, whatever happens here
 				t.Copies = x.Copies
 			}
+			if t.ID == "" { // the same key, written again
+				t.ID, t.Version = x.ID, max(t.Version, x.Version)
+			}
 			f.Tokens[i] = t
 			return
 		}
+	}
+	if t.ID == "" {
+		t.ID = newID()
 	}
 	f.Tokens = append(f.Tokens, t)
 	sort.Slice(f.Tokens, func(i, j int) bool { return f.Tokens[i].Name < f.Tokens[j].Name })
@@ -531,6 +553,7 @@ func TryUpdate(path string, fn func(*File) error) (bool, error) {
 	if err := fn(f); err != nil {
 		return false, err
 	}
+	f.giveIDs()
 	return true, Save(path, f)
 }
 
@@ -556,5 +579,16 @@ func Update(path string, fn func(*File) error) error {
 	if err := fn(f); err != nil {
 		return err
 	}
+	f.giveIDs()
 	return Save(path, f)
+}
+
+// giveIDs gives an id to keys from before ids, the first time anything is
+// saved; Save itself leaves its argument as it is.
+func (f *File) giveIDs() {
+	for _, t := range f.Tokens {
+		if t.ID == "" {
+			t.ID = newID()
+		}
+	}
 }

@@ -298,13 +298,13 @@ func (m *movedKey) apply(f *store.File, t *store.Token, now time.Time) error {
 	f.Unretire(m.value)
 	if m.old != "" && m.old != m.value {
 		f.Retire(t, m.old, now)
-		t.RotatedAt = &now
+		t.Renew(now)
 	}
 	same := m.old == m.value
 	if t.From == m.ref {
 		changed, known := f.Note(t, m.value, now)
 		if changed {
-			t.RotatedAt = &now
+			t.Renew(now)
 		}
 		same = known && !changed
 	} else { // another secret: that does not mean the one before was replaced
@@ -385,7 +385,8 @@ func (a *App) rotateFrom(t *store.Token, p *args) error {
 		if !changed {
 			return nil
 		}
-		x.RotatedAt, x.LastCheck, x.CancelledAt = &now, nil, nil
+		x.Renew(now)
+		x.LastCheck, x.CancelledAt = nil, nil
 		if x.ExpirySource != "manual" {
 			x.ExpiresAt, x.ExpirySource = nil, ""
 		}

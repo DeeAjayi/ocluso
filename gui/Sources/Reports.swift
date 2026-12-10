@@ -15,14 +15,26 @@ struct WhereResponse: Codable, Equatable {
         var agents: [String]?
         var declared: [String]? // ocluso.toml | use | env | mcp
         var mcp_servers: [String]? // "github (Cursor)"
+        var evidence: [String]? // declared | seen
+        var stale: Bool? // seen, but not for 90 days
+        var repo: String? // "github.com/owner/name", the same on every computer
         /// An MCP server started outside any folder, say.
         var isUnknown: Bool { folder.isEmpty }
         var isGone: Bool { exists == false && !isUnknown }
+    }
+    /// A place outside this computer that has the key too.
+    struct Copy: Codable, Hashable {
+        var place: String
+        var by_hand: Bool?
+        var at: Date?
+        var behind: Bool? // it has an older value than the one stored
     }
     struct Entry: Codable, Equatable {
         var name: String
         var commands: [String]?
         var places: [Place]?
+        var copies: [Copy]?
+        var version: Int?
     }
     var since: Date?
     var tokens: [Entry]

@@ -383,7 +383,7 @@ func (a *App) cmdAdd(in []string) error {
 			if t := f.Get(name); t != nil {
 				now := a.Now().UTC()
 				f.Retire(t, old, now)
-				t.RotatedAt = &now // a replacement, also for `hacked`
+				t.Renew(now) // a replacement, also for `hacked`
 			}
 			return nil
 		}); err != nil {
@@ -616,6 +616,9 @@ func (a *App) cmdRotate(in []string) error {
 	}
 	if err := a.lockGone(t); err != nil {
 		return err
+	}
+	if a.stdinTTY() && !p.has("stdin") && !p.has("from-env") {
+		a.impactBrief(f, t)
 	}
 	if isTouch(t) {
 		a.printf("Touch ID or your password first, then the new key.\n")

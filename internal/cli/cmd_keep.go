@@ -521,7 +521,8 @@ func (a *App) replaceKeyFile(name string, k fileBox, info *store.KeyFile, pl *ke
 			return noToken(f, name)
 		}
 		older, info.Old = t.KeyFile.Old, t.KeyFile.Box
-		t.KeyFile, t.RotatedAt, t.Cleaned = info, &now, false
+		t.KeyFile, t.Cleaned = info, false
+		t.Renew(now)
 		if t.ExpiresAt, t.ExpirySource = pl.Ends, ""; pl.Ends != nil {
 			t.ExpirySource = "file"
 		}

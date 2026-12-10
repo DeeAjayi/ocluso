@@ -122,7 +122,7 @@ func (a *App) recordRotation(name, old, value string, expires *time.Time, now ti
 				f.Remember(t, value)
 			}
 		}
-		t.RotatedAt = &now
+		t.Renew(now)
 		t.Cleaned = false // the new value has not been in a file yet
 		t.LastCheck, t.CancelledAt = nil, nil
 		if t.ExpirySource != "manual" {
