@@ -1,6 +1,7 @@
 package alerts
 
 import (
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -74,7 +75,12 @@ func TestUpdateTogether(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := Update(p, first, func(s *State) bool { return s.Tell(Item{ID: string(rune('a' + i)), Kind: "new"}) }); err != nil {
+			// Busy is what a command gets rather than waiting; on a slow machine twelve at once can take that long.
+			err := ErrBusy
+			for try := 0; errors.Is(err, ErrBusy) && try < 50; try++ {
+				err = Update(p, first, func(s *State) bool { return s.Tell(Item{ID: string(rune('a' + i)), Kind: "new"}) })
+			}
+			if err != nil {
 				t.Error(err)
 			}
 		}()

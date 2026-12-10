@@ -94,6 +94,9 @@ func Load(path string) (*State, error) {
 	return s, nil
 }
 
+// ErrBusy: another process held the lock for too long. The change was not made.
+var ErrBusy = errors.New("busy")
+
 // Update changes the state under a lock. fn says whether anything changed.
 // first makes the state when there is none, or an unreadable one.
 func Update(path string, first func() *State, fn func(*State) bool) error {
@@ -108,7 +111,7 @@ func Update(path string, first func() *State, fn func(*State) bool) error {
 	// A command must never hang on this.
 	for try := 0; syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; try++ {
 		if try == 40 {
-			return errors.New("busy")
+			return ErrBusy
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
