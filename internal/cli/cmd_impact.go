@@ -173,7 +173,10 @@ func impactSteps(t *store.Token, v impactView) []string {
 	case t.KeyFile != nil:
 		steps = append(steps, "Get a new key file", "Then: ocluso keep FILE --replace "+name)
 	case t.Provider == "gitlab":
-		steps = append(steps, "GitLab can replace it itself: ocluso rotate "+name+" --auto (GitLab stops the old value at once)")
+		// Only access tokens (glpat-) replace themselves, and only while they
+		// still work; ocluso doesn't read the value here to tell.
+		steps = append(steps, "A GitLab access token that still works can replace itself: ocluso rotate "+name+" --auto (GitLab stops the old one at once, so you are done with this step)")
+		steps = append(steps, "Otherwise make a new one: "+firstNonEmpty(page, "where you made this one")+", then: ocluso rotate "+name+" --check")
 	default:
 		if page != "" {
 			steps = append(steps, "Make the new key: "+page)
@@ -207,16 +210,16 @@ func impactSteps(t *store.Token, v impactView) []string {
 	}
 	switch n := len(live); {
 	case n > 3:
-		steps = append(steps, fmt.Sprintf("Restart anything still running in the %d folders used lately", n))
+		steps = append(steps, fmt.Sprintf("Restart anything still running in the %d folders that use it", n))
 	case n > 0:
 		steps = append(steps, "Restart anything still running in "+strings.Join(live, ", "))
 	}
 	if t.AWSProfile == "" && t.KeyFile == nil && t.Kube == nil {
-		if page != "" {
-			steps = append(steps, "If the old key still works, revoke it: "+page)
-		} else {
-			steps = append(steps, "If the old key still works, revoke it where it was made")
+		revoke := "If the old key still works, revoke it: " + firstNonEmpty(page, "where it was made")
+		if t.Provider == "gitlab" {
+			revoke = "If you made the new one by hand and the old one still works, revoke it: " + firstNonEmpty(page, "where it was made")
 		}
+		steps = append(steps, revoke)
 	}
 	return steps
 }

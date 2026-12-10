@@ -95,7 +95,8 @@ func TestImpact(t *testing.T) {
 		t.Errorf("json: %+v", v)
 	}
 
-	if text, _ := run("impact", "LAB"); !strings.Contains(text, "ocluso rotate LAB --auto") || !strings.Contains(text, "No use of LAB is known.") {
+	if text, _ := run("impact", "LAB"); !strings.Contains(text, "ocluso rotate LAB --auto") || !strings.Contains(text, "Otherwise make a new one: https://gitlab.com/") ||
+		!strings.Contains(text, "If you made the new one by hand") || !strings.Contains(text, "No use of LAB is known.") {
 		t.Errorf("gitlab:\n%s", text)
 	}
 	if text, _ := run("impact", "AWSP"); !strings.Contains(text, "sign in again with: ocluso login AWSP") || strings.Contains(text, "revoke") {

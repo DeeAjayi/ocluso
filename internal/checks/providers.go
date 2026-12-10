@@ -161,9 +161,11 @@ func Capabilities(name string) Can {
 		c.Identity, c.Scopes, c.Expiry = true, true, true
 		c.Notes["check"] = "app tokens (ghs_): only whether they work"
 		c.Notes["scopes"] = "classic tokens only"
+		c.Notes["expiry"] = "personal access tokens that have an end date"
 		c.Notes["cancel"] = "not app tokens, not GitHub Enterprise"
 	case "gitlab":
 		c.Identity, c.Scopes, c.Expiry = true, true, true
+		c.Notes["cancel"] = "access tokens (glpat-) only"
 	case "aws":
 		c.Identity = true
 		c.Notes["check"] = "needs both halves in ocluso"

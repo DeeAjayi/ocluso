@@ -569,7 +569,8 @@ servers. Worktrees count as their main repository, and folders that are gone are
 not need it any more, or run rarely. `--json` says how each use is known (`declared` by a file or a
 choice, `seen` in the log), the repository's address (`github.com/owner/name`, the same on every
 computer; a user name or token in the remote is left out), the key's copies elsewhere, and its id and
-version: the id stays the same when the key is replaced, and the version goes up by one.
+version: the id stays the same when the key is replaced, and the version goes up by one. A key from
+an older ocluso gets its id the next time anything about the keys changes.
 
 ### Before replacing a key
 
@@ -1018,8 +1019,8 @@ a copy of it; `ocluso providers --json` has the same for scripts.
 | `elevenlabs` | yes | - | - | - | - | - |  |
 | `figma` | yes | yes | - | - | - | - |  |
 | `gemini` | yes | - | - | - | - | - |  |
-| `github` | yes* | yes | yes* | yes | - | yes* | check: app tokens (ghs_): only whether they work; scopes: classic tokens only; cancel: not app tokens, not GitHub Enterprise |
-| `gitlab` | yes | yes | yes | yes | yes* | yes | rotate: needs the api or self_rotate scope |
+| `github` | yes* | yes | yes* | yes* | - | yes* | check: app tokens (ghs_): only whether they work; scopes: classic tokens only; expiry: personal access tokens that have an end date; cancel: not app tokens, not GitHub Enterprise |
+| `gitlab` | yes | yes | yes | yes | yes* | yes* | rotate: access tokens (glpat-) only, while they still work; needs the api or self_rotate scope; cancel: access tokens (glpat-) only |
 | `groq` | yes | - | - | - | - | - |  |
 | `heroku` | yes | yes | - | - | - | - |  |
 | `huggingface` | yes | yes | - | - | - | - |  |

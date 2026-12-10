@@ -346,7 +346,6 @@ func (f *File) Conflict(t *Token) error {
 	return nil
 }
 
-// LastRotated is when the value was last set (rotation, else creation).
 // Ver is the number of the current value, 1 for a key never replaced.
 func (t *Token) Ver() int { return max(t.Version, 1) }
 
@@ -356,6 +355,7 @@ func (t *Token) Renew(at time.Time) {
 	t.Version = t.Ver() + 1
 }
 
+// LastRotated is when the value was last set (rotation, else creation).
 func (t *Token) LastRotated() time.Time {
 	if t.RotatedAt != nil {
 		return *t.RotatedAt

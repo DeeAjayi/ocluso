@@ -21,7 +21,7 @@ import (
 // and what that needs. `ocluso providers` shows it; a test keeps the two equal.
 func rotatesItself(provider string) (bool, string) {
 	if provider == "gitlab" {
-		return true, "needs the api or self_rotate scope"
+		return true, "access tokens (glpat-) only, while they still work; needs the api or self_rotate scope"
 	}
 	return false, ""
 }

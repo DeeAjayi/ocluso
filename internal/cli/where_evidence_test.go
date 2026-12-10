@@ -48,7 +48,7 @@ func TestRepoAddressOfWorktree(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(main, ".git", "config"), "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = https://github.com/other/r\n[remote \"origin\"]\n\turl = git@github.com:o/r.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
+	write(filepath.Join(main, ".git", "config"), "[core]\n\tbare = false\n[remote \"ORIGIN\"]\n\turl = https://github.com/wrong/case\n[remote \"upstream\"]\n\turl = https://github.com/other/r\n[Remote \"origin\"]\n\turl = \"git@github.com:o/r.git\" # the main one\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n")
 	write(filepath.Join(main, ".git", "worktrees", "wt", "commondir"), "../..\n")
 	write(filepath.Join(wt, ".git"), "gitdir: ../main/.git/worktrees/wt\n")
 	if got := repoAddress(main); got != "github.com/o/r" {

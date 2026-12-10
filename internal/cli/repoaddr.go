@@ -45,14 +45,31 @@ func repoAddress(dir string) string {
 	for sc.Scan() {
 		l := strings.TrimSpace(sc.Text())
 		if strings.HasPrefix(l, "[") {
-			in = strings.EqualFold(strings.Join(strings.Fields(l), " "), `[remote "origin"]`)
+			// The section's name ignores case, the subsection's doesn't.
+			sec, sub, _ := strings.Cut(strings.Trim(l, "[] \t"), " ")
+			in = strings.EqualFold(sec, "remote") && strings.TrimSpace(sub) == `"origin"`
 			continue
 		}
 		if k, v, ok := strings.Cut(l, "="); in && ok && strings.EqualFold(strings.TrimSpace(k), "url") {
-			return normalRepo(strings.TrimSpace(v))
+			return normalRepo(configValue(v))
 		}
 	}
 	return ""
+}
+
+// configValue is a git config value without quotes or a comment after it.
+func configValue(v string) string {
+	v = strings.TrimSpace(v)
+	if strings.HasPrefix(v, `"`) {
+		if end := strings.Index(v[1:], `"`); end >= 0 {
+			return v[1 : end+1]
+		}
+		return ""
+	}
+	if i := strings.IndexAny(v, "#;"); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v)
 }
 
 // normalRepo turns https://user:token@GitHub.com/o/r.git, git@github.com:o/r
