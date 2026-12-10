@@ -135,6 +135,62 @@ func All() []Provider {
 	return out
 }
 
+// Can says what ocluso learns about a provider's keys when it checks them,
+// and whether a key can cancel itself there. A note says when one only works
+// for some keys, or needs something more. The tests run every check and
+// cancel against made-up answers, so this stays true.
+type Can struct {
+	Check    bool              `json:"check"`    // whether the key works
+	Identity bool              `json:"identity"` // whose key it is
+	Scopes   bool              `json:"scopes"`   // what it may do
+	Expiry   bool              `json:"expiry"`   // when it ends, from the provider
+	Cancel   bool              `json:"cancel"`   // it can cancel itself: Cancel
+	Notes    map[string]string `json:"notes,omitempty"`
+}
+
+// Capabilities says what ocluso can do with a provider's keys. Those in the
+// table follow from their Identity and Expiry; the others from their code.
+func Capabilities(name string) Can {
+	p := find(name)
+	if p == nil {
+		return Can{}
+	}
+	c := Can{Check: true, Identity: len(p.Identity) > 0, Expiry: p.Expiry != "", Cancel: Cancels(&store.Token{Provider: name}) != "", Notes: map[string]string{}}
+	switch name {
+	case "github":
+		c.Identity, c.Scopes, c.Expiry = true, true, true
+		c.Notes["check"] = "only whether app tokens (ghs_) work"
+		c.Notes["scopes"] = "classic tokens only"
+		c.Notes["cancel"] = "not app tokens, not GitHub Enterprise"
+	case "gitlab":
+		c.Identity, c.Scopes, c.Expiry = true, true, true
+	case "aws":
+		c.Identity = true
+		c.Notes["check"] = "needs both halves in ocluso"
+		c.Notes["cancel"] = "switches it off (undo in the console); needs iam:UpdateAccessKey"
+	case "jwt":
+		c.Identity, c.Expiry = true, true
+		c.Notes["check"] = "reads it here, without verifying the signature"
+		c.Notes["identity"] = "from the token itself"
+		c.Notes["expiry"] = "from the token itself"
+	case "custom":
+		c.Notes["check"] = "runs your --check-cmd or --check-url"
+	case "cloudflare":
+		c.Notes["check"] = "user tokens only, not account tokens"
+		c.Notes["identity"] = "only the token's id"
+	case "vercel":
+		c.Notes["identity"] = "only the token's name"
+	case "xai":
+		c.Notes["identity"] = "only the key's name"
+	case "npm":
+		c.Notes["cancel"] = "not if npm asks for a one-time code"
+	}
+	if len(c.Notes) == 0 {
+		c.Notes = nil
+	}
+	return c
+}
+
 // Providers lists the names of all providers.
 var Providers = func() []string {
 	out := make([]string, len(table))

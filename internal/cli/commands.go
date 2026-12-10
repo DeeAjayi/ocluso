@@ -161,8 +161,9 @@ var commands = []*command{
 			{"forget", "", "PLACE", "stop tracking a copy; it stays where it is", ""}, {"dry-run", "n", "", "with Kubernetes: only show what would happen", ""}, {"json", "", "", "with --dry-run: as JSON (for the app)", ""}, {"server", "", "URL", "with Kubernetes: only if the context stands for this cluster", ""}, oYes, {"force", "f", "", "with --yes: also replace a secret that ocluso didn't put there", ""}},
 		ex:  [][2]string{{"For GitHub Actions", "ocluso send OPENAI_API_KEY github:acme/shop"}, {"For a Vercel project", "ocluso send STRIPE_API_KEY vercel:acme/shop"}, {"Into a Kubernetes Secret", "ocluso send DB_PASSWORD k8s:staging/shop/shop-db"}, {"You pasted it into Cursor", "ocluso send OPENAI_API_KEY --by-hand Cursor"}, {"All copies", "ocluso send"}},
 		see: "rotate, where, hacked"},
-	{name: "providers", group: gKeys, short: "services ocluso can check keys with", usage: []string{"providers [--json]"}, opts: []option{oJSON},
-		ex: [][2]string{{"List them", "ocluso providers"}, {"Find one", "ocluso providers | grep -i slack"}}, see: "check"},
+	{name: "providers", group: gKeys, short: "what ocluso can do with each service's keys", usage: []string{"providers [--json]"}, opts: []option{oJSON},
+		long: "Whether ocluso can check a key there, learn whose it is, what it may do and when it ends, have it replaced (rotate --auto) or cancelled (hacked --cancel). A * means not for every key; the notes say when.",
+		ex:   [][2]string{{"List them", "ocluso providers"}, {"Find one", "ocluso providers | grep -i slack"}}, see: "check, rotate, hacked"},
 
 	{name: "run", aliases: []string{"exec"}, group: gUse, main: true, short: "run a command with keys in its environment",
 		usage: []string{"run [options] -- COMMAND [ARGS...]"}, takes: "nested", nested: true, also: "with inject use-in",

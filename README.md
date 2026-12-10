@@ -121,7 +121,7 @@ AI agents, 1Password, Vault and other secret managers, deploy platforms and SSH 
 | `convert FILE` / `run --file FILE -- CMD {}` | The same for `.tfvars`, `.npmrc`, `.yarnrc.yml`, Compose and [any other config file](#keys-in-other-config-files) |
 | `keep FILE…` / `ssh` | Take in a key that is a file: an SSH key, `.pem`, `.p8`, `.p12`, a service account. See [below](#key-files-and-ssh-keys). Humans only |
 | `dotenv [FILE…] [--json]` | Which keys the env files here refer to, and which are still plain text |
-| `providers` | List the services ocluso can check tokens against |
+| `providers` | What ocluso can do with each service's keys: check, identity, scopes, expiry, rotate, cancel |
 | `rotate NAME --auto` | GitLab only: GitLab replaces the token itself and revokes the old value at once |
 | `rotate NAME [--check]` | Replace the value and record the rotation date. With `--check`, a rejected value is not stored |
 | `rm NAME` | Delete from the keychain and metadata |
@@ -979,6 +979,64 @@ lost when a connection breaks. [docs/LOGS.md](docs/LOGS.md) has an example recei
 Elasticsearch, OpenTelemetry, Axiom, Better Stack, Sumo Logic and Vector.
 
 ### Providers and checks
+
+What ocluso can do with each provider's keys. `ocluso providers` is the source of truth, and this table is
+a copy of it; `ocluso providers --json` has the same for scripts.
+
+| Provider | Check | Identity | Scopes | Expiry | Rotate | Cancel | Notes |
+|---|---|---|---|---|---|---|---|
+| `airtable` | yes | yes | - | - | - | - |  |
+| `anthropic` | yes | - | - | - | - | - |  |
+| `asana` | yes | yes | - | - | - | - |  |
+| `aws` | yes* | yes | - | - | - | yes* | check: needs both halves in ocluso; cancel: switches it off (undo in the console); needs iam:UpdateAccessKey |
+| `buildkite` | yes | yes | - | - | - | yes |  |
+| `circleci` | yes | yes | - | - | - | - |  |
+| `cloudflare` | yes* | yes* | - | yes | - | - | check: user tokens only, not account tokens; identity: only the token's id |
+| `cohere` | yes | - | - | - | - | - |  |
+| `custom` | yes* | - | - | - | - | - | check: runs your --check-cmd or --check-url |
+| `datadog` | yes | - | - | - | - | - |  |
+| `deepseek` | yes | - | - | - | - | - |  |
+| `digitalocean` | yes | yes | - | - | - | - |  |
+| `elevenlabs` | yes | - | - | - | - | - |  |
+| `figma` | yes | yes | - | - | - | - |  |
+| `gemini` | yes | - | - | - | - | - |  |
+| `github` | yes* | yes | yes* | yes | - | yes* | check: only whether app tokens (ghs_) work; scopes: classic tokens only; cancel: not app tokens, not GitHub Enterprise |
+| `gitlab` | yes | yes | yes | yes | yes* | yes | rotate: needs the api or self_rotate scope |
+| `groq` | yes | - | - | - | - | - |  |
+| `heroku` | yes | yes | - | - | - | - |  |
+| `huggingface` | yes | yes | - | - | - | - |  |
+| `jwt` | yes* | yes* | - | yes* | - | - | check: reads it here, without verifying the signature; identity: from the token itself; expiry: from the token itself |
+| `linear` | yes | yes | - | - | - | - |  |
+| `mistral` | yes | - | - | - | - | - |  |
+| `neon` | yes | yes | - | - | - | - |  |
+| `netlify` | yes | yes | - | - | - | - |  |
+| `notion` | yes | yes | - | - | - | - |  |
+| `npm` | yes | yes | - | - | - | yes* | cancel: not if npm asks for a one-time code |
+| `openai` | yes | - | - | - | - | - |  |
+| `openrouter` | yes | - | - | yes | - | - |  |
+| `pagerduty` | yes | - | - | - | - | - |  |
+| `postman` | yes | yes | - | - | - | - |  |
+| `pulumi` | yes | yes | - | - | - | - |  |
+| `render` | yes | - | - | - | - | - |  |
+| `replicate` | yes | yes | - | - | - | - |  |
+| `resend` | yes | - | - | - | - | - |  |
+| `sendgrid` | yes | - | - | - | - | - |  |
+| `sentry` | yes | yes | - | - | - | - |  |
+| `slack` | yes | yes | - | - | - | yes |  |
+| `snyk` | yes | yes | - | - | - | - |  |
+| `stripe` | yes | - | - | - | - | - |  |
+| `supabase` | yes | - | - | - | - | - |  |
+| `terraform` | yes | yes | - | - | - | - |  |
+| `typesafe` | yes | - | - | - | - | - |  |
+| `vercel` | yes | yes* | - | yes | - | yes | identity: only the token's name |
+| `xai` | yes | yes* | - | - | - | - | identity: only the key's name |
+
+**Check**: whether the key works. **Identity**: whose key it is. **Scopes**: what it may do. **Expiry**: when it
+ends, as the provider says. **Rotate**: the provider replaces it, `ocluso rotate NAME --auto`. **Cancel**: the
+provider revokes it, `ocluso hacked --cancel`. `*`: not for every key, or it needs more; see the notes.
+For any other service, add a custom check.
+
+How the special ones are checked:
 
 | Provider | Check | Expiry |
 |---|---|---|
