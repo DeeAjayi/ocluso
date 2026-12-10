@@ -105,4 +105,4 @@ More detail, including an example receiver, is in [LOGS.md](../LOGS.md).
 ## What ocluso doesn't do
 
 - It logs what goes through ocluso. A program that reads the keychain directly, or a key copied before ocluso had it, leaves no line.
-- The log tools were tested with stand-ins that behave like their documentation, not with the products themselves.
+- From 0.13, Splunk, Loki, Elasticsearch and the OpenTelemetry Collector are tested against the real products in Docker (`make logtools-test`). Datadog is still tested only with a stand-in that behaves like its documentation.

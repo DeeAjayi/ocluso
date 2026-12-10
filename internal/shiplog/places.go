@@ -92,8 +92,11 @@ var places = map[string]*place{
 		body: func(ls []line, now time.Time) []byte {
 			values := make([][2]string, len(ls))
 			for i, l := range ls {
-				at := now
-				if recent(l.Time, now) { // then a retry is recognised as the same line
+				// Loki drops a line that it has with the same time: a retry. An old
+				// line gets a time near now that stays the same for ten minutes,
+				// and its number keeps the order.
+				at := now.Truncate(10 * time.Minute).Add(time.Duration(l.Seq))
+				if recent(l.Time, now) {
 					at = l.Time
 				}
 				values[i] = [2]string{fmt.Sprint(at.UnixNano()), string(l.text)}
