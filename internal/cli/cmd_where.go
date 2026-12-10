@@ -426,7 +426,7 @@ type copyView struct {
 func copiesView(t *store.Token) []copyView {
 	out := []copyView{}
 	for _, c := range t.Copies {
-		out = append(out, copyView{printable(c.String()), c.ByHand(), c.At, t.RotatedAt != nil && c.At.Before(*t.RotatedAt)})
+		out = append(out, copyView{printable(c.String()), c.ByHand(), c.At, c.At.Before(t.LastRotated())}) // as t.Old() has it
 	}
 	return out
 }

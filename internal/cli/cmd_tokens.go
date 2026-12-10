@@ -617,6 +617,9 @@ func (a *App) cmdRotate(in []string) error {
 	if err := a.lockGone(t); err != nil {
 		return err
 	}
+	if a.stdinTTY() && !p.has("stdin") && !p.has("from-env") {
+		a.impactBrief(f, t)
+	}
 	if isTouch(t) {
 		a.printf("Touch ID or your password first, then the new key.\n")
 		if err := a.prepareTouch(name); err != nil { // before there is a value to lose
