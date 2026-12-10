@@ -159,7 +159,7 @@ func Capabilities(name string) Can {
 	switch name {
 	case "github":
 		c.Identity, c.Scopes, c.Expiry = true, true, true
-		c.Notes["check"] = "only whether app tokens (ghs_) work"
+		c.Notes["check"] = "app tokens (ghs_): only whether they work"
 		c.Notes["scopes"] = "classic tokens only"
 		c.Notes["cancel"] = "not app tokens, not GitHub Enterprise"
 	case "gitlab":

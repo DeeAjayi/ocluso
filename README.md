@@ -1000,7 +1000,7 @@ a copy of it; `ocluso providers --json` has the same for scripts.
 | `elevenlabs` | yes | - | - | - | - | - |  |
 | `figma` | yes | yes | - | - | - | - |  |
 | `gemini` | yes | - | - | - | - | - |  |
-| `github` | yes* | yes | yes* | yes | - | yes* | check: only whether app tokens (ghs_) work; scopes: classic tokens only; cancel: not app tokens, not GitHub Enterprise |
+| `github` | yes* | yes | yes* | yes | - | yes* | check: app tokens (ghs_): only whether they work; scopes: classic tokens only; cancel: not app tokens, not GitHub Enterprise |
 | `gitlab` | yes | yes | yes | yes | yes* | yes | rotate: needs the api or self_rotate scope |
 | `groq` | yes | - | - | - | - | - |  |
 | `heroku` | yes | yes | - | - | - | - |  |
