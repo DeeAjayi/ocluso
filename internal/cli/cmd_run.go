@@ -330,6 +330,12 @@ func (a *App) cmdShimExec(in []string) (int, error) {
 			return exitErr, err
 		}
 	}
+	// A version manager set to "system" looks past its own folder for the command
+	// and can find this shim again, which would send it back to the version manager.
+	if next, again := shimAgain(cmd); again {
+		in = append([]string{next}, in[1:]...) // the keys are in the environment already
+		return runner.Run(in, runner.Options{PTY: "auto", Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr})
+	}
 	if os.Getenv(awsprofile.NoInjectEnv) != "" {
 		return runner.Run(in, runner.Options{ExcludePathDir: config.ShimDir(), PTY: "auto", Stdin: a.Stdin, Stdout: a.Stdout, Stderr: a.Stderr})
 	}
@@ -637,4 +643,63 @@ func (a *App) refuseReveal(cmd string) error {
   • To use a token:      ocluso run -t NAME -- <command>
   • To paste it somewhere (humans, interactive terminal): ocluso copy NAME   (auto-clears)
   • To see metadata:     ocluso list`, cmd)}
+}
+
+// shimSeenEnv lists, one "command<TAB>folder" a line, where shims sent a command
+// in this chain of processes.
+const shimSeenEnv = "OCLUSO_SHIM_SEEN"
+
+// shimAgain notes where the shim for cmd sends it. When this shim already sent
+// cmd somewhere higher up the chain, it returns the next cmd on PATH that no shim
+// went to yet, so that a version manager and the shim can't hand it back and
+// forth for ever. If there is no other, it is the same one again: make running
+// make is not a loop.
+func shimAgain(cmd string) (path string, again bool) {
+	physical := func(d string) string {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			d = r
+		}
+		return filepath.Clean(d)
+	}
+	skip := physical(config.ShimDir())
+	var found []string
+	seenDir := map[string]bool{}
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if d == "" {
+			d = "."
+		}
+		pd := physical(d)
+		if pd == skip || seenDir[pd] {
+			continue
+		}
+		seenDir[pd] = true
+		if fi, err := os.Stat(filepath.Join(d, cmd)); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			found = append(found, filepath.Join(d, cmd))
+		}
+	}
+	if len(found) == 0 {
+		return "", false
+	}
+	old := os.Getenv(shimSeenEnv)
+	went := map[string]bool{}
+	for _, l := range strings.Split(old, "\n") {
+		if c, d, ok := strings.Cut(l, "\t"); ok && c == cmd {
+			went[d] = true
+		}
+	}
+	pick := found[0]
+	if len(went) > 0 {
+		for _, p := range found {
+			if !went[physical(filepath.Dir(p))] {
+				pick = p
+				break
+			}
+		}
+	}
+	line := cmd + "\t" + physical(filepath.Dir(pick))
+	if old != "" {
+		line = old + "\n" + line
+	}
+	os.Setenv(shimSeenEnv, line)
+	return pick, len(went) > 0
 }

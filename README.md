@@ -657,6 +657,37 @@ It checks your PATH, the linked commands, setup, the keychain, expired keys, pla
 this terminal and leftovers, and gives the fix to type for each problem. It is offline, changes
 nothing and never triggers a Touch ID prompt. Exit code 0, 1 or 2 for ok, warning or failure; `--json` for scripts.
 
+### Version managers: tfenv, asdf, mise, nvm
+
+`ocluso edit NAME --for terraform` puts a small `terraform` in `~/.config/ocluso/shims`. The
+line `ocluso setup` adds to your shell file puts that folder at the front of PATH. The shim adds the
+key, then runs the next `terraform` on PATH, so a version manager behind it still picks the
+version for each folder.
+
+- **tfenv, asdf, nvm, pyenv and other version managers with shims of their own work as they
+  are.** Ocluso's folder comes first, theirs next.
+- **A "system" version doesn't loop.** asdf and mise then look past their own folder and find
+  Ocluso's shim again; the shim sends the command on to the next one on PATH, not back to them.
+- **`mise activate` puts the version's own folder first**, and so can anything else that
+  rearranges PATH at every prompt. The command then runs without its key; nothing breaks.
+  `ocluso doctor` names the folder that comes first. Use mise's shims instead
+  (`mise activate --shims`), which stay where your shell file puts them, or run it as
+  `ocluso run -- terraform`.
+- `which terraform` shows Ocluso's shim. `ocluso shims list` shows which commands have one.
+
+These cases are tested with stand-ins for tfenv, asdf and mise (`e2e/versionmgr_test.go`).
+
+### Without shims in your terminal
+
+If you'd rather nothing changed PATH in your terminal:
+
+- `ocluso setup --only claude,codex,cursor` connects your agents and leaves your shell files alone.
+  Inside an agent's session, Ocluso still puts its shims first, so `gh` and `tofu` get their
+  keys there. Its hooks stop commands that would read a key, in any case.
+- In your terminal, start what needs a key with `ocluso run -t NAME -- COMMAND`, or declare
+  the keys once in the repository's `.ocluso.toml` and use `ocluso run -- COMMAND`.
+- `ocluso shims rm COMMAND` removes one shim. `ocluso convert --no-shim` doesn't add one.
+
 ### Stop a key from being committed
 
 ```bash
