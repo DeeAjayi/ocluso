@@ -179,7 +179,7 @@ struct MoreLabel: View {
 }
 
 /// A request that was just answered says so for a moment, then goes.
-private struct AskDone: View {
+struct AskDone: View {
     let done: TokenStore.Answered
     var body: some View {
         HStack(spacing: 12) {
@@ -223,7 +223,7 @@ struct AskCard: View {
 }
 
 /// One thing that needs you: what it is, why, and the button that settles it.
-private struct NeedRow: View {
+struct NeedRow: View {
     let need: Need
     let first: Bool
     let wide: Bool
@@ -463,7 +463,7 @@ struct KeysPage: View {
                         if keys.isEmpty, filtered {
                             Text("No key matches these filters.").font(.ui(size: 13)).foregroundStyle(Theme.soft).padding(.vertical, 8)
                         } else {
-                            KeyTable(keys: keys, selected: nav.selected, width: min(g.size.width, S(1120)) - 56)
+                            KeyCards(keys: keys, selected: nav.selected, width: min(g.size.width, S(1120)) - 56)
                         }
                     }
                     .page()
@@ -546,7 +546,7 @@ struct KeysPage: View {
 }
 
 /// The filters over the Keys page: states as buttons, the rest as menus. Each count says what choosing it would leave.
-private struct KeyFilterBar: View {
+struct KeyFilterBar: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
 

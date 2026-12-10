@@ -1,45 +1,37 @@
 import SwiftUI
 
-/// Who, what and when, in one bar above the chart. Each choice says how much it leaves.
+/// Who, where and what, in one row of menus. Each choice says how much it leaves.
 private struct ActivityBar: View {
     @ObservedObject private var nav = Nav.shared
 
     var body: some View {
-        let agents = nav.actors.filter { $0 != "human" }
+        let tasks = nav.loadedTasks ?? []
         let named = Array(Set(nav.actors + [nav.who]).subtracting(["all", "agents"])).sorted { ($0 != "human" ? 1 : 0, $0) < ($1 != "human" ? 1 : 0, $1) }
-        VStack(alignment: .leading, spacing: 8) {
-            line("Who") {
-                chip("Everyone", n: nav.count(who: "all"), on: nav.who == "all") { nav.who = "all" }
-                if agents.count > 1 || nav.who == "agents" { chip("All AI agents", n: nav.count(who: "agents"), on: nav.who == "agents") { nav.who = "agents" } }
-                ForEach(named, id: \.self) { a in
-                    chip(a == "human" ? "You" : Agents.label(a), actor: a, n: nav.count(who: a), on: nav.who == a) { nav.who = a }
-                }
+        let blocked = nav.count(kind: "denied")
+        FlowLayout(spacing: 6) {
+            FilterMenu(title: "Who", options: [("agents", "All AI agents", nav.count(who: "agents"))] + named.map { a in (a, a == "human" ? "You" : Agents.label(a), nav.count(who: a)) },
+                       selection: Binding(get: { nav.who == "all" ? "" : nav.who }, set: { nav.who = $0.isEmpty ? "all" : $0 }))
+            let folders = Dictionary(grouping: tasks.filter { $0.folder != nil }, by: { $0.folder! }).sorted { $0.value[0].last > $1.value[0].last }
+            FilterMenu(title: "Project", options: folders.map { f in (f.key, Outside.name(Folder.name(f.key), max: 40), nav.count(project: f.key)) }, selection: $nav.project)
+            let sessions = Dictionary(grouping: tasks.filter { $0.session != nil }, by: { $0.session! }).sorted { $0.value[0].last > $1.value[0].last }.prefix(40)
+            if !sessions.isEmpty || !nav.session.isEmpty {
+                FilterMenu(title: "Session", options: sessions.map { s in (s.key, sessionName(s.key, s.value), nav.count(session: s.key)) }, selection: $nav.session,
+                           note: "Claude Code and Codex say which session a command came from")
             }
-            line("What") {
-                ForEach([("all", "Everything"), ("access", "Commands with a key"), ("denied", "Stopped"), ("other", "Changes and checks")], id: \.0) { k in
-                    chip(k.1, n: nav.count(kind: k.0), on: nav.kind == k.0, tint: k.0 == "denied" ? Theme.blocked : Theme.accent) { nav.kind = k.0 }
-                }
+            let keys = Set(tasks.flatMap(\.tokens)).sorted()
+            FilterMenu(title: "Key", options: keys.map { k in (k, k, nav.count(key: k)) }, selection: $nav.keyName)
+            Text("Model").font(.ui(size: 12.5, weight: .medium)).foregroundStyle(Theme.faint).padding(.horizontal, 11).frame(minHeight: S(28))
+                .overlay(Theme.shape.strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                .help("Ocluso doesn't record which model an agent runs yet").accessibilityLabel("Model: not recorded yet")
+            if blocked > 0 || nav.kind == "denied" {
+                chip("Blocked", n: blocked, on: nav.kind == "denied", tint: Theme.blocked) { nav.kind = nav.kind == "denied" ? "all" : "denied" }
             }
-            line("Where") {
-                let tasks = nav.loadedTasks ?? []
-                let folders = Dictionary(grouping: tasks.filter { $0.folder != nil }, by: { $0.folder! }).sorted { $0.value[0].last > $1.value[0].last }
-                FilterMenu(title: "Project", options: folders.map { f in (f.key, Outside.name(Folder.name(f.key), max: 40), nav.count(project: f.key)) }, selection: $nav.project)
-                let sessions = Dictionary(grouping: tasks.filter { $0.session != nil }, by: { $0.session! }).sorted { $0.value[0].last > $1.value[0].last }.prefix(40)
-                if !sessions.isEmpty || !nav.session.isEmpty {
-                    FilterMenu(title: "Session", options: sessions.map { s in (s.key, sessionName(s.key, s.value), nav.count(session: s.key)) }, selection: $nav.session,
-                               note: "Claude Code and Codex say which session a command came from")
-                }
-                let keys = Set(tasks.flatMap(\.tokens)).sorted()
-                FilterMenu(title: "Key", options: keys.map { k in (k, k, nav.count(key: k)) }, selection: $nav.keyName)
-                Text("Model").font(.ui(size: 12.5, weight: .medium)).foregroundStyle(Theme.faint).padding(.horizontal, 11).frame(minHeight: S(28))
-                    .overlay(Theme.shape.strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                    .help("Ocluso doesn't record which model an agent runs yet").accessibilityLabel("Model: not recorded yet")
-                if !nav.project.isEmpty || !nav.session.isEmpty || !nav.keyName.isEmpty {
-                    Button("Clear") { nav.project = ""; nav.session = ""; nav.keyName = "" }.buttonStyle(LinkButton()).frame(minHeight: S(28))
-                }
-            }
+            let other = nav.count(kind: "other")
+            if other > 0 || nav.kind == "other" { chip("Changes and checks", n: other, on: nav.kind == "other", tint: Theme.accent) { nav.kind = nav.kind == "other" ? "all" : "other" } }
+            if nav.filtering { Button("Clear") { nav.clearFilters() }.buttonStyle(LinkButton()).frame(minHeight: S(28)) }
         }
     }
+
 
     /// "“Fix the login page” · Claude Code · 14:02–14:28", or its id when it has no title.
     private func sessionName(_ id: String, _ tasks: [ActivityTask]) -> String {
@@ -48,13 +40,6 @@ private struct ActivityBar: View {
         let span = day + first.formatted(date: .omitted, time: .shortened) + "–" + last.formatted(date: .omitted, time: .shortened)
         let name = SessionNames.shared.name(id).map { "“\(Outside.shorten($0, 40))”" } ?? String(id.prefix(8))
         return "\(name) · \(tasks[0].who) · \(span)"
-    }
-
-    private func line(_ title: String, @ViewBuilder chips: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(title).font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.faint).fixedSize().frame(width: S(38), alignment: .leading).padding(.top, 6)
-            FlowLayout(spacing: 6) { chips() }
-        }
     }
 
     private func chip(_ title: String, actor: String? = nil, n: Int, on: Bool, tint: Color = Theme.accent, pick: @escaping () -> Void) -> some View {
@@ -108,7 +93,7 @@ struct ActivityView: View {
         ScrollViewReader { proxy in
             Scroll {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    PageTop(title: "Activity", text: "Who used which key, and what was stopped. Keys themselves are never logged.") { RangePicker() }.padding(.bottom, 16)
+                    PageTop(title: "Activity", text: "Each session an agent or you worked in, and the keys it used. Keys themselves are never logged.") { RangePicker() }.padding(.bottom, 14)
                     if nav.loadedTasks != nil, !nav.olderFailed { ActivityBar().padding(.bottom, 16) }
                     if nav.olderFailed {
                         Blank(title: "The log could not be read", text: "Try it in a terminal: ocluso log --since \(nav.range)", failed: true) {
@@ -122,20 +107,9 @@ struct ActivityView: View {
                     } else if charted.isEmpty {
                         Blank(title: "All quiet", text: "Every time you or an AI agent uses a key through Ocluso, it shows up here. So do blocked attempts. Keys themselves are never logged.").frame(minHeight: 300)
                     } else {
-                        if charted.contains(where: \.isUse) { ActivityChart(tasks: charted, range: nav.range).padding(.bottom, 10) }
-                        if let from = nav.slot {
-                            HStack(spacing: 10) {
-                                Image(systemName: "line.3.horizontal.decrease").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.accent).accessibilityHidden(true)
-                                Text("Only \(Self.span(from, nav.slotEnd, nav.range))").font(.ui(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
-                                Text("\(tasks.count) of \(charted.count)").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.soft)
-                                Button("Show all") { nav.slot = nil }.buttonStyle(PillButton())
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.top, 2)
-                        }
                         ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                            Heading(text: dayTitle(day)).padding(.top, 14).padding(.bottom, 4)
-                            ForEach(days[day] ?? []) { t in TaskRow(task: t, selected: selected == .task(t.id)) }
+                            Heading(text: dayTitle(day), detail: Fmt.count((days[day] ?? []).reduce(0) { $0 + $1.used.count }, "command")).padding(.top, 14).padding(.bottom, 6)
+                            ForEach(days[day] ?? []) { t in SessionRow(task: t, selected: selected == .task(t.id)).id(t.id) }
                         }
                         footnotes
                     }
@@ -346,5 +320,73 @@ struct EntryRow: View {
         if let h = e.hidden, h > 0 { parts.append("The key showed up in the output \(h == 1 ? "once" : "\(h) times") and was hidden") }
         if let cwd = e.cwd, let f = Optional(Folder.short(cwd)), e.event == "access" || e.event == "denied", f.split(separator: "/").count > 3 { parts.append(f) }
         return parts.joined(separator: ". ")
+    }
+}
+
+/// A session on the timeline: when it ended on the left, then who worked where, with which keys. Opens to its commands.
+struct SessionRow: View {
+    let task: ActivityTask
+    let selected: Bool
+    @ObservedObject private var nav = Nav.shared
+    @ObservedObject private var names = SessionNames.shared
+    @State private var over = false
+
+    var body: some View {
+        let open = nav.expanded.contains(task.id)
+        let live = task.isUse && Date().timeIntervalSince(task.last) < 150
+        let stopped = task.isUse && task.used.isEmpty && !task.blocked.isEmpty
+        HStack(alignment: .top, spacing: 12) {
+            Text(task.last.formatted(date: .omitted, time: .shortened)).font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.soft)
+                .frame(width: S(52), alignment: .trailing).padding(.top, 12)
+            VStack(alignment: .leading, spacing: 0) {
+                Button { nav.select(.task(task.id)); nav.toggle(task.id); nav.focusSearch += 1 } label: {
+                    HStack(spacing: 10) {
+                        ActorMark(actor: task.mark, size: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                if live { Text("now").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.accent).padding(.horizontal, 6).frame(minHeight: S(18)).overlay(Theme.shape.strokeBorder(Theme.accent.opacity(0.6))) }
+                                if let n = names.name(task.session) { Text("“\(n)”").foregroundStyle(Theme.ink).lineLimit(1).layoutPriority(1) }
+                                Text(names.name(task.session) == nil ? task.title : "\(task.who)" + (task.place.map { " · \(Folder.name($0))" } ?? "")).foregroundStyle(names.name(task.session) == nil ? Theme.ink : Theme.soft).lineLimit(1).truncationMode(.middle)
+                            }
+                            .font(.ui(size: 13, weight: .semibold))
+                            Text(line).font(.ui(size: 12)).foregroundStyle(task.blocked.isEmpty ? Theme.soft : Theme.blocked).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").font(.ui(size: 10, weight: .bold)).foregroundStyle(Theme.soft).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
+                    }
+                    .padding(.horizontal, 12).frame(minHeight: S(50)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(task.title), \(line), \(Fmt.ago(task.last))").accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityValue(open ? "open" : "closed")
+                .accessibilityAction { nav.toggle(task.id) }
+                if open {
+                    Hairline()
+                    TaskEntries(task: task).padding(.horizontal, 14).padding(.vertical, 10)
+                }
+            }
+            .background(selected ? Theme.selection : (over ? Theme.hover : Theme.bg))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(stopped ? Theme.blocked.opacity(0.7) : (selected ? Theme.accent : Theme.line), lineWidth: 1))
+            .onHover { over = $0 }
+        }
+        .padding(.bottom, 8)
+    }
+
+    /// "23 commands with GITHUB_TOKEN, STRIPE_KEY · 1 blocked", or what a check or change found.
+    private var line: String {
+        guard task.isUse else { return task.summary.isEmpty ? Fmt.ago(task.last) : KeyWords.sentence(task.summary) }
+        var parts: [String] = []
+        if !task.used.isEmpty {
+            let keys = task.tokens
+            parts.append(Fmt.count(task.used.count, "command") + (keys.isEmpty ? "" : " with " + keys.prefix(2).joined(separator: ", ") + (keys.count > 2 ? " and \(keys.count - 2) more" : "")))
+        }
+        if !task.blocked.isEmpty {
+            let what = task.blocked.first.flatMap { $0.tokens?.first }.map { " from \($0)" } ?? ""
+            parts.append(task.used.isEmpty ? "Blocked\(what)" + (task.blocked.count > 1 ? ", \(task.blocked.count) times" : "") : "\(task.blocked.count) blocked")
+        }
+        if task.failed > 0 { parts.append("\(task.failed) failed") }
+        return parts.joined(separator: " · ")
     }
 }

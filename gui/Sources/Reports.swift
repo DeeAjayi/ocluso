@@ -28,6 +28,29 @@ struct WhereResponse: Codable, Equatable {
     var tokens: [Entry]
 }
 
+/// One row of `ocluso trust --list --json`: a project file, .env file or config file you approved.
+struct TrustRow: Codable, Hashable {
+    var path: String
+    var state: String // trusted | changed | missing
+    var trusted_at: Date?
+    var tokens: [String]?
+    var commands: [String]?
+    var refs: [String: String]? // set for a .env file
+    var config_file: Bool?
+}
+
+/// A folder that asks for keys, whether or not you approved it.
+struct ProjectInfo: Identifiable, Hashable {
+    var id: String { path }
+    let path: String // short, as Folder.short gives it
+    var kind = "folder" // folder | env
+    var state: String // trusted | changed | missing | untrusted
+    var since: Date?
+    var tokens: [String] = []
+    var commands: [String] = []
+    var waits: Bool { state == "untrusted" || state == "changed" }
+}
+
 /// Mirrors `ocluso integrations --json`.
 struct IntegrationsResponse: Codable, Equatable {
     struct Part: Codable, Hashable { var name: String; var ok: Bool }
