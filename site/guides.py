@@ -159,6 +159,8 @@ HEAD = """<!doctype html>
   <meta name="color-scheme" content="light">
   <link rel="canonical" href="{url}">
   <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png?v=dev" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=dev">
   <meta property="og:type" content="{og}">
   <meta property="og:site_name" content="Ocluso">
   <meta property="og:title" content="{title}">
