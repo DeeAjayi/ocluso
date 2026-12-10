@@ -202,7 +202,7 @@ func (d *doctor) permissions() {
 	}
 	// Nobody else may change these; the second group also names your keys.
 	open := []string{dir, config.ShimDir(), filepath.Dir(config.ShellInit()), config.ShellInit(), config.SetupManifest()}
-	private := []string{config.TokensFile(), filepath.Join(dir, store.ExtraFile), config.TrustedProjects(), filepath.Join(dir, "audit.log")}
+	private := []string{config.TokensFile(), filepath.Join(dir, store.ExtraFile), config.TrustedProjects(), filepath.Join(dir, "audit.log"), filepath.Join(dir, "audit-uses.json")}
 	if old, err := filepath.Glob(filepath.Join(dir, "audit.log.[1-9]")); err == nil {
 		private = append(private, old...)
 	}

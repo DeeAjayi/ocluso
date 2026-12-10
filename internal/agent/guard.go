@@ -88,7 +88,7 @@ var staticRules = []rule{
 		"Disabling output masking is not allowed for agents."},
 	{"file-copy", regexp.MustCompile(`\bocluso\b[^\n]*\s--file\b[^\n]*\s--\s[^\n]*\b(?:cat|cp|tee|dd|base64|xxd|od|hexdump|rev|sed|awk|tr|gzip|openssl)\s[^;&|\n]*(?:\{\}|\$\{?[A-Za-z_]|/dev/fd/)`),
 		"Printing, encoding or copying a config file that ocluso filled in would expose the keys in it."},
-	{"audit-tamper", regexp.MustCompile(`(\b(rm|mv|cp|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*ocluso/(?:audit\.log|ship\b)|\blog\s+erase\b`),
+	{"audit-tamper", regexp.MustCompile(`(\b(rm|mv|cp|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*ocluso/(?:audit\.log|audit-uses\.json|ship\b)|\blog\s+erase\b`),
 		"Modifying or deleting ocluso's audit log is blocked for agents."},
 	{"project-trust", regexp.MustCompile(runPos + `(?:\S*/)?ocluso["']?\s+(?:trust|untrust)\b|(\b(rm|mv|cp|ln|truncate|shred|unlink|sed\s+-i|perl\s+-[a-z]*i|tee|ed|vi|vim|nano)\b[^|;&\n]*|>{1,2}\s*)\S*trusted-projects\.json`),
 		"Approving a repository's .ocluso.toml is the user's decision. Ask them to run `ocluso trust` in the repository."},
@@ -221,7 +221,7 @@ func EvaluateWritePath(path string, configDirs ...string) Decision {
 	switch {
 	case strings.HasSuffix(p, "/trusted-projects.json") || p == "trusted-projects.json":
 		return deny("project-trust", "Approving a repository's .ocluso.toml is the user's decision. Ask them to run `ocluso trust` in the repository.")
-	case strings.Contains(p, "ocluso/ship/") || strings.HasSuffix(strings.TrimRight(p, "0123456789."), "ocluso/audit.log"):
+	case strings.Contains(p, "ocluso/ship/") || strings.HasSuffix(strings.TrimRight(p, "0123456789."), "ocluso/audit.log") || strings.HasSuffix(p, "ocluso/audit-uses.json"):
 		return deny("audit-tamper", "Modifying or deleting ocluso's audit log is blocked for agents.")
 	}
 	return Decision{}
