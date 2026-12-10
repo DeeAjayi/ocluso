@@ -473,7 +473,7 @@ GITHUB_TOKEN  not checked  unknown   tofu, terraform, gh
     <h3 id="seen">Has an AI agent already seen a key?</h3>
     <p><code>ocluso seen</code> searches the conversations Claude Code, Codex, Cursor and Gemini CLI save on your machine for your stored keys, without showing any. A key found there was most likely sent to the AI provider too, so replace it. "Not found" is no proof: deleted conversations, other machines and scrambled values can't be checked.</p>
     <h3 id="where">Where is a key used?</h3>
-    <p><code>ocluso where</code> lists the folders, commands and MCP servers that use each key, and when they last did. Look there before you replace or delete one.</p>
+    <p><code>ocluso where</code> lists the folders, commands and MCP servers that use each key, and when they last did. Look there before you replace or delete one. Each folder says how ocluso knows (<em>declared</em> by a file or a choice, <em>seen</em> in the log), folders quiet for 90 days are marked, and <code>--json</code> adds the repository (<code>github.com/owner/name</code>, the same on every computer), the key's copies, and its id and version. Uses that have left the newest log files are kept in a summary next to the log, <code>audit-uses.json</code> (names and counts, never values), so a key used once a quarter isn't forgotten.</p>
     <p><code>ocluso impact NAME</code> shows what replacing one key touches: the folders that use it, its copies elsewhere and which of those only you can change, and the steps for that kind of key. It is only what ocluso saw or was told about, so other uses are possible.</p>
     <h3 id="send">Copies in GitHub, Kubernetes and other places</h3>
     <p>Cloud agents and CI can't reach your keychain, so they need a copy of the key. <code>ocluso send OPENAI_API_KEY github:acme/shop</code> puts it into GitHub's secrets for Actions, through GitHub's own tool, <code>gh</code>. It asks first. When you replace the key with <code>ocluso rotate</code>, the copy on GitHub is replaced too, unless somebody changed it there meanwhile. It works the same for a <a href="#kube-secrets">Kubernetes Secret</a>.</p>
@@ -826,20 +826,21 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
   <!-- ================= APP ================= -->
   <section id="app" aria-labelledby="h-app">
     <h2 id="h-app">The Mac app</h2>
-    <p>The app shows the same keys as the command line. It is optional, and <a href="#from-source">built on your Mac</a> for now.</p>
-    <img class="app-shot" src="app-activity.webp?v=dev" width="1840" height="1180" loading="lazy" alt="The app's Activity page: each session on a timeline, with menus for who, project, session and key above it. A Claude Code session in shop-api is open: 8 commands, 2 of them blocked, one where the key showed up in the output and was hidden.">
+    <p>The app shows the same keys as the command line, and does nothing the command line can't. It is optional: <code>brew install --cask deeajayi/tap/ocluso-app</code>, or <a href="https://github.com/DeeAjayi/ocluso/releases/latest/download/Ocluso.zip">Ocluso.zip</a>, signed and notarized by Apple.</p>
+    <img class="app-shot" src="app-activity.webp?v=dev" width="1840" height="1180" loading="lazy" alt="The app's Activity page: menus for who, project, session and key, a chart of commands that used a key, split by who, and each session on a timeline. A Claude Code session in shop-api is open: 8 commands, 2 of them blocked.">
     <ul>
-      <li><strong>Home.</strong> A button for each thing that needs you, what every agent did in the last 24 hours, and your keys in a table.</li>
-      <li><strong>Add a key.</strong> Paste it into the search field, in the window or in the menu bar. Ocluso sees what kind it is.</li>
-      <li><strong>Downloads.</strong> If you let it, the app watches your Downloads folder and offers to store a key that lands there.</li>
-      <li><strong>Menu bar.</strong> The Ocluso icon lists your keys, the ones that need you first. An amber dot means something needs you, and its middle line is mint while an agent uses a key. It stays there when you close the window; quit from its menu.</li>
-      <li><strong>Notifications.</strong> It checks your keys every 12 hours, unless you change that, and tells you when one runs out, stops working or is due for replacement.</li>
-      <li><strong>Replace a key.</strong> It opens the provider's page, stores the new key, checks it and reminds you to cancel the old one.</li>
-      <li><strong>Clean up.</strong> Every place that still holds a key as plain text, each with its own button.</li>
-      <li><strong>Activity.</strong> Who used which key, for which command, and what was blocked. Click a bar in the chart to see only that hour or day.</li>
-      <li><strong>Alerts.</strong> It tells you when something new uses a key, or is refused one. <a href="#alerts">More</a></li>
+      <li><strong>Needs you.</strong> A list that empties: an agent waiting for a key, one that stopped working or runs out, keys in plain text. Each has its button. When it's empty, today in four numbers.</li>
+      <li><strong>Keys.</strong> Cards in three groups: needs you, works, not confirmed. Filter by state, type (text key, SSH key, PEM file…), provider, last use and end date.</li>
+      <li><strong>A key's page.</strong> Where it was used, each folder marked <em>declared</em>, <em>seen</em> or <em>quiet</em>, with its repository; its version; and <strong>If you replace it</strong>: what to restart, the copies to update (by Ocluso, or only you), the steps for that provider, and what Ocluso can do with it.</li>
+      <li><strong>Activity.</strong> A chart of the commands that used a key, split by who, session, key or project; hover a bar for what it was, click one for only that hour or day. Below, each session on a timeline. Every line has <strong>Trace</strong> (<strong>Why?</strong> on a block): <a href="#trace">why it was blocked or let through, and what came of it</a>.</li>
+      <li><strong>Access.</strong> One grid of keys and agents. A click lets an agent use a key or keeps it out; the You column turns Touch ID on or off.</li>
+      <li><strong>Projects.</strong> The folders whose <code>.ocluso.toml</code> asks for keys: waiting for you, approved, or changed since you approved them.</li>
+      <li><strong>Menu bar.</strong> The agents working now, and up to three things that need you. Paste a key into it to add it.</li>
+      <li><strong>Notifications.</strong> A key that runs out or stops working; an agent that asks for one; something new using a key; a project created, approved or changed in a terminal. Settings chooses which.</li>
+      <li><strong>Replace a key.</strong> It opens the provider's page, stores the new key, checks it, updates its copies and reminds you to cancel the old one.</li>
+      <li><strong>Clean up, Break-in, Agents.</strong> Keys still in plain text, each with its own button; revoking keys after a break-in; and which AI agents are connected.</li>
+      <li><strong>Downloads.</strong> If you let it, the app watches your Downloads folder and offers to store a key file that lands there.</li>
       <li><strong>Raycast.</strong> An extension in the <a href="https://github.com/DeeAjayi/ocluso/tree/main/raycast">source</a> shows your keys, and adds or replaces one. It isn't in the Raycast store, and not yet tried inside Raycast.</li>
-      <li><strong>Agents.</strong> Each agent's last 24 hours, whether it is connected, and which keys it can use.</li>
     </ul>
   </section>
 
@@ -919,6 +920,7 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
     <p>Ocluso also sends to Splunk, Datadog, Grafana Loki, Elasticsearch and anything that takes OpenTelemetry: <code>splunk+https://…</code>, <code>datadog+https://…</code>, <code>loki+https://…</code>, <code>elastic+https://…</code>, <code>otlp+https://…</code>. These were tested with stand-ins made from the products' documentation, not with the products.</p>
     <h3 id="trace">Why was it blocked, and was it let through later?</h3>
     <p><code>ocluso log --trace REF</code> answers that for any line of the log: a blocked command, a use of a key, a check or a change. It says why Ocluso stopped it or let it through, then what came of it. For a block: whether the agent got the key later, and what changed in between (you let it use the key, approved the folder, answered its request, or it used the key in a command instead of reading it). For a use: how it ended, and whether the key was hidden in the output. Every line of <code>ocluso log --json</code> has its <code>ref</code>.</p>
+    <img class="app-shot" src="app-trace.webp?v=dev" width="1840" height="1800" loading="lazy" alt="The app's trace of one command: curl sent STRIPE_KEY to collect.example.net. Worth a look: the key went to a host no command sent it to before; Claude Code tried once to copy a key; a key showed up in output and was hidden. Below, why it got the key, and the commands before and after it.">
     <p><strong>Worth a look.</strong> The trace also points out what in an agent's session stands out against what was normal before it: a key sent with <code>curl</code>, <code>wget</code>, <code>nc</code> or the like to a host no command sent it to before; repeated tries to see, copy or list keys; a key used in a folder it was never used in; four or more different keys in one session; a key printed in a command's output (and hidden). These are facts to judge, not a verdict: Ocluso sees only what goes through it, can't tell intent, and an agent that hides what it is looks like you.</p>
     <p>In the app, each line in Activity has <strong>Trace</strong> (<strong>Why?</strong> on a block): what happened, and the whole session on a line of time, with a dashed line from a block to the use that got the key later. With <code>--level trace</code>, OpenTelemetry records also carry a trace id per AI session and a span id per use, so Grafana or Datadog can show a session as one trace.</p>
     <h3 id="leaked">A key turned up somewhere</h3>
