@@ -58,7 +58,8 @@ struct MenuBarPanel: View {
         let keys = keys
         // An agent that waits is shown even while searching.
         let first = (q.isEmpty || !store.asks.isEmpty) && store.loadState != .cliMissing ? nav.needs.first : nil
-        let rest = keys.filter { k in if case .key(let t) = first { return t.name != k.name }; return true }
+        let shown = q.isEmpty ? Array(nav.needs.prefix(3)) : [first].compactMap { $0 }
+        let rest = keys.filter { k in !shown.contains { if case .key(let t) = $0 { return t.name == k.name }; return false } }
         header
         if store.loadState != .cliMissing, !store.tokens.isEmpty {
             FindField { SearchField(text: $query, prompt: "Find, or paste a key to add it", focus: focus, pasted: { query = ""; adding = true }, entered: { if let t = rest.first, !q.isEmpty { store.show(.key(t.name)); query = "" } }) } trailing: { EmptyView() }
@@ -71,16 +72,19 @@ struct MenuBarPanel: View {
             }
             .padding(.horizontal, 14).padding(.bottom, 10)
         }
+        if q.isEmpty { now }
         // What can't wait is answered right here, without opening the window.
         if let first {
-            if case .ask = first { AskCard(need: first, compact: true).id(first.id).padding(.horizontal, 12).padding(.bottom, 12) } else { PanelNeed(need: first).id(first.id) }
-            if q.isEmpty, nav.needs.count > 1 {
-                Button { store.show(); nav.go(.keys) } label: { MoreLabel("\(nav.needs.count - 1) more on Home").frame(maxWidth: .infinity, alignment: .trailing) }
+            let more = q.isEmpty ? Array(nav.needs.dropFirst().filter { if case .ask = $0 { return false }; return true }.prefix(2)) : []
+            section("Needs you")
+            if case .ask = first { AskCard(need: first, compact: true).id(first.id).padding(.horizontal, 12).padding(.bottom, 8) } else { PanelNeed(need: first).id(first.id) }
+            ForEach(more) { PanelNeed(need: $0, quiet: true).id($0.id) }
+            if q.isEmpty, nav.needs.count > 1 + more.count {
+                Button { store.show(); nav.go(.keys) } label: { MoreLabel("\(nav.needs.count - 1 - more.count) more").frame(maxWidth: .infinity, alignment: .trailing) }
                     .buttonStyle(LinkButton()).padding(.horizontal, 14).padding(.vertical, 8)
             }
             Hairline()
         }
-        if q.isEmpty { pulse }
         if !rest.isEmpty {
             VStack(spacing: 0) {
                 ForEach(rest.prefix(q.isEmpty ? Self.rows : 8)) { PanelRow(token: $0) }
@@ -126,31 +130,33 @@ struct MenuBarPanel: View {
         .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8).frame(minHeight: S(46))
     }
 
-    /// The agent that used a key last, on its line of time, and who else did.
-    @ViewBuilder private var pulse: some View {
-        let days = store.agentDays.filter { $0.last != nil }
-        if let d = days.first {
-            let stopped = days.reduce(0) { $0 + $1.blocked.count }
-            Button { nav.clearFilters(); nav.who = days.count == 1 ? d.actor : "all"; store.show(); nav.go(.activity) } label: {
-                VStack(spacing: 6) {
+    private func section(_ title: String) -> some View {
+        Text(title).font(.ui(size: 11.5, weight: .semibold)).foregroundStyle(Theme.faint).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
+    }
+
+    /// Sessions an agent is working in, or was in the last quarter hour. Click one to see it in Activity.
+    @ViewBuilder private var now: some View {
+        let recent = store.tasks.filter { $0.isUse && $0.isAgent && Date().timeIntervalSince($0.last) < 900 }.prefix(3)
+        if !recent.isEmpty {
+            section("Now")
+            ForEach(Array(recent)) { t in
+                let live = Date().timeIntervalSince(t.last) < 150
+                Button { store.show(); nav.open(.task(t.id)) } label: {
                     HStack(spacing: 8) {
-                        ActorMark(actor: d.actor)
-                        Text(d.label).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
-                        Text(d.live ? "now" : Fmt.ago(d.last).replacingOccurrences(of: " ago", with: "")).font(.ui(size: 12, weight: d.live ? .semibold : .regular)).foregroundStyle(d.live ? Theme.accent : Theme.soft)
-                        ForEach(days.dropFirst().prefix(3)) { ActorMark(actor: $0.actor, size: 18) }
+                        ActorMark(actor: t.mark, size: 20)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(t.who + (t.place.map { " · \(Folder.name($0))" } ?? "")).font(.ui(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink)
+                            Text((t.tokens.first ?? "a key") + " " + (live ? "now" : Fmt.ago(t.last)) + (t.blocked.isEmpty ? "" : " · \(t.blocked.count) blocked"))
+                                .font(.ui(size: 12)).foregroundStyle(t.blocked.isEmpty ? (live ? Theme.accent : Theme.soft) : Theme.blocked)
+                        }
+                        .lineLimit(1)
                         Spacer(minLength: 0)
-                        if stopped > 0 { HStack(spacing: 5) { Diamond(); Text("\(stopped) stopped") }.font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.blocked) }
                     }
-                    .lineLimit(1).monospacedDigit()
-                    Lane(day: d).frame(height: 22)
+                    .padding(.horizontal, 14).frame(minHeight: S(38)).contentShape(Rectangle())
                 }
-                .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
+                .buttonStyle(.plain).help("See this session in Activity")
             }
-            .buttonStyle(.plain).help("The last 24 hours. Click to see them in Activity")
-            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
-            .accessibilityLabel("\(d.label), \(d.live ? "working now" : "last used a key \(Fmt.ago(d.last))"). \(stopped) stopped today. Opens Activity")
-            .accessibilityAction { store.show(); nav.go(.activity) }
-            Hairline()
+            Hairline().padding(.top, 6)
         }
     }
 
@@ -175,25 +181,26 @@ struct MenuBarPanel: View {
 /// The most pressing thing, in one row with its button.
 private struct PanelNeed: View {
     let need: Need
+    var quiet = false // after the first: no fill, smaller button
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
     var body: some View {
         VStack(spacing: 0) {
-            Hairline()
+            if !quiet { Hairline() }
             HStack(spacing: 8) {
                 switch need {
                 case .key(let t):
                     let main = nav.mainAction(t)
                     Button { store.show(.key(t.name)) } label: { words(ProviderMark(provider: t.provider, name: t.name), t.name, KeyWords.short(t), t.rank == 0 ? Theme.bad : Theme.warn, mono: true) }.buttonStyle(.plain).help("Open \(t.name)")
-                    Button(main.title == "Open" ? "Replace" : main.title) { store.show(); if main.title == "Open" { store.sheet = .rotate(t) } else { main.run() } }.buttonStyle(MainButton()).disabled(!main.enabled)
+                    Button(main.title == "Open" ? "Replace" : main.title) { store.show(); if main.title == "Open" { store.sheet = .rotate(t) } else { main.run() } }.buttonStyle(MainButton(strong: !quiet)).disabled(!main.enabled)
                 case .tip(let t):
                     words(SymbolMark(symbol: t.symbol), t.title, t.short, Theme.soft, mono: false)
-                    Button(t.button) { store.show(); t.run() }.buttonStyle(MainButton())
+                    Button(t.button) { store.show(); t.run() }.buttonStyle(MainButton(strong: !quiet))
                 case .ask: EmptyView()
                 }
             }
-            .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 10).background(Theme.pane)
-            Hairline()
+            .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, quiet ? 7 : 10).background(quiet ? .clear : Theme.pane)
+            if !quiet { Hairline() }
         }
     }
     private func words(_ mark: some View, _ title: String, _ detail: String, _ tint: Color, mono: Bool) -> some View {

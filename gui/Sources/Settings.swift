@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var hotKey = HotKey.shared
     @ObservedObject private var alerts = AlertWatch.shared
+    @ObservedObject private var events = LogWatch.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var backend = "keychain"
     @State private var savedBackend = "keychain" // what the CLI last reported
@@ -52,6 +53,8 @@ struct SettingsView: View {
             Section("Alerts") {
                 Toggle("Tell me when something new uses a key", isOn: $alerts.on)
                 Text("Also when one is refused. It learns for three days first, and only sees what goes through Ocluso.").font(.caption).foregroundStyle(.secondary)
+                Toggle("Tell me when a project is created, approved or changed", isOn: $events.projects)
+                Toggle("Tell me when a key is added, replaced or deleted outside this app", isOn: $events.keyChanges)
             }
             Section("Downloads") {
                 Toggle("Watch Downloads for key files", isOn: $store.watchDownloads)

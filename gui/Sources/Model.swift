@@ -277,7 +277,7 @@ struct AuditEntry: Codable, Identifiable, Hashable {
     }
 }
 
-struct LogResponse: Codable { var entries: [AuditEntry] }
+struct LogResponse: Codable { var entries: [AuditEntry]; var path: String? }
 
 /// Mirrors `ocluso scan-rc --json --no-compare`: a token exported in a shell file.
 struct RCFinding: Codable, Identifiable, Hashable {
@@ -671,6 +671,7 @@ final class TokenStore: ObservableObject {
             await CLI.loadVersions()
             AskListener.shared.start()
             AlertWatch.shared.start()
+            LogWatch.shared.start()
             await refresh()
             await CLI.loadPath()
             await refreshSetup()
@@ -686,6 +687,7 @@ final class TokenStore: ObservableObject {
 
     func tick() async {
         await refresh()
+        await refreshTrusted()
         guard backgroundChecks else { return }
         let last = UserDefaults.standard.object(forKey: "lastBackgroundCheck") as? Date ?? .distantPast
         guard Date().timeIntervalSince(last) >= Double(checkIntervalHours) * 3600, Date().timeIntervalSince(lastAttempt) >= 600 else { return }
@@ -736,6 +738,8 @@ final class TokenStore: ObservableObject {
 
     /// Where activity is sent, if anywhere. The Activity page always says so.
     @Published private(set) var logTo: LogToResponse?
+    /// What `trust --list` says: the project files you approved. nil if this CLI can't tell.
+    @Published private(set) var trusted: [TrustRow]?
     private var reporting = false
     private var reportedAt = Date.distantPast
     /// Loads what newer CLIs can tell: where keys are used, what is connected,
@@ -750,6 +754,7 @@ final class TokenStore: ObservableObject {
         async let d: DoctorResponse? = Self.report(["doctor", "--json"], before: doctor)
         async let s: SourcesResponse? = Self.report(["sources", "--json"])
         async let l: LogToResponse? = Self.report(["log", "--to", "--json"], before: logTo)
+        async let tr: [TrustRow]? = Self.report(["trust", "--list", "--json"], before: trusted)
         async let h = CLI.run(["help"], timeout: 20)
         let help = await h
         let convert = help.timedOut ? canConvert : help.stdout.range(of: #"(?m)^ *(ocluso )?convert\b"#, options: .regularExpression) != nil
@@ -763,6 +768,8 @@ final class TokenStore: ObservableObject {
         await Logins.shared.refresh()
         let newLogTo = await l
         if newLogTo != logTo { logTo = newLogTo }
+        let newTrusted = await tr
+        if newTrusted != trusted { LogWatch.shared.compare(trusted, newTrusted); trusted = newTrusted }
         await CLI.loadVersions()
         // Look for plain keys in the folders used most recently.
         let here = knownFolders.filter { f in f.keys.contains { $0.place.exists != false } }.map(\.folder)
@@ -786,6 +793,13 @@ final class TokenStore: ObservableObject {
     /// Things worth knowing that only somebody else can change, like a company's settings. They are said where they belong, not listed as work.
     var notes: [DoctorResponse.Check] { (doctor?.checks ?? []).filter { $0.status != "ok" && Self.noteIDs.contains($0.id) } }
     private static let noteIDs: Set<String> = ["claude-hooks"]
+
+    /// The approved project files alone: cheap, so it runs every minute and a file edited in place is noticed.
+    func refreshTrusted() async {
+        guard trusted != nil, let new: [TrustRow] = await Self.report(["trust", "--list", "--json"], before: trusted), new != trusted else { return }
+        LogWatch.shared.compare(trusted, new)
+        trusted = new
+    }
 
     /// Reads the audit log, newest first. `nil` if it could not be read.
     func log(_ args: [String]) async -> [AuditEntry]? {
@@ -876,11 +890,16 @@ final class TokenStore: ObservableObject {
 
     /// Runs a CLI command and reloads. The caller reports the outcome, either
     /// in its own sheet or with `succeeded` / `failed`.
+    /// When this app changed something itself, so the log watcher doesn't tell you about your own clicks.
+    private(set) var ownWrites: [ClosedRange<Date>] = []
+    func isOwn(_ at: Date) -> Bool { writing > 0 || ownWrites.contains { $0.lowerBound.addingTimeInterval(-1) <= at && at <= $0.upperBound.addingTimeInterval(2) } }
+
     func perform(_ args: [String], stdin: String? = nil, cwd: String? = nil) async -> CLI.Result {
         running += 1
         let writes = !["check", "login"].contains(args.first ?? "") && !args.contains("--dry-run")
         if writes { writing += 1 }
-        defer { running -= 1; if writes { writing -= 1 } }
+        let began = Date()
+        defer { running -= 1; if writes { writing -= 1; ownWrites = (ownWrites + [began...Date()]).suffix(20) } }
         await CLI.loadPath()
         notice = nil
         let r = await CLI.run(args, stdin: stdin, cwd: cwd)
@@ -995,7 +1014,7 @@ enum Notifier {
     }
 
     /// The same `id` replaces an earlier notification. `token` is a name, never a value.
-    static func post(id: String, title: String, body: String, token: String? = nil, ask: String? = nil, file: String? = nil, alert: String? = nil) {
+    static func post(id: String, title: String, body: String, token: String? = nil, ask: String? = nil, file: String? = nil, alert: String? = nil, page: String? = nil) {
         guard available else { return }
         let c = UNMutableNotificationContent()
         c.title = title
@@ -1005,6 +1024,7 @@ enum Notifier {
             c.userInfo = ["token": token]
         }
         if let ask { c.userInfo = ["ask": ask] }
+        if let page { c.userInfo = ["page": page] }
         if let alert {
             c.categoryIdentifier = id.hasPrefix("alert-") ? "alert" : ""
             c.userInfo = ["alert": alert]

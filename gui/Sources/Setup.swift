@@ -426,8 +426,8 @@ struct Welcome: View {
             title(Text("\(Fmt.count(safe, "key")) out of plain text.").foregroundStyle(Theme.accent) + Text(stay > 0 ? " \(stay) stayed where \(stay == 1 ? "it was" : "they were")." : ""),
                   "Kept in \(Token.storeLabel(store.defaultStore)) now. Each goes only to what you chose.")
         } else {
-            title(Text("Any program on this Mac can read ") + Text(run.exposed == 1 ? "one of your keys" : "\(run.exposed) of your keys").foregroundStyle(Theme.blocked),
-                  "Ocluso can move them into \(Token.storeLabel(store.defaultStore)) and hand each one only to what needs it.")
+            title(Text("Found ") + Text(run.exposed == 1 ? "1 key" : "\(run.exposed) keys").foregroundStyle(Theme.blocked) + Text(" in plain text"),
+                  "Any program on this Mac can read \(run.exposed == 1 ? "it" : "them"). Move \(run.exposed == 1 ? "it" : "them") into \(Token.storeLabel(store.defaultStore)), and each goes only to what needs it.")
         }
         SetupRows(wide: wide)
         VStack(alignment: .leading, spacing: 14) {

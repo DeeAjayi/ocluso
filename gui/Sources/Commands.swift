@@ -26,12 +26,14 @@ struct AppCommands: Commands {
             Button("Find") { store.show(); nav.focusSearch += 1 }.keyboardShortcut("f").disabled(inSheet)
         }
         CommandGroup(before: .sidebar) {
-            Button("Home") { store.show(); nav.go(.keys) }.keyboardShortcut("1").disabled(inSheet)
+            Button("Needs You") { store.show(); nav.go(.keys) }.keyboardShortcut("1").disabled(inSheet)
             Button("Keys") { store.show(); nav.go(.vault) }.keyboardShortcut("2").disabled(inSheet)
             Button("Activity") { store.show(); nav.go(.activity) }.keyboardShortcut("3").disabled(inSheet)
-            Button("Agents") { store.show(); nav.go(.integrations) }.keyboardShortcut("4").disabled(inSheet)
-            Button("Clean Up") { store.show(); nav.go(.clean) }.keyboardShortcut("5").disabled(inSheet)
-            Button("Break-In") { store.show(); nav.go(.breakIn) }.keyboardShortcut("6").disabled(inSheet)
+            Button("Access") { store.show(); nav.go(.access) }.keyboardShortcut("4").disabled(inSheet)
+            Button("Projects") { store.show(); nav.go(.projects) }.keyboardShortcut("5").disabled(inSheet)
+            Button("Agents") { store.show(); nav.go(.integrations) }.keyboardShortcut("6").disabled(inSheet)
+            Button("Clean Up") { store.show(); nav.go(.clean) }.keyboardShortcut("7").disabled(inSheet)
+            Button("Break-In") { store.show(); nav.go(.breakIn) }.keyboardShortcut("8").disabled(inSheet)
             Divider()
             Button("Larger Text") { store.textSize = min(store.textSize + 1, Theme.textSizes.count - 1) }.keyboardShortcut("+").disabled(inSheet || store.textSize == Theme.textSizes.count - 1)
             Button("Smaller Text") { store.textSize = max(store.textSize - 1, 0) }.keyboardShortcut("-").disabled(inSheet || store.textSize == 0)

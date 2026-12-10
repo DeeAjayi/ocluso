@@ -25,6 +25,7 @@
   <script>document.documentElement.classList.add('js')</script>
   <script src="script.js?v=dev" defer></script>
   <script src="docs.js?v=dev" defer></script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -76,6 +77,8 @@
       <li><a href="#short-lived">Keys that end by themselves</a></li>
       <li><a href="#store">Store and manage tokens</a></li>
       <li><a href="#use">Run commands with tokens</a></li>
+      <li><a href="#version-managers">Version managers</a></li>
+      <li><a href="#no-shims">Without shims</a></li>
       <li><a href="#env">Variable names</a></li>
       <li><a href="#health">Health, checks and cron</a></li>
       <li><a href="#send">Copies in GitHub, Kubernetes…</a></li>
@@ -544,6 +547,22 @@ shim dir: /Users/you/.config/ocluso/shims
     <div class="note">
       <p>A token bound with <code>--for terraform</code> is injected wherever you run <code>terraform</code>, including inside a repository you have just cloned. Bind only tokens you would use anywhere, and leave the rest to the per-repository file, which needs your approval.</p>
     </div>
+    <h3 id="version-managers">Version managers: tfenv, asdf, mise, nvm</h3>
+    <p>The shim adds the key, then runs the next <code>terraform</code> on your PATH. A version manager behind it still picks the version for each folder.</p>
+    <ul>
+      <li><strong>tfenv, asdf, nvm, pyenv and other version managers with shims of their own work as they are.</strong> Ocluso's folder comes first, theirs next.</li>
+      <li><strong>A "system" version doesn't loop.</strong> asdf and mise then look past their own folder and find Ocluso's shim again; the shim sends the command on to the next one on PATH, not back to them.</li>
+      <li><strong><code>mise activate</code> puts the version's own folder first</strong>, and so can anything else that rearranges PATH at every prompt. The command then runs without its key; nothing breaks. <code>ocluso doctor</code> names the folder that comes first. Use mise's shims instead (<code>mise activate --shims</code>), which stay where your shell file puts them, or run it as <code>ocluso run -- terraform</code>.</li>
+      <li><code>which terraform</code> shows Ocluso's shim. <code>ocluso shims list</code> shows which commands have one.</li>
+    </ul>
+    <p>These cases are tested with stand-ins for tfenv, asdf and mise.</p>
+    <h3 id="no-shims">Without shims in your terminal</h3>
+    <p>If you'd rather nothing changed PATH in your terminal:</p>
+    <ul>
+      <li><code>ocluso setup --only claude,codex,cursor</code> connects your agents and leaves your shell files alone. Inside an agent's session, Ocluso still puts its shims first, so <code>gh</code> and <code>tofu</code> get their keys there. Its hooks stop commands that would read a key, in any case.</li>
+      <li>In your terminal, start what needs a key with <code>ocluso run -t NAME -- COMMAND</code>, or declare the keys once in the repository's <code>.ocluso.toml</code> and use <code>ocluso run -- COMMAND</code>.</li>
+      <li><code>ocluso shims rm COMMAND</code> removes one shim. <code>ocluso convert --no-shim</code> doesn't add one.</li>
+    </ul>
     <h3 id="masking">What masking covers</h3>
     <p>Masking applies to the command's standard output and error. It does not reach files the command writes (for example <code>TF_LOG_PATH</code> or a saved plan file), and a program that deliberately transforms the value (reverses it, splits it one character per line) defeats it. If a program prints part of a token, pauses for more than a tenth of a second and then prints the rest, up to six leading characters can appear; that is normally the public prefix such as <code>ghp_</code>.</p>
   </section>
@@ -804,7 +823,7 @@ ocluso: Printing, encoding or saving $GITHUB_TOKEN would expose a token value.</
   <section id="app" aria-labelledby="h-app">
     <h2 id="h-app">The Mac app</h2>
     <p>The app shows the same keys as the command line. It is optional, and <a href="#from-source">built on your Mac</a> for now.</p>
-    <img class="app-shot" src="app-activity.webp?v=dev" width="1840" height="1180" loading="lazy" alt="The app's Activity page: who used which key in the last 24 hours, as a chart and a list. Chips above the chart choose who and what; Claude Code ran 8 commands in ~/Projects/shop-api and 2 were blocked.">
+    <img class="app-shot" src="app-activity.webp?v=dev" width="1840" height="1180" loading="lazy" alt="The app's Activity page: each session on a timeline, with menus for who, project, session and key above it. A Claude Code session in shop-api is open: 8 commands, 2 of them blocked, one where the key showed up in the output and was hidden.">
     <ul>
       <li><strong>Home.</strong> A button for each thing that needs you, what every agent did in the last 24 hours, and your keys in a table.</li>
       <li><strong>Add a key.</strong> Paste it into the search field, in the window or in the menu bar. Ocluso sees what kind it is.</li>
@@ -1123,7 +1142,7 @@ ocluso run -- make deploy</code></pre>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
     <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
     <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li><li><a href="articles.html">Articles</a></li></ul></div>
     <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>

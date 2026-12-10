@@ -105,6 +105,10 @@ struct MainLayout: View {
             ActivityView()
         } else if !nav.q.isEmpty {
             SideList().padding(.horizontal, 18).frame(maxWidth: S(1120)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else if nav.page == .access {
+            AccessPage()
+        } else if nav.page == .projects {
+            ProjectsPage()
         } else if nav.page == .integrations {
             AgentsBoard()
         } else if nav.page == .clean {
@@ -114,7 +118,7 @@ struct MainLayout: View {
         } else if nav.page == .vault {
             KeysPage()
         } else {
-            HomePage()
+            NeedsPage()
         }
     }
 
@@ -185,9 +189,11 @@ struct Sidebar: View {
 
     private static func symbol(_ p: Nav.Page) -> String {
         switch p {
-        case .keys: return "house"
+        case .keys: return "tray"
         case .vault: return "key"
         case .activity: return "waveform.path.ecg"
+        case .access: return "square.grid.3x3"
+        case .projects: return "folder"
         case .integrations: return "cpu"
         case .clean: return "eye"
         case .breakIn: return "exclamationmark.triangle"
@@ -198,9 +204,10 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 9) { Mark(size: 20); Text("Ocluso").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Theme.ink) }
                 .padding(.horizontal, 8).padding(.bottom, 14).accessibilityHidden(true)
-            ForEach(Nav.Page.allCases.filter { $0 != .breakIn }, id: \.self) { item($0) }
+            ForEach([Nav.Page.keys, .vault, .activity, .access, .projects], id: \.self) { item($0) }
             Spacer(minLength: 8)
-            item(.breakIn).padding(.bottom, 6)
+            ForEach([Nav.Page.integrations, .clean, .breakIn], id: \.self) { item($0) }
+            Spacer().frame(height: 6)
             VStack(alignment: .leading, spacing: 2) {
                 Text(store.storesInUse).font(.ui(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
                 Text(store.tokens.isEmpty ? "No keys yet" : "Holds your \(Fmt.count(store.tokens.count, "key"))").font(.ui(size: 12)).foregroundStyle(Theme.soft)
@@ -243,9 +250,11 @@ struct Sidebar: View {
         case .keys: return (n(nav.needs.count), false, "What needs you (⌘1)")
         case .vault: return (n(store.tokens.count), false, "All your keys (⌘2)")
         case .activity: let b = store.newBlockedCount; return (n(b), b > 0, b > 0 ? "\(b) stopped since you last looked (⌘3)" : "Who used which key (⌘3)")
-        case .integrations: return (n(store.tools.filter { $0.id != "shell" && $0.status == "connected" }.count), false, "Your AI agents and what they did (⌘4)")
-        case .clean: let p = store.plainKeys; return (n(p.shell + p.env + p.mcp + p.files + Logins.shared.open.count), false, "Keys still in plain text (⌘5)")
-        case .breakIn: return ("", false, "Think someone got in? Revoke your keys (⌘6)")
+        case .access: return ("", false, "Which agent may use which key (⌘4)")
+        case .projects: let c = store.projects.filter { $0.state != "trusted" }.count; return (n(c), false, c > 0 ? "\(c) folders want keys and wait for your approval (⌘5)" : "Folders that ask for keys (⌘5)")
+        case .integrations: return (n(store.tools.filter { $0.id != "shell" && $0.status == "connected" }.count), false, "Connect your AI agents (⌘6)")
+        case .clean: let p = store.plainKeys; return (n(p.shell + p.env + p.mcp + p.files + Logins.shared.open.count), false, "Keys still in plain text (⌘7)")
+        case .breakIn: return ("", false, "Think someone got in? Revoke your keys (⌘8)")
         }
     }
 }
@@ -289,7 +298,7 @@ struct CommandBar: View {
 
     private var prompt: String {
         switch nav.page {
-        case .keys, .vault, .clean, .breakIn: return "Find, or paste a key to add it"
+        case .keys, .vault, .clean, .breakIn, .access, .projects: return "Find, or paste a key to add it"
         case .activity: return "Find in activity"
         case .integrations: return "Find an agent or MCP server"
         }

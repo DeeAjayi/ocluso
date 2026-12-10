@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="styles.css?v=dev">
   <script>document.documentElement.classList.add('js')</script>
   <script src="script.js?v=dev" defer></script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body class="home">
 <a class="skip" href="#main">Skip to content</a>
@@ -53,8 +54,8 @@
   </div>
   <div class="stage">
     <svg class="sun" viewBox="3 3 26 26" aria-hidden="true"><defs><linearGradient id="g1" x1="0" y1="3" x2="0" y2="29" gradientUnits="userSpaceOnUse"><stop stop-color="#fff3c4"/><stop offset=".45" stop-color="#ffc25e"/><stop offset="1" stop-color="#ff6f6f"/></linearGradient></defs><g fill="url(#g1)"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3z"/><path d="M3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16z"/><path d="M6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z"/></g></svg>
-    <img class="shot win a" src="app-main.webp?v=dev" width="1840" height="1180" alt="The Ocluso app, Home page. Four things need you: make used GITHUB_TOKEN for the first time, STRIPE_KEY runs out on Saturday, 6 keys are in plain text, and 3 agents aren't connected, each with a button. Below, what Claude Code, Codex and you did in the last 24 hours, and a table of keys.">
-    <img class="shot menu b" src="app-menu.webp?v=dev" width="766" height="1004" alt="Ocluso in the menu bar: make used GITHUB_TOKEN for the first time, with a Review button, above what Claude Code did today and five keys">
+    <img class="shot win a" src="app-main.webp?v=dev" width="1840" height="1180" alt="The Ocluso app, Needs you page. Four things need you: make used GITHUB_TOKEN for the first time, STRIPE_KEY runs out on Sunday, 6 keys are in plain text, and 3 agents aren't connected, each with a button. The sidebar also has Keys, Activity, Access and Projects.">
+    <img class="shot menu b" src="app-menu.webp?v=dev" width="766" height="1202" alt="Ocluso in the menu bar: Claude Code working in shop-api now, then what needs you, starting with make using GITHUB_TOKEN for the first time and a Review button, then four keys">
   </div>
 </section>
 
@@ -171,7 +172,7 @@ OPENAI_API_KEY   <span class="bad">SEEN by Claude Code in 1 conversation,
 </section>
 
 <section id="features"><div class="wrap scenes">
-  <div class="scene s1"><h2>Which ones still work?</h2><p>Ocluso asks 45 providers, so you don't find out from a failed deploy.</p><img class="shot menu" src="app-menu-light.webp?v=dev" width="766" height="926" loading="lazy" alt="Menu bar list of keys: one runs out in 3 days, with a Replace button, and four others with the days they have left"></div>
+  <div class="scene s1"><h2>Which ones still work?</h2><p>Ocluso asks 45 providers, so you don't find out from a failed deploy.</p><img class="shot menu" src="app-menu-light.webp?v=dev" width="766" height="1202" loading="lazy" alt="The menu bar in light mode: STRIPE_KEY runs out in 3 days, with a Replace button, and the other keys with the days they have left"></div>
   <div class="scene s2" id="agents"><h2>What did my AI agent do with it?</h2><p>Agents can use your keys through the commands they run. Every use is logged, and asking for the key itself is blocked. <a href="docs.html#security">How it works</a></p><img class="shot win" src="app-agents.webp?v=dev" width="1840" height="1180" loading="lazy" alt="The Agents page: Claude Code ran 12 commands with keys in two sessions and was stopped twice when it tried to copy a key"></div>
   <div class="scene s3"><h2>What runs out next?</h2><p>Real expiry dates where there are any, reminders where there aren't. Replacing a key takes four guided steps.</p><img class="shot sheet" src="app-replace.webp?v=dev" width="1188" height="830" loading="lazy" alt="Replacing a key in four steps: make a new one at Stripe, paste it, Ocluso checks it, revoke the old one"></div>
   <div class="scene s4"><h2>Has an agent already seen it?</h2><p>Ocluso searches the conversations agents save on your machine.</p><pre><span class="dim">$</span> ocluso seen
@@ -258,7 +259,7 @@ OPENAI_API_KEY  <span class="bad">SEEN by Claude Code</span>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="#main"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><a class="brand" href="#main"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
     <div><h3>Product</h3><ul><li><a href="#features">Features</a></li><li><a href="#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
     <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li><li><a href="articles.html">Articles</a></li></ul></div>
     <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>

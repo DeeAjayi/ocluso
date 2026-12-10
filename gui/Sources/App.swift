@@ -41,6 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         if let ask = info["ask"] as? String { return await MainActor.run { TokenStore.shared.show(.ask(ask)) } }
+        if let page = info["page"] as? String {
+            return await MainActor.run { TokenStore.shared.show(); Nav.shared.go(page == "projects" ? .projects : .vault) }
+        }
         if let alert = info["alert"] as? String {
             let action = response.actionIdentifier
             await AlertWatch.shared.refresh() // the click may have started the app

@@ -4,6 +4,15 @@ A static, dependency-free marketing page: `index.html`, `styles.css`, a small `s
 (copy buttons and the walkthrough), `favicon.svg`, `og.png` / `og.svg` (social card),
 `404.html` and `robots.txt`. No build step, no npm, no CDN; it works offline.
 
+## Visit counts
+
+Every page loads GoatCounter (cookieless, no personal data) and counts to
+`https://ocluso.goatcounter.com`; the numbers are on that dashboard. GoatCounter skips
+`localhost`, so local previews aren't counted. To use another GoatCounter site code, change
+`ocluso.goatcounter.com` in every `*.html`. To stop counting, delete the
+`data-goatcounter` script tag from each page and put back the footer line "This site has
+no trackers."
+
 ```
 site/
 ├── index.html      # the page (placeholders documented in its top comment)
