@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>kubectl, Helm and kubeconfig with ocluso · Ocluso</title>
+  <meta name="description" content="Take the tokens and private keys out of ~/.kube/config, keep AI agents out of production clusters, and apply Secrets and Helm values without writing the password to disk.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-kubernetes.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="kubectl, Helm and kubeconfig with ocluso">
+  <meta property="og:description" content="Take the tokens and private keys out of ~/.kube/config, keep AI agents out of production clusters, and apply Secrets and Helm values without writing the password to disk.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-kubernetes.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "kubectl, Helm and kubeconfig with ocluso", "description": "Take the tokens and private keys out of ~/.kube/config, keep AI agents out of production clusters, and apply Secrets and Helm values without writing the password to disk.", "url": "https://ocluso.example.com/guide-kubernetes.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-kubernetes.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html" aria-current="page">Docs</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">kubectl, Helm and kubeconfig with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 6 min read</p>
+<p class="doc-lede">A kubeconfig often holds a bearer token or a client private key in plain text, readable by every program you run. Ocluso moves the login into your keychain, gives it only to Kubernetes clients talking to the right cluster, and can keep AI agents away from a context.</p>
+<figure class="diagram"><img src="diagram-kubernetes.svg?v=dev" alt="kubectl reads the context in ~/.kube/config, whose login is now an exec entry that runs ocluso. Ocluso checks that a Kubernetes client is about to talk to the right cluster, refuses agents in a protected context, and otherwise reads the login from the keychain for kubectl to sign in with." width="460" height="658" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td><code>kubectl</code>, <code>helm</code>, <code>k9s</code>, any client that supports kubeconfig <code>exec</code> logins; EKS, GKE and AKS through their own login commands</td></tr><tr><th scope="row">What ocluso keeps</th><td>tokens and client keys from your kubeconfig, or the AWS profile behind EKS</td></tr><tr><th scope="row">What a client gets</th><td>the login, through kubeconfig's own <code>exec</code> mechanism, only for the cluster it belongs to</td></tr><tr><th scope="row">Set up in</th><td>2 minutes</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<p>A kubeconfig from your cloud console or a cluster installer usually holds an admin login in plain text.</p>
+<ul><li><strong>The file is a master key.</strong> <code>~/.kube/config</code> often holds a client certificate and key, or a bearer token, with cluster-admin rights. Any program running as you can copy it, and with it read every Secret in the cluster.</li><li><strong>Client certificates can't be revoked.</strong> Kubernetes has no way to cancel one client certificate before it expires, often a year away. A leaked admin certificate means replacing the cluster's certificate authority.</li><li><strong>The current context is a trap.</strong> Every command goes to the context you selected last. A <code>kubectl delete</code> meant for staging, or run by an AI agent, lands in production if that is where you left it.</li><li><strong>Agents get your rights.</strong> An agent that runs <code>kubectl</code> has exactly your login: admin, if that is what the file holds.</li><li><strong>A Secret manifest isn't secret.</strong> Its values are base64, which is encoding, not encryption, and <code>kubectl apply</code> copies them into an annotation.</li></ul>
+<h2 id="see-what-is-in-plain-text">See what is in plain text</h2>
+<figure class="code"><pre><code>ocluso kube</code></pre></figure>
+<p>It lists every context in <code>~/.kube/config</code> and the files in <code>KUBECONFIG</code>, and says which logins are a plain token or key, which already use a command (EKS, GKE, AKS), and which it would leave alone.</p>
+<h2 id="move-the-logins">Move the logins</h2>
+<figure class="code"><pre><code>ocluso kube move --dry-run
+ocluso kube move                  # or: --context staging for just one</code></pre></figure>
+<p><strong>What ocluso does.</strong> Only the login changes; the rest of the file stays byte for byte. In place of the token or key comes an <code>exec</code> entry, a command kubectl runs to sign in. That command is ocluso, which hands the login over only to a Kubernetes client that is about to talk to the cluster the login belongs to, checked by the cluster's address and certificate. After moving, kubectl signs in once to make sure it works; if it can't, your file is put back (<code>--no-check</code> skips that).</p>
+<p>Every day nothing changes:</p>
+<figure class="code"><pre><code>kubectl get pods
+helm upgrade shop ./chart
+k9s</code></pre></figure>
+<p><strong>When a cluster changes.</strong> If a cluster gets a new address or certificate, ocluso stops answering for it until you confirm with <code>ocluso kube approve</code>. A client ocluso doesn't recognise, such as Lens or a Terraform provider, needs <code>ocluso kube allow /path/of/program</code> once.</p>
+<p><strong>Left alone, with the reason:</strong> user name and password logins (kubectl can't get those from a command), kubeconfigs inside a git repository, unusual layouts, and logins that already use a command.</p>
+<p><strong>Undo:</strong> <code>ocluso kube restore NAME</code> writes one login back. It asks first, in a terminal.</p>
+<h2 id="keep-ai-agents-out-of-production">Keep AI agents out of production</h2>
+<figure class="code"><pre><code>ocluso kube protect production</code></pre></figure>
+<p>From then on, an AI agent that runs <code>kubectl</code> or <code>helm</code> as agents usually do can't use the <code>production</code> context through ocluso; it is told to ask you. <code>ocluso kube move --no-agents</code> does the same for every login you move.</p>
+<p>This stops well-behaved agents, not determined ones: an agent that calls kubectl by its full path with another login, such as an EKS one, isn't stopped. The real answer is a separate login for agents with read-only rights.</p>
+<h2 id="eks">EKS</h2>
+<p>An EKS kubeconfig runs <code>aws eks get-token</code>, which needs AWS credentials. Link kubectl and helm to your AWS profile key:</p>
+<figure class="code"><pre><code>ocluso add aws-dev --aws-profile dev --for aws,kubectl,helm
+kubectl get pods</code></pre></figure>
+<p>Each command gets temporary AWS credentials. See <a href="guide-aws.html">AWS</a>.</p>
+<h2 id="secrets-without-a-password-on-disk">Secrets without a password on disk</h2>
+<p>Put a reference in the manifest, using <code>stringData:</code>:</p>
+<figure class="code"><pre><code># secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: shop-db
+stringData:
+  password: ocluso://DB_PASSWORD</code></pre></figure>
+<figure class="code"><pre><code>ocluso trust secret.yaml                                    # once
+ocluso run --file secret.yaml -- kubectl apply -f {}</code></pre></figure>
+<p>kubectl reads the real file from a pipe; nothing is written to disk. The same works for Helm values:</p>
+<figure class="code"><pre><code>ocluso run --file values.yaml -- helm upgrade shop ./chart -f {}</code></pre></figure>
+<p>Note that <code>kubectl apply</code> keeps a copy of what it applied in the object's annotations, and Helm keeps the values in the cluster, so anyone who can read Secrets there can read the key.</p>
+<h2 id="or-send-the-key-into-a-secret-and-keep-it-in-step">Or: send the key into a Secret and keep it in step</h2>
+<figure class="code"><pre><code>ocluso send DB_PASSWORD k8s:staging/shop/shop-db            # context/namespace/secret
+ocluso send DB_PASSWORD k8s:staging/shop/shop-db --as password</code></pre></figure>
+<p>kubectl sends the key with your own login, through a pipe, and nothing of it stays in an annotation. A missing Secret is created, and other values in it stay. When you <code>ocluso rotate DB_PASSWORD</code>, the Secret is updated too. Pods that read it as a variable see the new value after a restart.</p>
+<ul><li>The copy is tied to the cluster's address. If the context later points at another cluster, the key isn't sent.</li><li>Secrets managed by Argo CD, Flux, Helm, External Secrets or Sealed Secrets are left alone. Change those where they are managed.</li><li>You need the rights to get, create and patch Secrets in that namespace.</li></ul>
+<h2 id="private-helm-charts">Private Helm charts</h2>
+<figure class="code"><pre><code>ocluso add REGISTRY_TOKEN
+ocluso run -t REGISTRY_TOKEN -- sh -c 'printf %s "$REGISTRY_TOKEN" | helm registry login ghcr.io -u me --password-stdin'</code></pre></figure>
+<p>The single quotes keep your own shell from filling in the value; Helm then remembers the login itself.</p>
+<h2 id="inside-the-cluster">Inside the cluster</h2>
+<p>Ocluso is for developers' machines. For workloads, keep the key in Vault or your cloud's secret manager and let the cluster read it with <a href="https://external-secrets.io">External Secrets Operator</a>. Developers can read the same secret with <code>ocluso add NAME --from 'vault://…'</code> (<a href="guide-secret-managers.html">secret managers</a>).</p>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso kube                     # everything moved shows as kept in ocluso
+kubectl auth whoami
+ocluso log --since 1h           # each sign-in, with the client and context</code></pre></figure>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row"><code>kube move</code> lets AI agents use the moved logins</th><td>an agent can run any kubectl command with your rights, in any context</td><td><code>ocluso kube protect CONTEXT</code>, or <code>kube move --no-agents</code></td></tr><tr><th scope="row">ocluso hands a login to any Kubernetes client that talks to its cluster</th><td>kubectl, helm and k9s may do whatever the login allows</td><td>a separate, read-only login for everyday and agent use</td></tr><tr><th scope="row">Logins that already use a command (EKS, GKE, AKS) are left alone</th><td>those clients still sign in without ocluso, and <code>kube protect</code> doesn't stop an agent that calls them directly</td><td>link kubectl to an AWS profile key (EKS); a limited login for agents</td></tr><tr><th scope="row"><code>ocluso run --file secret.yaml -- kubectl apply -f {}</code> puts the real value in the cluster</th><td>the object keeps a copy in its annotations</td><td><code>ocluso send NAME k8s:…</code>, which leaves none</td></tr></tbody></table></div>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>The login is for Kubernetes clients only. <code>ocluso run -t</code>, <code>.env</code> files and config files can't use it.</li><li>Anyone who can read Secrets or start pods in a namespace can read the keys there.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

@@ -149,3 +149,7 @@
 
 /* a picture of the app, with the window's own round corners */
 .app-shot { display: block; width: 100%; max-width: 780px; height: auto; margin: 22px 0 26px; border-radius: 1.29% / 2.01%; box-shadow: 0 0 0 1px rgb(28 20 51 / 0.14), 0 24px 60px -24px rgb(40 8 60 / 0.5); }
+
+/* integration guides: a flow diagram, one column so it reads on a phone */
+.doc figure.diagram { margin: 28px 0; padding: 24px 16px; background: var(--tint); border-radius: 16px; text-align: center; }
+.doc figure.diagram img { display: block; margin: 0 auto; max-width: 100%; height: auto; }

@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Draws the flow diagrams of the integration guides as site/diagram-*.svg.
+
+    python3 site/diagrams.py && python3 site/guides.py
+
+Each diagram is a column of steps, top to bottom, with what passes between
+them written beside the arrow. One column stays readable on a phone. Not
+uploaded (deploy.sh leaves out *.py).
+"""
+import html
+import pathlib
+
+SITE = pathlib.Path(__file__).resolve().parent
+W = 460            # width of the drawing
+X0, X1 = 16, 444   # left and right edge of a step
+ARROW_X = 52       # arrows run down here, their labels to the right
+BOX_H, SUB_H = 46, 64
+GAP = 50           # room for an arrow and its label
+
+SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+MONO = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+
+# fill, stroke, small label in the corner
+KINDS = {
+    "you":     ("#ffffff", "#1c1433", ""),
+    "tool":    ("#ffffff", "#1c1433", ""),
+    "ocluso":  ("#e7f4ef", "#0b7a57", "ocluso"),
+    "store":   ("#fff6e3", "#a86f00", "local"),
+    "remote":  ("#f2f1f5", "#5e5671", "online"),
+    "file":    ("#ffffff", "#5e5671", "file"),
+    "blocked": ("#fdeeea", "#c2381b", "refused"),
+    "kept":    ("#e7f4ef", "#0b7a57", ""),
+}
+
+
+def esc(s):
+    return html.escape(s, quote=True)
+
+
+def text(x, y, s, size=15, weight=400, color="#1c1433", anchor="start", mono=False):
+    fam = MONO if mono else SANS
+    return (f'<text x="{x}" y="{y}" font-family="{fam}" font-size="{size}" font-weight="{weight}" '
+            f'fill="{color}" text-anchor="{anchor}">{esc(s)}</text>')
+
+
+def title_text(x, y, s, anchor="start", size=15):
+    """A title in backticks is a command: monospace."""
+    if s.startswith("`") and s.endswith("`") and s.count("`") == 2:
+        return text(x, y, s[1:-1], size=size - 1, weight=600, anchor=anchor, mono=True)
+    return text(x, y, s.replace("`", ""), size=size, weight=650, anchor=anchor)
+
+
+def box(x, y, w, h, kind):
+    fill, stroke, tag = KINDS[kind]
+    dash = ' stroke-dasharray="5 4"' if kind in ("blocked", "file", "kept") else ""
+    out = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{fill}" stroke="{stroke}" stroke-width="1.5"{dash}/>']
+    if tag and w > 200:
+        out.append(text(x + w - 12, y + 18, tag, size=11, weight=600, color=stroke, anchor="end"))
+    return out
+
+
+def arrow(x1, y1, x2, y2, color="#1c1433", dashed=False):
+    dash = ' stroke-dasharray="4 4"' if dashed else ""
+    return (f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2 - 2}" stroke="{color}" stroke-width="1.6"{dash} '
+            f'marker-end="url(#{MARKERS[color]})"/>')
+
+
+def width(s, size, bold=False, mono=False):
+    """A generous guess of how wide a line of text is drawn."""
+    return len(s) * size * (0.61 if mono else 0.6 if bold else 0.54)
+
+
+def fits(s, room, size, bold=False):
+    mono = s.startswith("`") and s.endswith("`") and s.count("`") == 2
+    if width(s.strip("`"), size, bold, mono) > room:
+        TOO_LONG.append(f"{width(s.strip('`'), size, bold, mono) - room:+.0f}px  {s}")
+
+
+TOO_LONG = []
+MARKERS = {"#1c1433": "a", "#c2381b": "r", "#0b7a57": "g"}   # arrowheads, by line colour
+SIDE_X, SIDE_ARROW = 120, 140   # a refused branch: its box and its arrow
+
+
+def draw(name, steps):
+    """steps: dicts with title, sub, kind, and via: the label of the arrow into it.
+    row: [(title, kind), ...] draws several boxes side by side. side: True hangs
+    the step off to the right of the main line: something refused on the way."""
+    out = []
+    y = 12          # where the next thing is drawn
+    prev = None     # bottom of the last step on the main line
+    for s in steps:
+        kind = s.get("kind", "tool")
+        via = s.get("via", "")
+        if s.get("side"):
+            c = KINDS[kind][1]
+            out.append(arrow(SIDE_ARROW, y, SIDE_ARROW, y + GAP, color=c, dashed=True))
+            fits(via, X1 - SIDE_ARROW - 14, 12.5)
+            out.append(text(SIDE_ARROW + 14, y + GAP / 2 + 5, via, size=12.5, color=c))
+            y += GAP
+            x, w = SIDE_X, X1 - SIDE_X
+        elif "row" in s:
+            # One line down, then across, then an arrow into each box.
+            bus = y + GAP - 14
+            x, w = X0, X1 - X0
+            n, gap = len(s["row"]), 10
+            bw = (w - gap * (n - 1)) / n
+            centres = [x + i * (bw + gap) + bw / 2 for i in range(n)]
+            out.append(f'<path d="M{ARROW_X} {prev}V{bus}M{ARROW_X} {bus}H{centres[-1]}" fill="none" stroke="#1c1433" stroke-width="1.6"/>')
+            if centres[0] < ARROW_X:
+                out.append(f'<path d="M{ARROW_X} {bus}H{centres[0]}" fill="none" stroke="#1c1433" stroke-width="1.6"/>')
+            out += [arrow(cx, bus, cx, y + GAP) for cx in centres]
+            if via:
+                fits(via, X1 - ARROW_X - 14, 12.5)
+                out.append(text(ARROW_X + 14, y + 22, via, size=12.5, color="#5e5671"))
+            y += GAP
+        else:
+            if prev is not None:
+                out.append(arrow(ARROW_X, prev, ARROW_X, y + GAP))
+                if via:
+                    fits(via, X1 - ARROW_X - 14, 12.5)
+                    out.append(text(ARROW_X + 14, y + GAP / 2 + 5, via, size=12.5, color="#5e5671"))
+                y += GAP
+            x, w = X0, X1 - X0
+        if "row" in s:
+            for i, (t, k) in enumerate(s["row"]):
+                bx = x + i * (bw + gap)
+                fits(t, bw - 16, 14, bold=True)
+                out += box(bx, y, bw, BOX_H, k)
+                out.append(title_text(bx + bw / 2, y + 28, t, anchor="middle", size=14))
+            y += BOX_H
+            prev = y
+            continue
+        h = SUB_H if s.get("sub") else BOX_H
+        tag = KINDS[kind][2]
+        fits(s["title"], w - 28 - (width(tag, 11, True) + 12 if tag else 0), 15, bold=True)
+        out += box(x, y, w, h, kind)
+        out.append(title_text(x + 14, y + 27, s["title"]))
+        if s.get("sub"):
+            fits(s["sub"], w - 28, 13)
+            out.append(text(x + 14, y + 49, s["sub"], size=13, color="#5e5671"))
+        y += h
+        if not s.get("side"):
+            prev = y
+    height = y + 12
+    markers = "".join(f'<marker id="{m}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
+                      f'orient="auto"><path d="M0 0L10 5L0 10z" fill="{c}"/></marker>' for c, m in MARKERS.items())
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {height:.0f}" width="{W}" height="{height:.0f}">\n'
+           f'<defs>{markers}</defs>\n' + "\n".join(out) + "\n</svg>\n")
+    (SITE / f"diagram-{name}.svg").write_text(svg)
+
+
+DIAGRAMS = {
+    "overview": [
+        dict(title="Your keychain, 1Password or Vault", sub="where the key lives; ocluso reads it at the last moment", kind="store"),
+        dict(title="ocluso", sub="checks who asks, for which command, in which folder", kind="ocluso", via="read when a command starts"),
+        dict(row=[("shim", "ocluso"), ("run", "ocluso"), ("helper", "ocluso"), ("reference", "ocluso")], via="hands it over in one of four ways"),
+        dict(title="The one command that needs it", sub="tofu, aws, kubectl, npm run dev, ssh…", kind="tool", via="in its environment, or as its login"),
+        dict(title="Your screen or the agent's chat", sub="shows [REDACTED:NAME] where the key would be", kind="you", via="output, with the key hidden"),
+    ],
+    "aws": [
+        dict(title="`aws s3 ls`, boto3, tofu…", sub="any AWS CLI or SDK", kind="tool"),
+        dict(title="~/.aws/credentials", sub="credential_process = ocluso aws-login default", kind="file", via="needs credentials"),
+        dict(title="ocluso aws-login", sub="answers AWS tools only, and logs the use", kind="ocluso", via="runs"),
+        dict(title="Keychain", sub="the long-lived access key, never handed out", kind="store", via="reads the stored key"),
+        dict(title="AWS STS", sub="makes a key that ends within an hour", kind="remote", via="asks for a temporary key"),
+        dict(title="The AWS tool", sub="gets only the one-hour key", kind="tool", via="temporary key, back up the chain"),
+    ],
+    "terraform": [
+        dict(title="`tofu plan`", sub="typed by you or an AI agent", kind="you"),
+        dict(title="ocluso's shim for tofu", sub="first on PATH: ~/.config/ocluso/shims/tofu", kind="ocluso", via="resolves to"),
+        dict(title="Keychain", sub="GITHUB_TOKEN, CLOUDFLARE_API_TOKEN", kind="store", via="reads the linked keys"),
+        dict(title="The real tofu and its providers", sub="the key only in this process's environment", kind="tool", via="GITHUB_TOKEN=… for this run only"),
+        dict(title="Never in .tfvars, plan or state", sub="the provider reads it, not Terraform", kind="kept", via="provider variable, not TF_VAR_", side=True),
+        dict(title="Your terminal", sub="Authorization: token [REDACTED:GITHUB_TOKEN]", kind="you", via="output through ocluso's filter"),
+    ],
+    "github": [
+        dict(title="`ocluso rotate OPENAI_API_KEY --check`", sub="you paste the new key once", kind="you"),
+        dict(title="ocluso", sub="checks the new key with the provider, then stores it", kind="ocluso", via="hidden prompt"),
+        dict(row=[("Actions secret", "remote"), ("Dependabot", "remote"), ("Environment", "remote")], via="gh encrypts and replaces every copy it sent"),
+        dict(title="Changed there by someone?", sub="left alone, and ocluso tells you", kind="blocked", via="before replacing a copy", side=True),
+    ],
+    "gitlab": [
+        dict(title="`ocluso rotate GITLAB_TOKEN --auto`", sub="you paste nothing", kind="you"),
+        dict(title="GitLab", sub="POST /personal_access_tokens/self/rotate", kind="remote", via="asks with the current token"),
+        dict(title="ocluso", sub="the old token stops working at once", kind="ocluso", via="new token, same scopes"),
+        dict(title="Keychain", sub="the new token, never shown", kind="store", via="stores it at once"),
+        dict(title="CI/CD variables you sent", sub="masked, protected branches, replaced too", kind="remote", via="ocluso send copies follow"),
+    ],
+    "kubernetes": [
+        dict(title="`kubectl get pods`", sub="also helm, k9s", kind="you"),
+        dict(title="~/.kube/config", sub="the login is now an exec entry, not a token", kind="file", via="reads the context"),
+        dict(title="ocluso", sub="a Kubernetes client, about to talk to this cluster?", kind="ocluso", via="runs the exec command"),
+        dict(title="An agent in \"production\"", sub="ocluso kube protect production", kind="blocked", via="agent in a protected context", side=True),
+        dict(title="Keychain", sub="the token or client key", kind="store", via="yes: reads that cluster's login"),
+        dict(title="The cluster's API server", sub="same address and certificate as when you moved it", kind="remote", via="kubectl signs in with it"),
+    ],
+    "docker": [
+        dict(title="`docker pull ghcr.io/acme/app`", sub="also podman, skopeo, crane, helm", kind="you"),
+        dict(title="~/.docker/config.json", sub="credHelpers: ghcr.io → ocluso", kind="file", via="which helper for ghcr.io?"),
+        dict(title="ocluso's credential helper", sub="answers for that one registry", kind="ocluso", via="asks for ghcr.io"),
+        dict(title="Keychain", sub="ghcr.io's login only; never another registry's", kind="store", via="reads"),
+        dict(title="ghcr.io", sub="the pull or push goes ahead", kind="remote", via="docker signs in"),
+    ],
+    "node": [
+        dict(title=".env", sub="STRIPE_KEY=ocluso://SHOP_STRIPE_KEY", kind="file"),
+        dict(title="`npm run dev`", sub="the shim that convert linked", kind="you", via="you start the app as usual"),
+        dict(title="ocluso", sub="fills in references; PORT and the rest stay", kind="ocluso", via="reads .env and .env.local"),
+        dict(title="`npm install`", sub="install scripts get no app keys", kind="blocked", via="installs", side=True),
+        dict(title="Your app", sub="process.env.STRIPE_KEY is the real key", kind="tool", via="real values in its environment"),
+    ],
+    "python-ai": [
+        dict(title="Your Python app", sub="OPENAI_API_KEY = a random stand-in", kind="tool"),
+        dict(title="ocluso on 127.0.0.1", sub="OPENAI_BASE_URL points here", kind="ocluso", via="the SDK sends its request as usual"),
+        dict(title="Other keys in the request?", sub="replaced by [REDACTED:NAME], or refused", kind="blocked", via="searched first", side=True),
+        dict(title="Keychain", sub="the real key, which the app never sees", kind="store", via="swaps the stand-in for the real key"),
+        dict(title="api.openai.com", sub="and nowhere else", kind="remote", via="HTTPS, streaming works"),
+    ],
+    "ai-agents": [
+        dict(title="AI agent", sub="Claude Code, Codex, Cursor, Gemini CLI…", kind="you"),
+        dict(title="ocluso's guard hook", sub="checks each shell command before it runs", kind="ocluso", via="wants to run a command"),
+        dict(title="echo $TOKEN, op read…", sub="refused, with the command to use instead", kind="blocked", via="reads a key", side=True),
+        dict(title="`tofu plan` through the shim", sub="the key goes to tofu, not to the agent", kind="tool", via="uses a key: allowed"),
+        dict(title="The agent's conversation", sub="only masked output: [REDACTED:GITHUB_TOKEN]", kind="you", via="output, key hidden"),
+    ],
+    "1password": [
+        dict(title="`npm run dev`", sub=".env: STRIPE_KEY=\"op://Engineering/Stripe/key\"", kind="you"),
+        dict(title="ocluso", sub="was this address approved with ocluso trust?", kind="ocluso", via="needs STRIPE_KEY"),
+        dict(title="1Password app", sub="Touch ID, by your 1Password settings", kind="store", via="op read, with your own sign-in"),
+        dict(title="The app", sub="gets the key; nothing is cached or copied", kind="tool", via="the value, for this run only"),
+    ],
+    "secret-managers": [
+        dict(title="`ocluso run -- npm run dev`", sub="STRIPE_KEY is vault://secret/shop#stripe", kind="you"),
+        dict(title="ocluso", sub="keeps only the address", kind="ocluso", via="needs STRIPE_KEY"),
+        dict(title="vault, aws, gcloud, az, doppler…", sub="the manager's own CLI, with your own sign-in", kind="tool", via="runs, in your home folder"),
+        dict(title="Vault, AWS, Google, Azure…", sub="its policies and audit log apply", kind="remote", via="reads the secret"),
+        dict(title="Your command", sub="the current value; rotated there, new here", kind="tool", via="the value, for this run only"),
+    ],
+    "deploy-platforms": [
+        dict(title="`ocluso rotate STRIPE_SECRET_KEY`", sub="once, on your computer", kind="you"),
+        dict(title="ocluso", sub="knows every place it sent this key", kind="ocluso", via="new value"),
+        dict(row=[("Vercel", "remote"), ("Cloudflare", "remote"), ("Fly.io", "remote")], via="each platform's API, over HTTPS"),
+        dict(title="Copies you noted --by-hand", sub="a reminder to replace them yourself", kind="blocked", via="can't reach", side=True),
+    ],
+    "ssh-keys": [
+        dict(title="`git push`, `ssh me@server`", sub="as always", kind="you"),
+        dict(title="~/.ssh/config", sub="a few lines added by ocluso keep", kind="file", via="which agent signs?"),
+        dict(title="ocluso", sub="Touch ID first, if you asked for it", kind="ocluso", via="please sign this"),
+        dict(title="Keychain", sub="the private key, encrypted; never handed out", kind="store", via="signs inside ocluso"),
+        dict(title="The server", sub="sees a valid signature, as with any SSH agent", kind="remote", via="only the signature"),
+    ],
+}
+
+if __name__ == "__main__":
+    for name, steps in DIAGRAMS.items():
+        draw(name, steps)
+    if TOO_LONG:
+        raise SystemExit("too long for its box:\n" + "\n".join(TOO_LONG))

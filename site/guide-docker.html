@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docker, Compose and container registries with ocluso · Ocluso</title>
+  <meta name="description" content="Take registry logins out of ~/.docker/config.json, give Compose services their keys without a plain .env, and keep keys out of docker build.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-docker.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Docker, Compose and container registries with ocluso">
+  <meta property="og:description" content="Take registry logins out of ~/.docker/config.json, give Compose services their keys without a plain .env, and keep keys out of docker build.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-docker.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Docker, Compose and container registries with ocluso", "description": "Take registry logins out of ~/.docker/config.json, give Compose services their keys without a plain .env, and keep keys out of docker build.", "url": "https://ocluso.example.com/guide-docker.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-docker.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html" aria-current="page">Docs</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Docker, Compose and container registries with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 5 min read</p>
+<p class="doc-lede">Docker keeps registry logins in <code>~/.docker/config.json</code> as base64, which is plain text with extra steps. Compose projects keep app keys in <code>.env</code>. Ocluso handles both, and keeps keys away from image builds.</p>
+<figure class="diagram"><img src="diagram-docker.svg?v=dev" alt="docker pull asks the credential helper named for ghcr.io in ~/.docker/config.json. That helper is ocluso, which reads only ghcr.io&#x27;s login from the keychain, and docker signs in." width="460" height="544" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td><code>docker</code>, <code>docker compose</code>, <code>podman</code>, <code>buildah</code>, <code>skopeo</code>, <code>crane</code>, <code>nerdctl</code>, <code>cosign</code>, <code>trivy</code>, <code>helm</code> (registry logins); Compose <code>environment:</code>; <code>docker run -e</code> and <code>--env-file</code></td></tr><tr><th scope="row">What ocluso keeps</th><td>registry passwords and tokens, and your app's keys</td></tr><tr><th scope="row">What a program gets</th><td>a registry's login only for that registry, through Docker's credential helper mechanism; app keys in the environment of <code>docker compose</code></td></tr><tr><th scope="row">Set up in</th><td>2 minutes</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<p><code>docker login</code> keeps your registry password in <code>~/.docker/config.json</code>, and Compose projects keep app keys in <code>.env</code>.</p>
+<ul><li><strong>base64 is not encryption.</strong> Without a credential store, which is common on Linux, on CI runners and with Docker setups other than Docker Desktop, the login sits in <code>config.json</code> as base64. Anyone who reads the file has your registry password.</li><li><strong>A push token runs code everywhere.</strong> With a token that can push, an attacker can replace <code>shop:latest</code> with an image of their own, and every server that pulls it runs their code.</li><li><strong>Build arguments stay in the image.</strong> <code>ARG</code> and <code>ENV</code> values are kept in the image's history, visible to anyone who can pull it.</li><li>**<code>.env</code> goes wherever Compose does.** AI agents read it, a careless <code>COPY . .</code> puts it in an image, and <code>docker compose config</code> prints every value.</li><li><strong>Containers show what you give them.</strong> <code>docker inspect</code> shows every environment variable of a running container to anyone who can talk to Docker.</li></ul>
+<h2 id="registry-logins">Registry logins</h2>
+<figure class="code"><pre><code>ocluso logins                       # docker logins in plain text, per registry
+ocluso logins move docker --dry-run
+ocluso logins move docker</code></pre></figure>
+<p><strong>What ocluso does.</strong> For each registry it takes the login out of the <code>auths</code> section and adds a line under <code>credHelpers</code> that names ocluso's helper for that registry only. Docker, podman, skopeo and the others then ask ocluso when they talk to that registry, and get that registry's login and no other. A <code>credsStore</code> you had stays in charge of everything else. A new <code>docker login -u NAME</code> for such a registry is kept in ocluso too.</p>
+<figure class="code"><pre><code>docker pull ghcr.io/acme/private-image
+docker push registry.acme.com/shop:1.4</code></pre></figure>
+<p><strong>Left alone, with the reason:</strong> registries that already use <code>credsStore</code> or another helper, logins that end by themselves (Amazon ECR, Google Artifact Registry, Azure), and a Docker Hub login made in the browser.</p>
+<p><strong>What changes for you.</strong> Programs in Python, Node or Java that read Docker's file themselves, and apps that don't use your <code>PATH</code>, are signed out of the moved registries. <code>docker logout</code> doesn't delete a moved login; <code>ocluso logins drop docker:ghcr.io</code> does. <code>ocluso logins restore docker:ghcr.io</code> puts one back, and if nobody changed the file since, it is byte for byte what it was.</p>
+<h2 id="app-keys-in-a-compose-project">App keys in a Compose project</h2>
+<p>Move the keys in <code>compose.yaml</code> and <code>.env</code> into ocluso:</p>
+<figure class="code"><pre><code>cd shop
+ocluso convert compose.yaml       # environment: entries
+ocluso convert                    # .env</code></pre></figure>
+<p>In <code>compose.yaml</code>, a secret value becomes a variable, named after the service and the setting, that stops Compose if ocluso didn't start it:</p>
+<figure class="code"><pre><code>services:
+  api:
+    environment:
+      STRIPE_KEY: ${API_STRIPE_KEY:?start it with ocluso}</code></pre></figure>
+<figure class="code"><pre><code>docker compose up</code></pre></figure>
+<p><code>convert</code> links <code>docker</code> in that folder, so you can leave out a prefix. Started without ocluso, Compose stops and names the variable instead of starting with a blank key.</p>
+<p>**Keys from <code>.env</code>.** List them under <code>environment:</code> by name only:</p>
+<figure class="code"><pre><code>services:
+  api:
+    environment:
+      - STRIPE_KEY
+      - DATABASE_URL</code></pre></figure>
+<p>Compose's <code>env_file:</code> and <code>docker run --env-file .env</code> read the file themselves, so the container would get the text <code>ocluso://SHOP_STRIPE_KEY</code>. Give them the real file through a pipe instead:</p>
+<figure class="code"><pre><code>ocluso run --file .env -- docker run --env-file {} shop:latest</code></pre></figure>
+<h2 id="one-container">One container</h2>
+<figure class="code"><pre><code>ocluso run -t STRIPE_KEY -- docker run -e STRIPE_KEY shop:latest</code></pre></figure>
+<p><code>-e STRIPE_KEY</code> without <code>=</code> takes the value from the environment, so the key never appears in the command line that other programs on your machine can see.</p>
+<h2 id="docker-build-gets-no-keys">docker build gets no keys</h2>
+<p>Without a prefix, <code>docker build</code> gets none of your keys: a build runs code from every dependency in the Dockerfile. If a build really needs one (a private package registry), give it as a BuildKit secret, which isn't stored in the image:</p>
+<figure class="code"><pre><code>ocluso run -t NPM_TOKEN -- docker build --secret id=npm,env=NPM_TOKEN .</code></pre></figure>
+<figure class="code"><pre><code>RUN --mount=type=secret,id=npm,env=NPM_TOKEN npm ci</code></pre></figure>
+<h2 id="output-that-is-data">Output that is data</h2>
+<p><code>docker compose config</code> prints the resolved file, keys included. When its output goes to a file or a pipe and it got a key from a config file, ocluso doesn't run it and says how to save the output instead. On screen, keys show as <code>[REDACTED:NAME]</code>.</p>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso logins                     # moved registries show as kept in ocluso
+docker compose up
+ocluso log --since 1h             # which registry login and which keys were used</code></pre></figure>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row"><code>logins move docker</code> gives a registry's login to any Docker client that talks to that registry, AI agents included</th><td>an agent can push images under your name</td><td><code>ocluso edit NAME --no-agents</code> on the moved login (<code>ocluso list</code> shows its name); a pull-only token for everyday use</td></tr><tr><th scope="row"><code>convert</code> links <code>docker</code> in the project folder</th><td>every docker command there gets the project's keys, not just <code>compose up</code></td><td><code>convert --no-shim</code>, then <code>ocluso run</code> only for what needs keys</td></tr><tr><th scope="row"><code>docker build</code> gets no keys</th><td>nothing, unless you start it with <code>ocluso run</code></td><td>then pass keys with <code>--secret</code>, never <code>--build-arg</code></td></tr><tr><th scope="row">A key you pass into a container stays there while it runs</th><td><code>docker inspect</code> shows it</td><td>Compose or Swarm <code>secrets:</code> for anything long-running</td></tr></tbody></table></div>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>Keys inside a running container are the container's. Anything that can <code>docker exec</code> or <code>docker inspect</code> it can read them.</li><li>It doesn't scan images for baked-in secrets. Don't <code>COPY .env</code> into an image.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>
