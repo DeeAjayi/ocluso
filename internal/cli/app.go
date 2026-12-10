@@ -33,7 +33,7 @@ import (
 )
 
 // Version is set at build time.
-var Version = "0.13.1"
+var Version = "0.13.2"
 
 // App holds process-wide state; tests construct it directly.
 type App struct {

@@ -330,6 +330,9 @@ func explainBlock(out *traceOut, focus audit.Entry, later, changes []audit.Entry
 
 func explainUse(out *traceOut, focus audit.Entry, later, all []audit.Entry) {
 	key := strings.Join(focus.Tokens, ", ")
+	if explainHandout(out, focus, key) {
+		return
+	}
 	out.Why = strings.TrimSuffix(upperFirst(viaWhy(focus, key)), ".") + "."
 	var end *audit.Entry
 	for i := range all {
@@ -668,4 +671,39 @@ func scratchDir(p string) bool {
 		}
 	}
 	return false
+}
+
+// explainHandout covers the keys Ocluso hands to a program once, on request,
+// rather than to a command it runs: those have no end to wait for.
+func explainHandout(out *traceOut, focus audit.Entry, key string) bool {
+	asker := ""
+	if p := strings.TrimSpace(focus.Parent); p != "" {
+		if i := strings.IndexByte(p, '['); i > 0 {
+			p = p[:i]
+		}
+		asker = " It was asked by " + p + "."
+	}
+	_, target, _ := strings.Cut(focus.Command, " -> ")
+	switch focus.Via {
+	case "aws":
+		profile := strings.TrimPrefix(focus.Command, "temporary key for AWS profile ")
+		out.Summary = "An AWS tool got a temporary key for the profile " + profile
+		out.Why = "Your AWS profile " + profile + " is a login kept in Ocluso. AWS tools ask Ocluso for keys, and each gets a temporary one made from " + key + ", never the key itself." + asker
+	case "git":
+		out.Summary = "git got " + key + " for " + firstNonEmpty(target, "a server")
+		out.Why = "Ocluso is git's credential helper there: git asks it each time it talks to " + firstNonEmpty(target, "that server") + ", and gets " + key + " for that one request." + asker
+	case "kube":
+		client := firstWord(focus.Command)
+		out.Summary = client + " got " + key + " for the cluster at " + firstNonEmpty(target, "its server")
+		out.Why = "Ocluso signs " + client + " in to that Kubernetes cluster: it asks Ocluso each time it needs to, and gets " + key + " for that." + asker
+	case "send":
+		out.Summary = key + " went to a copy elsewhere, through " + firstWord(focus.Command)
+		out.Why = "A copy of " + key + " was written or updated somewhere else, with ocluso send or while replacing the key."
+	case "mcp-server":
+		out.Summary = "An MCP server got " + key + " when it started"
+		out.Why = "You moved this MCP server's keys into Ocluso, so it gets them each time an app starts it." + asker
+	default:
+		return false
+	}
+	return true
 }
