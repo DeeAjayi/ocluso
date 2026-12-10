@@ -25,6 +25,11 @@ do {
         case "policy": print("decoded policy:", try d.decode(PolicyResponse.self, from: data).status)
         case "detect": _ = try d.decode(DetectResponse.self, from: data); print("decoded detect")
         case "asks": print("decoded asks:", try d.decode(AsksResponse.self, from: data).asks.count)
+        case "providers":
+            let r = try d.decode(ProvidersResponse.self, from: data)
+            guard r.providers.contains(where: { $0.check != nil }) else { print("providers: no capabilities"); exit(1) }
+            print("decoded providers:", r.providers.count)
+        case "impact": let r = try d.decode(ImpactResponse.self, from: data); print("decoded impact:", r.name, r.places.count, "places,", r.steps.count, "steps")
         default: print("unknown report \(args[1])"); exit(2)
         }
     } else {

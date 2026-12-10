@@ -12,7 +12,15 @@ mkdir "$T/home"; HOME="$T/home" OCLUSO_HOME="$T/home/ocluso" OCLUSO_NO_SYSLOG=1 
 unset XDG_CONFIG_HOME CLAUDE_CONFIG_DIR CODEX_HOME KUBECONFIG ZDOTDIR HISTFILE
 "$TW" list --json | "$T/contract"
 "$TW" log --json -n 500 | "$T/contract" log
-for r in where integrations sources policy; do "$TW" $r --json | "$T/contract" $r; done
+for r in where integrations sources policy providers; do "$TW" $r --json | "$T/contract" $r; done
+# A key for impact to talk about: names only, kept in another manager, so no keychain is touched
+# (and an AI agent running this script, which may not add keys, can still check the contract).
+if [ ! -e "$OCLUSO_HOME/tokens.json" ]; then
+  mkdir -p "$OCLUSO_HOME"
+  printf '{"version":1,"settings":{},"tokens":[{"name":"CONTRACT_KEY","provider":"github","store":"vault","from":"vault://secret/data/ci#token","commands":["gh"],"created_at":"2026-12-01T00:00:00Z"}]}\n' >"$OCLUSO_HOME/tokens.json"
+  chmod 600 "$OCLUSO_HOME/tokens.json"
+fi
+"$TW" impact "$("$TW" list --json | sed -n 's/.*"name": *"\([A-Z_0-9]*\)".*/\1/p' | head -1)" --json | "$T/contract" impact
 "$TW" log --to --json | "$T/contract" log-to
 "$TW" doctor --json | "$T/contract" doctor # exits 1 or 2 when it finds something
 ssh-keygen -q -t ed25519 -N "" -f "$T/home/id_test"

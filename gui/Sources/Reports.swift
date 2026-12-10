@@ -63,6 +63,24 @@ struct ProjectInfo: Identifiable, Hashable {
     var waits: Bool { state == "untrusted" || state == "changed" }
 }
 
+/// Mirrors `ocluso impact NAME --json`: what replacing a key touches. Names only, never a value.
+struct ImpactResponse: Codable, Equatable {
+    struct Copy: Codable, Hashable {
+        var place: String
+        var by_hand: Bool // only you can update it; else Ocluso sends the new value there
+        var at: Date?
+        var behind: Bool? // the key was replaced after that copy was made
+    }
+    var name: String
+    var version: Int?
+    var provider: String?
+    var places: [WhereResponse.Place]
+    var copies: [Copy]
+    var idle_commands: [String]? // it goes to them, but they never used it
+    var steps: [String]
+    var coverage: String
+}
+
 /// Mirrors `ocluso integrations --json`.
 struct IntegrationsResponse: Codable, Equatable {
     struct Part: Codable, Hashable { var name: String; var ok: Bool }

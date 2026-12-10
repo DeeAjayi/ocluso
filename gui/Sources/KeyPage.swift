@@ -7,6 +7,7 @@ struct KeyPage: View {
     @ObservedObject private var nav = Nav.shared
     @State private var earlier: [ActivityTask] = []
     @State private var allFolders = false
+    @State private var impact: ImpactResponse?
 
     var body: some View {
         let t = token
@@ -25,9 +26,16 @@ struct KeyPage: View {
                         used(t).frame(maxWidth: .infinity, alignment: .leading)
                         KeyPanel(token: t).frame(width: wide ? S(300) : nil).frame(maxWidth: wide ? nil : .infinity)
                     }
+                    if let i = impact, t.canReplace || t.key_file != nil, !i.places.isEmpty || !i.copies.isEmpty || !i.steps.isEmpty {
+                        ReplaceImpact(impact: i, provider: store.providers.first { $0.name == t.provider }, wide: wide)
+                    }
                 }
                 .page()
             }
+        }
+        .task(id: "\(t.name) \(t.version ?? 0) \(store.activityRevision)") {
+            let r = await CLI.run(["impact", t.name, "--json"], timeout: 20)
+            if !Task.isCancelled { impact = r.json(ImpactResponse.self) }
         }
         .task(id: store.activityRevision) {
             guard today(t).isEmpty else { return }
@@ -41,8 +49,14 @@ struct KeyPage: View {
         return HStack(alignment: .center, spacing: 14) {
             KeyMark(token: t, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(t.name).font(.ui(size: 20, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(2).minimumScaleFactor(0.7).truncationMode(.middle)
-                    .textSelection(.enabled).help(t.name).accessibilityAddTraits(.isHeader)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(t.name).font(.ui(size: 20, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(2).minimumScaleFactor(0.7).truncationMode(.middle)
+                        .textSelection(.enabled).help(t.name).accessibilityAddTraits(.isHeader)
+                    if let v = t.version ?? impact?.version, v > 0 {
+                        Text("version \(v)").font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize()
+                            .help(v == 1 ? "The first value of this key" : "Replaced \(v - 1 == 1 ? "once" : "\(v - 1) times") since it was added")
+                    }
+                }
                 ViewThatFits(in: .horizontal) { // in a small window, when it was checked goes first
                     status(s.word, s.rest, s.color).lineLimit(1)
                     status(s.word, s.rest.components(separatedBy: ", checked")[0], s.color).lineLimit(2)
@@ -284,7 +298,10 @@ struct FolderRow: View {
             HStack(spacing: 10) {
                 Image(systemName: place.isUnknown ? "server.rack" : (place.isGone ? "questionmark.folder" : "folder")).font(.ui(size: 12)).foregroundStyle(Theme.soft).frame(width: 16).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(place.isUnknown ? (place.mcp_servers?.joined(separator: ", ") ?? "No known folder") : Folder.name(place.folder)).fontWeight(.medium).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(place.isUnknown ? (place.mcp_servers?.joined(separator: ", ") ?? "No known folder") : Folder.name(place.folder)).fontWeight(.medium).foregroundStyle(place.stale == true ? Theme.soft : Theme.ink).lineLimit(1).truncationMode(.middle)
+                        PlaceMarks(place: place)
+                    }
                     let d = Self.detail(place)
                     if !d.isEmpty { Text(d).font(.ui(size: 12)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.tail) }
                 }
@@ -302,7 +319,7 @@ struct FolderRow: View {
         let who = (p.agents ?? []).map { $0 == "human" ? "You" : Agents.label($0) }.formatted(.list(type: .and))
         let runs = (p.uses ?? 0) > 0 ? Fmt.count(p.uses ?? 0, "run") : ""
         let scratch = !p.isUnknown && !p.isGone && Folder.isScratch(p.folder) ? "scratch folder" : ""
-        return [who, how(p), runs, scratch].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [p.repo ?? "", who, how(p), runs, scratch].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     static func how(_ p: WhereResponse.Place) -> String {
@@ -547,5 +564,118 @@ struct AgentAccess: View {
         defer { working = false }
         let r = await store.perform(["edit", token.name] + option)
         if !r.ok { store.failed(r.message) }
+    }
+}
+
+/// How Ocluso knows a folder uses the key: a file or a choice says so (declared), the log has it (seen),
+/// or it has been quiet for 90 days.
+struct PlaceMarks: View {
+    let place: WhereResponse.Place
+    var body: some View {
+        HStack(spacing: 4) {
+            if place.stale == true { Badge(text: "quiet", tint: nil, help: "Seen using it, but not in the last 90 days") }
+            else {
+                ForEach(place.evidence ?? [], id: \.self) { e in
+                    Badge(text: e, tint: Theme.good, help: e == "declared" ? "A file or a choice says this folder needs it" : "Ocluso handed it out here")
+                }
+            }
+        }
+    }
+}
+
+/// A small word in a box.
+struct Badge: View {
+    let text: String
+    let tint: Color?
+    var help = ""
+    var body: some View {
+        Text(text).font(.ui(size: 10.5, weight: .medium)).foregroundStyle(tint ?? Theme.faint).lineLimit(1).fixedSize()
+            .padding(.horizontal, 5).frame(minHeight: S(16))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(tint?.opacity(0.45) ?? Theme.edge, style: StrokeStyle(lineWidth: 1, dash: tint == nil ? [2, 2] : [])))
+            .help(help)
+    }
+}
+
+/// What replacing this key touches, before anything changes: folders to restart, copies to update,
+/// and the steps for its provider, with what Ocluso can do there.
+struct ReplaceImpact: View {
+    let impact: ImpactResponse
+    let provider: ProviderInfo?
+    let wide: Bool
+    @ObservedObject private var nav = Nav.shared
+
+    var body: some View {
+        let restart = impact.places.filter { !$0.isUnknown && !$0.isGone && $0.stale != true }
+        let quiet = impact.places.filter { !$0.isUnknown && !$0.isGone && $0.stale == true }
+        let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 22)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Eyebrow(text: "If you replace it")
+                Spacer(minLength: 8)
+                Text("Other uses are possible").font(.ui(size: 11.5)).foregroundStyle(Theme.faint).help(impact.coverage)
+            }
+            let noCopies = impact.copies.isEmpty && (impact.idle_commands ?? []).isEmpty
+            Text(restartLine(restart.count, quiet.count) + (noCopies ? " No copies elsewhere to update." : "")).font(.ui(size: 13)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            layout {
+                if !noCopies { column("Update copies", impact.copies.count) {
+                    if impact.copies.isEmpty { empty("No copies elsewhere") }
+                    ForEach(impact.copies, id: \.self) { c in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(c.place).font(.ui(size: 12.5)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 4)
+                            Badge(text: c.by_hand ? "only you" : "Ocluso can", tint: c.by_hand ? Theme.warn : Theme.good,
+                                  help: c.by_hand ? "Ocluso can't send the new value there; you paste it" : "Replacing sends the new value there")
+                        }
+                    }
+                    if let idle = impact.idle_commands, !idle.isEmpty {
+                        Text("Gets it, never used it: " + idle.joined(separator: ", ")).font(.ui(size: 12)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+                            .help("Ocluso gives it to these commands, but none of them used it. You could take them off.")
+                    }
+                } }
+                column(provider.map { "Steps for a \($0.label) key" } ?? "Steps", nil) {
+                    // The restart step is the line above, already.
+                    ForEach(Array(impact.steps.filter { !$0.hasPrefix("Restart anything") }.enumerated()), id: \.offset) { i, s in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("\(i + 1)").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Theme.faint).frame(width: S(14), alignment: .trailing)
+                            Text(s).font(.ui(size: 12.5)).foregroundStyle(Theme.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if let p = provider, p.check != nil { abilities(p) }
+                }
+            }
+        }
+        .padding(16).card()
+    }
+
+    /// The folders are listed under Where it was used; here only what that means for a replacement.
+    private func restartLine(_ n: Int, _ quiet: Int) -> String {
+        if n == 0 && quiet == 0 { return "No folder is known to use it, so nothing needs a restart that Ocluso knows of." }
+        var s = n == 0 ? "None of the folders above used it lately." : (n == 1 ? "Restart what runs in the folder above." : "Restart what runs in the \(n) folders above.")
+        if quiet > 0 { s += quiet == 1 ? " The quiet one can wait until it's used again." : " The \(quiet) quiet ones can wait until they're used again." }
+        return s
+    }
+
+    private func column(_ title: String, _ n: Int?, @ViewBuilder _ rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(n.map { "\(title) · \($0)" } ?? title).font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.faint)
+            rows()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func empty(_ t: String) -> some View { Text(t).font(.ui(size: 12.5)).foregroundStyle(Theme.soft) }
+
+    /// "Ocluso can check it · see who it is · replace it · cancel: on their page"
+    private func abilities(_ p: ProviderInfo) -> some View {
+        let all: [(String, String, Bool?)] = [("check", "check it", p.check), ("identity", "see who it is", p.identity), ("expiry", "see its end date", p.expiry), ("rotate", "replace it by itself", p.rotate), ("cancel", "cancel the old one", p.cancel)]
+        return VStack(alignment: .leading, spacing: 5) {
+            Text("What Ocluso can do with \(p.label)").font(.ui(size: 11.5)).foregroundStyle(Theme.faint).padding(.top, 4)
+            FlowLayout(spacing: 4) {
+                ForEach(all, id: \.0) { k, words, on in
+                    let note = p.notes?[k]
+                    Badge(text: (on == true ? "✓ " : "✗ ") + words, tint: on == true ? (note == nil ? Theme.good : Theme.warn) : nil,
+                          help: note ?? (on == true ? "Ocluso can \(words)" : "Ocluso can't \(words) for \(p.label); you do it on their page"))
+                }
+            }
+        }
     }
 }

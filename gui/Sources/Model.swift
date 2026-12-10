@@ -56,6 +56,7 @@ struct Token: Codable, Identifiable, Hashable {
     var last_check: LastCheck?
     var copies: [Copy]?
     var key_file: KeyFileInfo? // a file, not a line of text
+    var version: Int? // 1 for the first value, one more for each replacement; nil from older CLIs
     var health: HealthReport
 
     /// A place outside this Mac that has the key too (`ocluso send`).
@@ -317,6 +318,14 @@ struct ProviderInfo: Codable, Identifiable, Hashable {
     var name: String
     var label: String
     var page: String?
+    // What Ocluso can do for this provider's keys; nil from older CLIs.
+    var check: Bool?
+    var identity: Bool?
+    var scopes: Bool?
+    var expiry: Bool?
+    var rotate: Bool?
+    var cancel: Bool?
+    var notes: [String: String]? // by capability: when it works
     /// Set once at launch, so plain functions can look labels up.
     @MainActor static var all: [ProviderInfo] = []
 }
