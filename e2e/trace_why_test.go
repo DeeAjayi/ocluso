@@ -65,7 +65,7 @@ func TestTraceWhy(t *testing.T) {
 
 	// Blocked for trying to see the key: what agents may do instead.
 	tr = trace(ref("denied", "copy STRIPE_KEY"))
-	must(t, strings.Contains(tr.Why, "agents may only use keys in commands"), "copy why: %+v", tr)
+	must(t, strings.Contains(tr.Why, "agents may only use keys in commands") && tr.Summary == "Blocked" && strings.Contains(tr.Then, "Agents can't see keys"), "copy: %+v", tr)
 
 	// A use: why it got the key, and how it ended.
 	tr = trace(ref("access", "exit 3"))
@@ -76,6 +76,12 @@ func TestTraceWhy(t *testing.T) {
 	// The same in words, for a terminal.
 	o, _, _ := s.tw("", nil, "log", "--trace", ref("denied", "run -t STRIPE_KEY -- true"))
 	must(t, strings.Contains(o, "Blocked, then allowed") && strings.Contains(o, "  why ") && strings.Contains(o, "  then "), "text: %s", o)
+	// The plain log ends each line with its ref, so --trace takes it straight from there.
+	plain, _, _ := s.tw("", nil, "log", "--event", "denied", "-n", "1")
+	f := strings.Fields(strings.TrimSpace(plain))
+	must(t, len(f) > 0 && strings.HasPrefix(f[len(f)-1], "t"), "no ref at the end: %s", plain)
+	o, _, c := s.tw("", nil, "log", "--trace", f[len(f)-1])
+	must(t, c == 0 && strings.HasPrefix(o, "Blocked"), "trace by the shown ref: %d %s", c, o)
 	_, e, c := s.tw("", nil, "log", "--trace", "zz")
 	must(t, c != 0 && strings.Contains(e, "at least the first 4"), "short ref: %d %s", c, e)
 
@@ -90,8 +96,8 @@ func TestTraceFlags(t *testing.T) {
 	must(t, code == 0, "add: %s", errb)
 	// A curl that sends nothing anywhere.
 	os.WriteFile(filepath.Join(s.fakebin, "curl"), []byte("#!/bin/sh\necho sent\n"), 0o755)
-	usual := filepath.Join(s.root, "shop")
-	odd := filepath.Join(s.root, "elsewhere")
+	usual := filepath.Join(s.home, "shop") // under home: temporary folders get no folder note
+	odd := filepath.Join(s.home, "elsewhere")
 	os.MkdirAll(usual, 0o755)
 	os.MkdirAll(odd, 0o755)
 	for range 3 { // what you usually do with it

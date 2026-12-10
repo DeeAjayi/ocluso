@@ -142,7 +142,7 @@ func (a *App) printEntries(es []audit.Entry) {
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			e.Time.Local().Format("Jan 02 15:04:05"), e.Actor, eventLabel(e), firstNonEmpty(strings.Join(e.Tokens, ","), "-"),
-			what, firstNonEmpty(res, "-"), firstNonEmpty(cwd, "-"), e.Parent, e.ID)
+			what, firstNonEmpty(res, "-"), firstNonEmpty(cwd, "-"), e.Parent, traceRef(e)) // what --trace takes; for a use, its id
 	}
 	tw.Flush()
 }

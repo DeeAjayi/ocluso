@@ -328,8 +328,8 @@ private struct SessionTrace: View {
             if e.role == "focus" { ctx.stroke(Path(roundedRect: CGRect(x: 0, y: y - h / 2 + 1, width: width, height: h - 2), cornerRadius: 5), with: .color(Theme.accent.opacity(0.5)), lineWidth: 1) }
         }
         // From each block to the use of the same key by the same agent that came after it.
-        for (i, d) in rows.enumerated() where d.event == "denied" {
-            guard let j = rows.indices.first(where: { $0 > i && rows[$0].event == "access" && rows[$0].actor == d.actor && ((d.tokens ?? []).isEmpty || !Set(rows[$0].tokens ?? []).isDisjoint(with: d.tokens ?? [])) }) else { continue }
+        for (i, d) in rows.enumerated() where d.event == "denied" && !(d.tokens ?? []).isEmpty { // a block about no key has no later use
+            guard let j = rows.indices.first(where: { $0 > i && rows[$0].event == "access" && rows[$0].actor == d.actor && !Set(rows[$0].tokens ?? []).isDisjoint(with: d.tokens ?? []) }) else { continue }
             let a = CGPoint(x: x(d.time), y: CGFloat(i) * h + h / 2 + 6), b = CGPoint(x: x(rows[j].time), y: CGFloat(j) * h + h / 2)
             var p = Path(); p.move(to: a); p.addCurve(to: b, control1: CGPoint(x: a.x, y: b.y), control2: CGPoint(x: b.x - 20, y: b.y))
             ctx.stroke(p, with: .color(Theme.blocked.opacity(0.8)), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))

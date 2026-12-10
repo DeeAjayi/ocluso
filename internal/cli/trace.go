@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -248,8 +249,23 @@ func blockWhy(e audit.Entry) (why, kind string) {
 
 func explainBlock(out *traceOut, focus audit.Entry, later, changes []audit.Entry) {
 	why, kind := blockWhy(focus)
-	out.Why = upperFirst(why) + "."
+	out.Why = strings.TrimSuffix(upperFirst(why), ".") + "."
 	key := strings.Join(focus.Tokens, ", ")
+	if len(focus.Tokens) == 0 { // not about a key: nothing later can have "let it through"
+		out.Summary = "Blocked"
+		switch kind {
+		case "human":
+			out.Then = "This needs no key: it is something only you may run. An agent can't, whatever its access."
+			cmd := focus.Command
+			if strings.HasSuffix(firstWord(cmd), "ocluso") { // the agent's own path to ocluso
+				cmd = "ocluso " + strings.TrimSpace(strings.TrimPrefix(cmd, firstWord(cmd)))
+			}
+			out.Fix = "run it yourself in a terminal: " + shortCmd(cmd)
+		case "read":
+			out.Then = "Agents can't see keys. They can use them in a command, such as " + exampleUse(focus) + "."
+		}
+		return
+	}
 	var allowed *audit.Entry
 	blocks := 0
 	for i, e := range later {
@@ -259,7 +275,7 @@ func explainBlock(out *traceOut, focus audit.Entry, later, changes []audit.Entry
 		if e.Event == "denied" {
 			blocks++
 		}
-		if e.Event == "access" && (len(focus.Tokens) == 0 || slices.ContainsFunc(e.Tokens, func(t string) bool { return slices.Contains(focus.Tokens, t) })) {
+		if e.Event == "access" && slices.ContainsFunc(e.Tokens, func(t string) bool { return slices.Contains(focus.Tokens, t) }) {
 			allowed = &later[i]
 			break
 		}
@@ -491,7 +507,7 @@ func explainEarlierBlock(out *traceOut, focus audit.Entry, earlier, before []aud
 		if e.Event == "access" && e.Actor == focus.Actor && slices.ContainsFunc(e.Tokens, func(t string) bool { return slices.Contains(focus.Tokens, t) }) {
 			return // it got the key before this, too
 		}
-		if e.Event == "denied" && e.Actor == focus.Actor && (len(e.Tokens) == 0 || slices.ContainsFunc(e.Tokens, func(t string) bool { return slices.Contains(focus.Tokens, t) })) {
+		if e.Event == "denied" && e.Actor == focus.Actor && slices.ContainsFunc(e.Tokens, func(t string) bool { return slices.Contains(focus.Tokens, t) }) {
 			block = &earlier[i]
 			break
 		}
@@ -605,7 +621,7 @@ func traceFlags(session, all []audit.Entry) []traceFlag {
 						flags = append(flags, traceFlag{"sends", "warn", fmt.Sprintf("%s went with %s to %s, which no command sent it to before", k, filepath.Base(firstWord(e.Command)), h), traceRef(e)})
 					}
 				}
-				if uses[k] >= 3 && e.Cwd != "" && !folders[k][e.Cwd] && !newFolder[k] {
+				if uses[k] >= 3 && e.Cwd != "" && !scratchDir(e.Cwd) && !folders[k][e.Cwd] && !newFolder[k] {
 					newFolder[k] = true
 					flags = append(flags, traceFlag{"folder", "note", fmt.Sprintf("%s was used in %s for the first time; it was used %s elsewhere before", k, tilde(e.Cwd), plural(uses[k], "time")), traceRef(e)})
 				}
@@ -638,4 +654,18 @@ func traceFlags(session, all []audit.Entry) []traceFlag {
 		return 1
 	})
 	return flags
+}
+
+// scratchDir: a temporary folder, which agents make and leave all the time. A
+// key used there for the first time is no news.
+func scratchDir(p string) bool {
+	if h := os.Getenv("HOME"); h != "" && strings.HasPrefix(p+"/", strings.TrimSuffix(h, "/")+"/") {
+		return false // yours, wherever your home is
+	}
+	for _, pre := range []string{"/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"} {
+		if strings.HasPrefix(p+"/", pre) {
+			return true
+		}
+	}
+	return false
 }

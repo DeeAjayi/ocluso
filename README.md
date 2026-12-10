@@ -960,9 +960,9 @@ ocluso log GITHUB_TOKEN --since 7d # one token
 ocluso log --agents --event denied # what agents tried that was blocked
 ocluso log -f                      # follow live
 ocluso log --session 0b7f9c9e      # one conversation of an AI agent
-ocluso log --id a1b2c3d4e5f6       # one use from start to end; the id is in the last column
+ocluso log --id a1b2c3d4e5f6       # one use from start to end; the last column is its ref
 ocluso log --leaked                # paste a key that turned up somewhere: who used it here?
-ocluso log --trace a1b2c3d4        # why it was blocked or let through, and what came of it
+ocluso log --trace a1b2c3d4        # any line, by its ref (the last column): why, and what came of it
 ```
 
 **Why was it blocked, and was it let through later?** `ocluso log --trace REF` answers that for any line:
@@ -970,7 +970,7 @@ a blocked command, a use of a key, a check or a change. It says why Ocluso stopp
 what came of it: for a block, whether the agent got the key later and what changed in between (you let it use
 the key, approved the folder, answered its request, or it used the key in a command instead of reading it);
 for a use, how it ended, and whether the key was hidden in the output. Below that come the rest of the session
-and your changes to the same keys or folder. Every line in `ocluso log --json` has its `ref`.
+and your changes to the same keys or folder. Every line of `ocluso log` ends with its `ref`, and `--json` has it too.
 
 **Worth a look.** The trace also points out what in an agent's session stands out against what was normal
 before it: a key sent with `curl`, `wget`, `nc` or the like to a host no command sent it to before; repeated

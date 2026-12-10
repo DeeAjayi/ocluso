@@ -268,7 +268,7 @@ var commands = []*command{
 		opts: []option{{"since", "", "24h", "only the last 24h, 7d, ...", "1h|24h|7d|30d"}, {"agents", "", "", "only AI agents", ""}, {"event", "", "KIND", "only this kind", "access|denied|failed|check|copy|send|add|rotate|cancel|edit|remove|setup|trust|gateway|log-to|approval"},
 			{"limit", "n", "50", "how many", ""}, {"follow", "f", "", "keep showing new ones", ""}, {"verify", "", "", "was anything removed? compares with the system log's copy", ""}, {"token", "t", "NAME", "same as NAME", "names"},
 			{"session", "", "ID", "only this conversation of an AI agent", ""}, {"id", "", "ID", "one use of a key, from start to end (the last column)", ""}, {"leaked", "", "", "paste a leaked key: its fingerprint, and who used it here", ""},
-			{"trace", "", "REF", "what happened, why it was stopped or let through, and what came of it (ref: the id, or ref in --json)", ""},
+			{"trace", "", "REF", "what happened, why it was stopped or let through, and what came of it (the ref is the last column)", ""},
 			{"to", "", "[=URL]", "send a copy to https://..., syslog+tls://..., or splunk, datadog, loki, elastic or otlp+https://...; off: stop; alone: show", ""}, {"level", "", "LEVEL", "with --to: names, full (program and folder too) or trace (also who, where, which session and key)", "names|full|trace"},
 			{"preview", "", "", "with --to: print exactly what would be sent", ""}, {"send", "", "", "with --to: send what is waiting now", ""}, {"stdin", "", "", "with --to or --leaked: read the token or key from a pipe", ""},
 			{"ca-file", "", "FILE", "with --to: the company's own certificates", "files"}, {"yes", "y", "", "with --to: don't ask", ""}, oJSON},
