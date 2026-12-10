@@ -107,6 +107,16 @@ struct ActivityView: View {
                     } else if charted.isEmpty {
                         Blank(title: "All quiet", text: "Every time you or an AI agent uses a key through Ocluso, it shows up here. So do blocked attempts. Keys themselves are never logged.").frame(minHeight: 300)
                     } else {
+                        if charted.contains(where: \.isUse) { ActivityChart(tasks: charted, range: nav.range).padding(.bottom, 6) }
+                        if let from = nav.slot {
+                            HStack(spacing: 10) {
+                                Text("Only \(Self.span(from, nav.slotEnd, nav.range))").font(.ui(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
+                                Text("\(tasks.count) of \(charted.count)").font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.soft)
+                                Button("Show all") { nav.slot = nil }.buttonStyle(PillButton())
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.top, 4)
+                        }
                         ForEach(days.keys.sorted(by: >), id: \.self) { day in
                             Heading(text: dayTitle(day), detail: Fmt.count((days[day] ?? []).reduce(0) { $0 + $1.used.count }, "command")).padding(.top, 14).padding(.bottom, 6)
                             ForEach(days[day] ?? []) { t in SessionRow(task: t, selected: selected == .task(t.id)).id(t.id) }
@@ -149,88 +159,229 @@ struct ActivityView: View {
     }
 }
 
-/// Key use over the period: agents, you, and what was blocked.
+/// Commands with a key over the period, as slim bars split by who, session, key or project.
+/// Hover a part of a bar for what it was; click a bar to list only that hour or day; click a name to filter by it.
 struct ActivityChart: View {
     let tasks: [ActivityTask]
     let range: String
     @ObservedObject private var nav = Nav.shared
-    @State private var over: Int?
+    @ObservedObject private var names = SessionNames.shared
+    @State private var over: Over?
 
+    /// `hovering` is for previews: a part shown as if the pointer were on it.
+    init(tasks: [ActivityTask], range: String, hovering: Over? = nil) {
+        self.tasks = tasks
+        self.range = range
+        _over = State(initialValue: hovering)
+    }
+
+    /// What the pointer is on: a part of a bar, or (group nil) the blocked mark above it.
+    struct Over: Equatable { let slot: Int; let group: String? }
+    private struct Part { var commands = 0; var blocked = 0; var keys: [String: Int] = [:] }
     private struct Slot: Identifiable {
         let id: Int
         let start: Date
-        var agent = 0, you = 0, blocked = 0
-        var total: Int { agent + you + blocked }
+        var parts: [String: Part] = [:]
+        var total: Int { parts.values.reduce(0) { $0 + $1.commands } }
+        var blocked: Int { parts.values.reduce(0) { $0 + $1.blocked } }
+    }
+    static let splits = [("who", "Who"), ("session", "Session"), ("key", "Key"), ("project", "Project")]
+    private static let palette: [Color] = [Theme.hex(0x2CC4AE), Theme.hex(0xE8825F), Theme.hex(0x4F8EEA), Theme.hex(0xD9A23A)]
+    private static let other = "\u{1}other"
+
+    /// Each command counts once per group; split by key, once per key it used.
+    private func groups(_ e: AuditEntry, _ t: ActivityTask) -> [(id: String, label: String)] {
+        switch nav.split {
+        case "session":
+            guard let s = t.session else { return [("", "No session")] }
+            return [(s, (names.name(s).map { "“\(Outside.shorten($0, 36))”" } ?? String(s.prefix(8))) + " · " + t.who)]
+        case "key": return (e.tokens ?? []).isEmpty ? [("", "No key")] : (e.tokens ?? []).map { ($0, $0) }
+        case "project": return [(t.folder ?? "", t.folder.map { Outside.name(Folder.name($0), max: 40) } ?? "No folder")]
+        default: return [(t.actor, t.who)]
+        }
     }
 
-    private var slots: [Slot] {
+    private var data: (slots: [Slot], order: [String], labels: [String: String]) {
         let cal = Calendar.current
         let (unit, n): (Calendar.Component, Int) = range == "24h" ? (.hour, 25) : (.day, range == "7d" ? 7 : 30)
         let now = cal.dateInterval(of: unit, for: Date())?.start ?? Date()
-        var out = (0..<n).map { i in Slot(id: i, start: cal.date(byAdding: unit, value: i - n + 1, to: now) ?? now) }
-        for e in tasks.filter(\.isUse).flatMap(\.entries) {
-            guard let i = out.lastIndex(where: { $0.start <= e.time }) else { continue }
-            if e.event == "denied" { out[i].blocked += 1 } else if e.isAgent { out[i].agent += 1 } else { out[i].you += 1 }
+        var slots = (0..<n).map { i in Slot(id: i, start: cal.date(byAdding: unit, value: i - n + 1, to: now) ?? now) }
+        var labels: [String: String] = [:]
+        var totals: [String: Int] = [:]
+        for t in tasks where t.isUse {
+            for e in t.entries where e.event == "access" || e.event == "denied" {
+                guard let i = slots.lastIndex(where: { $0.start <= e.time }) else { continue }
+                for g in groups(e, t) {
+                    labels[g.id] = g.label
+                    var p = slots[i].parts[g.id] ?? Part()
+                    if e.event == "denied" { p.blocked += 1 } else {
+                        p.commands += 1
+                        totals[g.id, default: 0] += 1
+                        for k in e.tokens ?? [] { p.keys[k, default: 0] += 1 }
+                    }
+                    slots[i].parts[g.id] = p
+                }
+            }
         }
-        return out
+        // The four with most commands get a colour; the rest are Other.
+        let ranked = labels.keys.sorted { (totals[$0] ?? 0, labels[$1] ?? "") > (totals[$1] ?? 0, labels[$0] ?? "") }
+        let shown = Array(ranked.prefix(ranked.count > 5 ? 4 : 5))
+        if ranked.count > shown.count {
+            labels[Self.other] = "Other"
+            for i in slots.indices {
+                var o = Part()
+                for (g, p) in slots[i].parts where !shown.contains(g) {
+                    o.commands += p.commands; o.blocked += p.blocked
+                    for (k, c) in p.keys { o.keys[k, default: 0] += c }
+                    slots[i].parts[g] = nil
+                }
+                if o.commands + o.blocked > 0 { slots[i].parts[Self.other] = o }
+            }
+            return (slots, shown + [Self.other], labels)
+        }
+        return (slots, shown, labels)
+    }
+
+    /// Split by who, Claude Code keeps the orange of its mark and you the blue used for you elsewhere;
+    /// the others take the next colours in turn.
+    private func color(_ g: String, _ order: [String]) -> Color {
+        if g == Self.other { return Theme.faint }
+        let own: [String: Color] = nav.split == "who" ? ["claude-code": Self.palette[1], "human": Self.palette[2]] : [:]
+        if let c = own[g] { return c }
+        let free = Self.palette.filter { c in !own.values.contains(c) }
+        let rest = order.filter { $0 != Self.other && own[$0] == nil }
+        return free[(rest.firstIndex(of: g) ?? 0) % free.count]
     }
 
     var body: some View {
-        let s = slots
-        let top = max(s.map(\.total).max() ?? 0, 4)
-        let sum = { (k: KeyPath<Slot, Int>) in s.reduce(0) { $0 + $1[keyPath: k] } }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 16) {
-                legend(Fmt.count(sum(\.agent), "command") + " by AI agents", Theme.agent)
-                legend("\(sum(\.you)) by you", Theme.you)
-                legend("\(sum(\.blocked)) stopped", Theme.blocked)
-                Spacer(minLength: 0)
-                Text(nav.slot == nil ? "Click a bar to see only that \(range == "24h" ? "hour" : "day")" : "").font(.ui(size: 11.5)).foregroundStyle(Theme.faint).lineLimit(1)
-            }
-            VStack(spacing: 4) {
-                HStack(alignment: .bottom, spacing: range == "7d" ? 8 : 3) {
-                    ForEach(s) { x in
-                        let picked = nav.slot == x.start
-                        Button { if x.total > 0 { nav.pick(slot: x.start) } } label: {
-                        VStack(spacing: 2) {
-                            Spacer(minLength: 0)
-                            ForEach(Array([(x.blocked, Theme.blocked), (x.you, Theme.you), (x.agent, Theme.agent)].enumerated()), id: \.offset) { _, part in
-                                if part.0 > 0 { Rectangle().fill(part.1).frame(height: max(3, 60 * CGFloat(part.0) / CGFloat(top))) }
-                            }
-                            if x.total == 0 { Rectangle().fill(Theme.line).frame(height: 1) }
-                        }
-                        .frame(maxWidth: 34).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .background(picked || (over == x.id && x.total > 0) ? (picked ? Theme.selection : Theme.hover) : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .opacity(nav.slot == nil || picked ? 1 : 0.35)
-                        .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).disabled(x.total == 0)
-                        .onHover { over = $0 ? x.id : (over == x.id ? nil : over) }
-                        .help(x.total > 0 ? tip(x) + (picked ? ". Click to show everything again" : ". Click to show only this") : tip(x))
-                        .accessibilityLabel(tip(x)).accessibilityHidden(x.total == 0).accessibilityAddTraits(picked ? .isSelected : [])
+        let d = data
+        let top = CGFloat(max(d.slots.map(\.total).max() ?? 0, 4))
+        let sums = Dictionary(uniqueKeysWithValues: d.order.map { g in (g, d.slots.reduce(0) { $0 + ($1.parts[g]?.commands ?? 0) }) })
+        let blocked = d.slots.reduce(0) { $0 + $1.blocked }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                FlowLayout(spacing: 12) {
+                    ForEach(d.order, id: \.self) { g in legend(d.labels[g] ?? g, sums[g] ?? 0, color(g, d.order), id: g) }
+                    if blocked > 0 {
+                        HStack(spacing: 4) { Diamond(); Text("\(blocked) blocked") }
+                            .font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.soft).fixedSize()
                     }
                 }
-                .frame(height: 74)
+                Spacer(minLength: 8)
+                Picker("Split by", selection: $nav.split) { ForEach(Self.splits, id: \.0) { Text($0.1).tag($0.0) } }
+                    .pickerStyle(.menu).labelsHidden().fixedSize().help("What the bars are split by")
+            }
+            VStack(spacing: 5) {
+                HStack(alignment: .bottom, spacing: range == "30d" ? 3 : (range == "7d" ? 10 : 4)) {
+                    ForEach(d.slots) { x in column(x, d, top: top) }
+                }
+                .frame(height: 104)
                 HStack {
-                    Text(label(s.first!.start))
+                    Text(label(d.slots.first!.start))
                     Spacer()
-                    Text(label(s[s.count / 2].start))
+                    Text(label(d.slots[d.slots.count / 2].start))
                     Spacer()
                     Text(range == "24h" ? "now" : "today")
                 }
-                .font(.ui(size: 11)).monospacedDigit().foregroundStyle(Theme.soft).accessibilityHidden(true)
+                .font(.ui(size: 11)).monospacedDigit().foregroundStyle(Theme.faint).accessibilityHidden(true)
             }
         }
         .padding(16)
         .card()
     }
 
-    private func legend(_ text: String, _ c: Color) -> some View {
-        HStack(spacing: 6) { Rectangle().fill(c).frame(width: 8, height: 8); Text(text).font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.soft) }
-            .lineLimit(1).fixedSize().accessibilityElement(children: .combine)
+    private func legend(_ name: String, _ n: Int, _ c: Color, id: String) -> some View {
+        Button {
+            guard id != Self.other else { return }
+            switch nav.split {
+            case "session": nav.session = nav.session == id ? "" : id
+            case "key": nav.keyName = nav.keyName == id ? "" : id
+            case "project": nav.project = nav.project == id ? "" : id
+            default: nav.who = nav.who == id ? "all" : id
+            }
+        } label: {
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 9, height: 9)
+                Text(name).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                Text("\(n)").foregroundStyle(Theme.soft).monospacedDigit()
+            }
+            .font(.ui(size: 12, weight: .medium)).frame(maxWidth: S(260), alignment: .leading).fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(id == Self.other ? "The rest, together" : "Show only \(name). Click again for everything")
     }
+
+    @ViewBuilder private func column(_ x: Slot, _ d: (slots: [Slot], order: [String], labels: [String: String]), top: CGFloat) -> some View {
+        let picked = nav.slot == x.start
+        let i = x.id, n = d.slots.count
+        VStack(spacing: 2) {
+            Spacer(minLength: 0)
+            if x.blocked > 0 {
+                Diamond().padding(.bottom, 1)
+                    .onHover { over = $0 ? Over(slot: i, group: nil) : (over == Over(slot: i, group: nil) ? nil : over) }
+            }
+            ForEach(d.order.reversed(), id: \.self) { g in
+                if let p = x.parts[g], p.commands > 0 {
+                    let on = over == Over(slot: i, group: g)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color(g, d.order))
+                        .frame(width: barWidth, height: max(3, 84 * CGFloat(p.commands) / top - 2))
+                        .opacity(over == nil || on ? 1 : 0.45)
+                        .onHover { over = $0 ? Over(slot: i, group: g) : (on ? nil : over) }
+                }
+            }
+            if x.total == 0 { Rectangle().fill(Theme.line).frame(width: barWidth, height: 1) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .background(picked ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .opacity(nav.slot == nil || picked ? 1 : 0.35)
+        .contentShape(Rectangle())
+        .onTapGesture { if x.total + x.blocked > 0 { nav.pick(slot: x.start) } }
+        .overlay(alignment: i < n / 3 ? .topLeading : (i > n * 2 / 3 ? .topTrailing : .top)) {
+            if let o = over, o.slot == i { tip(x, o.group, d.labels, d.order).fixedSize().allowsHitTesting(false) }
+        }
+        .zIndex(over?.slot == i ? 1 : 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(span(x.start)): \(Fmt.count(x.total, "command"))" + (x.blocked > 0 ? ", \(x.blocked) blocked" : ""))
+        .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { nav.pick(slot: x.start) }
+    }
+
+    private var barWidth: CGFloat { range == "30d" ? 8 : (range == "7d" ? 22 : 10) }
+
+    /// What a part of a bar stands for: who or what, when, how many, with which keys.
+    private func tip(_ x: Slot, _ group: String?, _ labels: [String: String], _ order: [String]) -> some View {
+        let ids: [String] = group.map { [$0] } ?? order.filter { (x.parts[$0]?.blocked ?? 0) > 0 }
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(span(x.start)).font(.ui(size: 11)).foregroundStyle(Theme.soft).monospacedDigit()
+            ForEach(ids, id: \.self) { g in
+                let p = x.parts[g] ?? Part()
+                HStack(spacing: 6) {
+                    if group == nil { Diamond() } else { RoundedRectangle(cornerRadius: 2).fill(color(g, order)).frame(width: 8, height: 8) }
+                    Text(labels[g] ?? g).font(.ui(size: 12, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                }
+                if group != nil {
+                    Text(Fmt.count(p.commands, "command") + keys(p)).font(.ui(size: 12)).foregroundStyle(Theme.ink)
+                }
+                if p.blocked > 0 { Text("\(p.blocked) blocked").font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.blocked) }
+            }
+            if group != nil { Text("Click for only these commands").font(.ui(size: 11)).foregroundStyle(Theme.faint) }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.edge))
+        .offset(y: -8)
+    }
+
+    private func keys(_ p: Part) -> String {
+        guard nav.split != "key", !p.keys.isEmpty else { return "" }
+        let k = p.keys.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key)
+        return " with " + k.prefix(3).joined(separator: ", ") + (k.count > 3 ? " and \(k.count - 3) more" : "")
+    }
+
     private func label(_ d: Date) -> String { range == "24h" ? d.formatted(date: .omitted, time: .shortened) : Fmt.short(d) }
-    private func tip(_ x: Slot) -> String { "\(label(x.start)): \(x.agent) by AI agents, \(x.you) by you, \(x.blocked) stopped" }
+    private func span(_ d: Date) -> String {
+        guard range == "24h", let end = Calendar.current.date(byAdding: .hour, value: 1, to: d) else { return d.formatted(.dateTime.weekday(.wide).day().month(.wide)) }
+        return d.formatted(date: .omitted, time: .shortened) + "–" + end.formatted(date: .omitted, time: .shortened)
+    }
 }
 
 /// "Claude Code in ~/api   3 commands, 1 blocked", opening to its commands.
@@ -282,7 +433,14 @@ struct TaskEntries: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(all ? task.entries : Array(task.entries.prefix(12))) { EntryRow(e: $0) }
-            if task.entries.count > 12, !all { Button("\(task.entries.count - 12) more") { all = true }.buttonStyle(LinkButton()) }
+            HStack(spacing: 14) {
+                if task.entries.count > 12, !all { Button("\(task.entries.count - 12) more") { all = true }.buttonStyle(LinkButton()) }
+                if task.isUse, let r = task.entries.first?.ref {
+                    Button { Nav.shared.open(.trace(r)) } label: { MoreLabel("Trace this session") }.buttonStyle(LinkButton())
+                        .help("Every command of the session on a line of time, with what was blocked and what got through")
+                }
+            }
+            .padding(.top, 2)
         }
     }
 }
@@ -309,6 +467,10 @@ struct EntryRow: View {
             Spacer(minLength: 8)
             Text([failed ? e.exit : nil, (e.took ?? e.duration_ms).flatMap { $0 > 0 ? Fmt.took($0) : nil }, e.time.formatted(date: .omitted, time: .shortened)].compactMap { $0 }.joined(separator: "  "))
                 .font(.ui(size: 12)).monospacedDigit().foregroundStyle(Theme.soft).fixedSize().help(e.time.formatted(date: .abbreviated, time: .standard) + (e.parent.map { ", started by \($0)" } ?? ""))
+            if let r = e.ref {
+                Button(blocked ? "Why?" : "Trace") { Nav.shared.open(.trace(r)) }.buttonStyle(LinkButton()).fixedSize()
+                    .help(blocked ? "Why it was blocked, and whether it got through later" : "Why it got the key, how it ended, and what came after")
+            }
         }
         .accessibilityElement(children: .combine)
     }

@@ -944,7 +944,23 @@ ocluso log -f                      # follow live
 ocluso log --session 0b7f9c9e      # one conversation of an AI agent
 ocluso log --id a1b2c3d4e5f6       # one use from start to end; the id is in the last column
 ocluso log --leaked                # paste a key that turned up somewhere: who used it here?
+ocluso log --trace a1b2c3d4        # why it was blocked or let through, and what came of it
 ```
+
+**Why was it blocked, and was it let through later?** `ocluso log --trace REF` answers that for any line:
+a blocked command, a use of a key, a check or a change. It says why Ocluso stopped it or let it through, then
+what came of it: for a block, whether the agent got the key later and what changed in between (you let it use
+the key, approved the folder, answered its request, or it used the key in a command instead of reading it);
+for a use, how it ended, and whether the key was hidden in the output. Below that come the rest of the session
+and your changes to the same keys or folder. Every line in `ocluso log --json` has its `ref`.
+
+**Worth a look.** The trace also points out what in an agent's session stands out against what was normal
+before it: a key sent with `curl`, `wget`, `nc` or the like to a host no command sent it to before; repeated
+tries to see, copy or list keys; a key used in a folder it was never used in; four or more different keys in one
+session; a key printed in a command's output (and hidden). These are facts to judge, not a verdict: Ocluso
+sees only what goes through it, can't tell intent, and an agent that hides what it is looks like you. In the app, each
+line in **Activity** has **Trace** (**Why?** on a block): what happened, and the session on a line of time,
+with a dashed line from a block to the use that got the key later.
 
 The file is mode 0600. At 10 MB it becomes `audit.log.1`, and nine older files are kept: more than a year for most
 people. Each event is also mirrored to

@@ -154,6 +154,12 @@ var places = map[string]*place{
 				if recent(l.Time, now) { // receivers refuse old ones; without it the observed time counts
 					recs[i]["timeUnixNano"] = fmt.Sprint(l.Time.UnixNano())
 				}
+				// Level trace knows the agent's session: each session is one trace, and each
+				// use of a key one span in it, so the receiver can show a session as a trace.
+				if l.Session != "" {
+					recs[i]["traceId"] = idHex(l.Session, 16)
+					recs[i]["spanId"] = idHex(firstOf(l.ID, fmt.Sprint(l.Device, l.Seq)), 8)
+				}
 			}
 			b, _ := json.Marshal(kv{"resourceLogs": []kv{{"resource": kv{"attributes": []kv{str("service.name", "ocluso")}}, "scopeLogs": []kv{{"scope": kv{"name": "ocluso"}, "logRecords": recs}}}}})
 			return b
@@ -322,4 +328,21 @@ func (d *Dest) splunkAck(ctx context.Context, answer []byte, ask func([]byte) ([
 			return nil
 		}
 	}
+}
+
+// idHex makes a stable OpenTelemetry id of n bytes from s, in hex as OTLP/JSON wants it.
+// Not all zeros: receivers treat that as no id.
+func idHex(s string, n int) string {
+	h := sha256.Sum256([]byte("ocluso-trace\x00" + s))
+	if bytes.Count(h[:n], []byte{0}) == n {
+		h[0] = 1
+	}
+	return hex.EncodeToString(h[:n])
+}
+
+func firstOf(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

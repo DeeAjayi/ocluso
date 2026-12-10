@@ -127,6 +127,7 @@ struct MainLayout: View {
         case .key(let n):
             if let t = store.tokens.first(where: { $0.name == n }) { KeyPage(token: t).id(n) } else { gone }
         case .folder(let f): FolderPage(folder: f).id(f)
+        case .trace(let r): TracePage(ref: r).id(r)
         case .tool, .server, .health: IntegrationDetail()
         default: gone
         }
@@ -667,6 +668,7 @@ struct ListRow: View {
             let p = store.problems
             Row2(title: "Your setup", detail: p.count == 1 ? p[0].title : "\(p.count) things to fix", tint: Theme.warn) { SymbolMark(symbol: "stethoscope", tint: Theme.warn) } action: { EmptyView() }
         case .plain: Row1(title: "Keys in plain text") { SymbolMark(symbol: "eye", tint: Theme.warn) }
+        case .trace: Row1(title: "What happened") { SymbolMark(symbol: "point.topleft.down.to.point.bottomright.curvepath", tint: Theme.accent) }
         }
     }
 
@@ -684,6 +686,7 @@ struct ListRow: View {
         case .server(let id): return store.integrations?.mcp_servers?.first { $0.id == id }.map { "\($0.title), MCP server, \(IntegrationWords.server($0.status))" } ?? ""
         case .health: return "Your setup, \(Fmt.count(store.problems.count, "thing")) to fix"
         case .plain: return "Keys in plain text"
+        case .trace: return "What happened"
         }
     }
 }

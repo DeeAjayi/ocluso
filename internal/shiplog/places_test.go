@@ -349,3 +349,31 @@ func TestPlaceAddresses(t *testing.T) {
 		}
 	}
 }
+
+// With a session (level trace), OTLP records carry a trace id per session and a span id per use.
+func TestOTLPTraceIDs(t *testing.T) {
+	now := time.Now()
+	body := places["otlp"].body([]line{
+		{text: []byte(`{}`), Record: Record{Seq: 1, Time: now, Event: "access", ID: "use1", Session: "s-1"}},
+		{text: []byte(`{}`), Record: Record{Seq: 2, Time: now, Event: "end", ID: "use1", Session: "s-1"}},
+		{text: []byte(`{}`), Record: Record{Seq: 3, Time: now, Event: "denied", Session: "s-1"}},
+		{text: []byte(`{}`), Record: Record{Seq: 4, Time: now, Event: "access", ID: "use2"}},
+	}, now)
+	var x struct {
+		ResourceLogs []struct {
+			ScopeLogs []struct {
+				LogRecords []struct{ TraceID, SpanID string } `json:"logRecords"`
+			} `json:"scopeLogs"`
+		} `json:"resourceLogs"`
+	}
+	if err := json.Unmarshal(body, &x); err != nil {
+		t.Fatal(err)
+	}
+	r := x.ResourceLogs[0].ScopeLogs[0].LogRecords
+	if len(r[0].TraceID) != 32 || len(r[0].SpanID) != 16 || r[0].TraceID != r[2].TraceID || r[0].SpanID != r[1].SpanID || r[0].SpanID == r[2].SpanID {
+		t.Fatalf("ids: %+v", r)
+	}
+	if r[3].TraceID != "" || r[3].SpanID != "" {
+		t.Fatalf("no session, but ids: %+v", r[3])
+	}
+}

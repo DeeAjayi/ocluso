@@ -248,9 +248,13 @@ struct AuditEntry: Codable, Identifiable, Hashable {
     /// For "access": how the command ended. Filled in by `joined`.
     var exit: String?
     var took: Int?
+    /// What `log --trace` takes. Uses have their id; anything else a ref made from when and what.
+    var ref: String?
+    /// In a trace: focus | session | change.
+    var role: String?
 
     enum CodingKeys: String, CodingKey {
-        case time, event, actor, client, via, tokens, command, cwd, pid, parent, session, result, duration_ms, hidden
+        case time, event, actor, client, via, tokens, command, cwd, pid, parent, session, result, duration_ms, hidden, ref, role
         case entryID = "id"
     }
 

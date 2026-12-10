@@ -34,7 +34,7 @@ final class Nav: ObservableObject {
     /// `keys` is what needs you. `vault` is every key. The first five are the main places; the rest sit lower in the sidebar.
     enum Page: String, CaseIterable { case keys = "Needs you", vault = "Keys", activity = "Activity", access = "Access", projects = "Projects", integrations = "Agents", clean = "Clean up", breakIn = "Break-in" }
     enum Item: Hashable {
-        case ask(String), key(String), tip(String), folder(String), task(String), command(String), tool(String), server(String), health, plain
+        case ask(String), key(String), tip(String), folder(String), task(String), command(String), tool(String), server(String), health, plain, trace(String)
     }
     struct Group: Identifiable {
         var id: String { title }
@@ -72,6 +72,8 @@ final class Nav: ObservableObject {
     @Published var session = "" // an agent's own session id
     @Published var keyName = ""
     @Published var range = "24h"
+    /// What the chart's bars are split by: who | session | key | project.
+    @Published var split = UserDefaults.standard.string(forKey: "activitySplit") ?? "who" { didSet { UserDefaults.standard.set(split, forKey: "activitySplit") } }
     /// The hour or day picked in the chart: only what happened then is listed.
     @Published var slot: Date?
     @Published private(set) var older: [ActivityTask]? // beyond the 24 hours the store keeps
@@ -260,7 +262,7 @@ final class Nav: ObservableObject {
         query = ""
         chosen[page] = i
         switch i {
-        case .key, .folder, .tool, .server, .health: opened = i
+        case .key, .folder, .tool, .server, .health, .trace: opened = i
         default: opened = nil
         }
     }
@@ -333,7 +335,7 @@ final class Nav: ObservableObject {
         case .tool(let id): return store.tools.first { $0.id == id }.flatMap { toolAction($0) } ?? (opened == nil ? MenuEntry(title: "Open") { [weak self] in self?.open(.tool(id)) } : nil)
         case .server(let id): return store.integrations?.mcp_servers?.first { $0.id == id }.flatMap { serverAction($0) }
         case .health: return MenuEntry(title: "Check again", enabled: !store.busy) { [store] in Task { await store.retry() } }
-        case .plain: return nil
+        case .plain, .trace: return nil
         case nil: return page == .keys && store.tokens.isEmpty && store.loadState == .loaded && q.isEmpty ? firstStep : nil
         }
     }

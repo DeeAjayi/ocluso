@@ -15,7 +15,7 @@ import (
 func (a *App) cmdLog(in []string) error {
 	p, err := parse(in, []spec{{"since", "", kString}, {"token", "t", kString}, {"agents", "", kBool},
 		{"event", "", kString}, {"limit", "n", kString}, {"json", "", kBool}, {"follow", "f", kBool}, {"verify", "", kBool},
-		{"session", "", kString}, {"id", "", kString}, {"leaked", "", kBool},
+		{"session", "", kString}, {"id", "", kString}, {"leaked", "", kBool}, {"trace", "", kString},
 		{"to", "", kOpt}, {"level", "", kString}, {"preview", "", kBool}, {"send", "", kBool}, {"stdin", "", kBool}, {"ca-file", "", kString}, {"yes", "y", kBool}}, false)
 	if err != nil {
 		return err
@@ -27,6 +27,9 @@ func (a *App) cmdLog(in []string) error {
 		if p.has(o) && !(o == "stdin" && p.has("leaked")) {
 			return usagef("--%s only goes with --to", o)
 		}
+	}
+	if p.has("trace") {
+		return a.logTrace(p.str("trace"), p.has("json"))
 	}
 	if p.has("verify") {
 		return a.verifyLog(p)
@@ -62,9 +65,18 @@ func (a *App) cmdLog(in []string) error {
 		if entries == nil {
 			entries = []audit.Entry{}
 		}
+		// Each with its ref, which --trace takes; uses have their id as ref.
+		type withRef struct {
+			audit.Entry
+			Ref string `json:"ref"`
+		}
+		out := make([]withRef, len(entries))
+		for i, e := range entries {
+			out[i] = withRef{e, traceRef(e)}
+		}
 		enc := json.NewEncoder(a.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"entries": entries, "path": audit.Path()})
+		return enc.Encode(map[string]any{"entries": out, "path": audit.Path()})
 	}
 	if len(entries) == 0 && !p.has("follow") {
 		a.printf("No matching activity in %s\n", audit.Path())

@@ -94,6 +94,9 @@ update first; if you set one yourself and go back to an older version, that one 
 | Elasticsearch | `elastic+https://es.example.com:9243/ocluso-activity` (the index or data stream) | The `encoded` form of an API key that has only `create_doc` and `auto_configure` on that index: it can't read, change or delete documents |
 | OpenTelemetry (OTLP/HTTP with JSON) | `otlp+https://collector.example.com:4318`, Grafana Cloud `otlp+https://otlp-gateway-REGION.grafana.net/otlp` | `TOKEN` (sent as Bearer) or `USER:TOKEN` (Basic). What it may do depends on the product; with Grafana Cloud, `logs:write` only |
 
+With `--level trace`, OpenTelemetry records also carry a trace id for each AI session and a span id for each use of a key, so
+the receiver (Grafana, Datadog, Honeycomb…) can show an agent's session as one trace. Records without a session have none.
+
 The token lies on every laptop, and with a policy everybody there can read it. Where the product has none that can only add lines (Datadog, many
 OTLP products), or wants another header than `Authorization`, send to a collector of your own, such as Vector or the OpenTelemetry Collector, and
 keep the product's key there. Anybody with the token can add false lines, so don't take a single line for proof.
