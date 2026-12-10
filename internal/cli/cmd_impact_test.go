@@ -77,7 +77,7 @@ func TestImpact(t *testing.T) {
 		"ocluso rotate GH --check",
 		"ocluso then updates 1 copy itself",
 		"Change 1 copy by hand, then: ocluso send GH --by-hand PLACE",
-		"Restart anything still running in the 1 folder above", // not the quiet one
+		"Restart anything still running in " + folderLabel(busy) + "\n", // not the quiet one
 		"If the old key still works, revoke it: https://github.com/settings/",
 		impactCoverage,
 	} {

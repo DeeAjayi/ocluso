@@ -613,6 +613,10 @@ final class TokenStore: ObservableObject {
 
     // MARK: Where keys are used
 
+    /// Copies of a key elsewhere, as `ocluso where` knows them.
+    func copies(of name: String) -> [WhereResponse.Copy] {
+        places?.tokens.first { $0.name == name }?.copies ?? []
+    }
     func folders(of name: String) -> [WhereResponse.Place] {
         (places?.tokens.first { $0.name == name }?.places ?? []).sorted { ($0.last ?? .distantPast, $1.folder) > ($1.last ?? .distantPast, $0.folder) }
     }

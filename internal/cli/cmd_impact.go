@@ -199,14 +199,17 @@ func impactSteps(t *store.Token, v impactView) []string {
 	if hand > 0 {
 		steps = append(steps, fmt.Sprintf("Change %s by hand, then: ocluso send %s --by-hand PLACE", plural(hand, "copy"), name))
 	}
-	live := 0
+	var live []string
 	for _, x := range v.Places {
 		if x.Exists && !x.Stale && x.Folder != "/" {
-			live++
+			live = append(live, x.label())
 		}
 	}
-	if live > 0 {
-		steps = append(steps, fmt.Sprintf("Restart anything still running in the %s above", plural(live, "folder")))
+	switch n := len(live); {
+	case n > 3:
+		steps = append(steps, fmt.Sprintf("Restart anything still running in the %d folders used lately", n))
+	case n > 0:
+		steps = append(steps, "Restart anything still running in "+strings.Join(live, ", "))
 	}
 	if t.AWSProfile == "" && t.KeyFile == nil && t.Kube == nil {
 		if page != "" {
