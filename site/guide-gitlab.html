@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GitLab, glab and self-hosted GitLab with ocluso · Ocluso</title>
+  <meta name="description" content="Store a GitLab token once and use it with glab, Terraform and scripts. Self-hosted servers, automatic rotation by GitLab, and masked CI/CD variables that follow the new value.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-gitlab.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="GitLab, glab and self-hosted GitLab with ocluso">
+  <meta property="og:description" content="Store a GitLab token once and use it with glab, Terraform and scripts. Self-hosted servers, automatic rotation by GitLab, and masked CI/CD variables that follow the new value.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-gitlab.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "GitLab, glab and self-hosted GitLab with ocluso", "description": "Store a GitLab token once and use it with glab, Terraform and scripts. Self-hosted servers, automatic rotation by GitLab, and masked CI/CD variables that follow the new value.", "url": "https://ocluso.example.com/guide-gitlab.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-gitlab.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html" aria-current="page">Docs</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">GitLab, glab and self-hosted GitLab with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 4 min read</p>
+<p class="doc-lede">GitLab is the one provider where ocluso can replace a token without you pasting anything: GitLab makes the new one and revokes the old one in the same step.</p>
+<figure class="diagram"><img src="diagram-gitlab.svg?v=dev" alt="ocluso rotate --auto asks GitLab to rotate the token. GitLab returns a new token with the same scopes and revokes the old one. Ocluso stores the new token and replaces the CI/CD variables it sent." width="460" height="544" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td><code>glab</code>, the Terraform GitLab provider, scripts and <code>curl</code>, GitLab.com and your own GitLab server, CI/CD variables</td></tr><tr><th scope="row">What ocluso keeps</th><td>a personal, project or group access token</td></tr><tr><th scope="row">What a command gets</th><td><code>GITLAB_TOKEN</code> in its environment only, hidden in its output</td></tr><tr><th scope="row">Set up in</th><td>1 minute</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<p><code>glab auth login</code> saves your token in glab's config file, and GitLab tokens often carry the <code>api</code> scope.</p>
+<ul><li><strong>glab keeps the token in a plain file</strong>, <code>~/.config/glab-cli/config.yml</code>, where any program can read it.</li><li>**<code>api</code> is nearly everything.** A token with the <code>api</code> scope reads and writes every project you can reach, and as a maintainer it can change CI/CD settings and read their variables.</li><li><strong>Tokens last up to a year.</strong> GitLab makes personal tokens expire, but often a year away, and a leaked one works until then.</li><li><strong>CI/CD variables are visible by default.</strong> A variable added in the settings isn't masked unless you choose it, so a job that prints its environment shows it in the job log.</li><li><strong>Copies in CI fall behind.</strong> After you replace a token by hand, the project variables still hold the old one.</li></ul>
+<h2 id="set-it-up">Set it up</h2>
+<p>Make a token with the scopes you need (<code>api</code> for glab, <code>read_api</code> if you only read), then:</p>
+<figure class="code"><pre><code>ocluso add GITLAB_TOKEN --for glab,tofu,terraform --rotate-every 90d</code></pre></figure>
+<p>Ocluso recognises a <code>glpat-</code> token and checks it with GitLab's <code>personal_access_tokens/self</code> endpoint, which also gives the real end date. A revoked or inactive token shows as invalid in <code>ocluso list</code>.</p>
+<p>If you signed in with <code>glab auth login</code> before, remove the token glab saved in its own config (<code>glab auth logout</code>), so it isn't lying in a file next to the one ocluso keeps.</p>
+<p>Every day:</p>
+<figure class="code"><pre><code>glab mr list
+glab ci status
+tofu plan</code></pre></figure>
+<h2 id="your-own-gitlab-server">Your own GitLab server</h2>
+<p>The server's address belongs to the token, so ocluso never sends it anywhere else:</p>
+<figure class="code"><pre><code>ocluso add GITLAB_WORK --provider gitlab --api-url https://gitlab.acme.com --env GITLAB_TOKEN --for glab</code></pre></figure>
+<p>Use <code>--env</code> so glab still finds it as <code>GITLAB_TOKEN</code>. In a repository that talks to that server only, you can swap tokens per folder:</p>
+<figure class="code"><pre><code>cd ~/work/acme-repo &amp;&amp; ocluso use GITLAB_TOKEN=GITLAB_WORK</code></pre></figure>
+<h2 id="rotation-that-gitlab-does-itself">Rotation that GitLab does itself</h2>
+<figure class="code"><pre><code>ocluso rotate GITLAB_TOKEN --auto</code></pre></figure>
+<p><strong>What ocluso does.</strong> It calls GitLab's rotate endpoint with the current token. GitLab creates a new token with the same scopes and revokes the old one at once. Ocluso stores the new value straight away, so you never see or paste it, and records the rotation date. Run it on a schedule, or when <code>ocluso list</code> says rotation is due.</p>
+<p>Because the old token stops working immediately, anything that held a copy breaks. That's the point of <code>send</code> below.</p>
+<h2 id="masked-ci-cd-variables-that-follow-the-new-value">Masked CI/CD variables that follow the new value</h2>
+<figure class="code"><pre><code>ocluso send DEPLOY_KEY gitlab:acme/shop                 # a masked variable for protected branches
+ocluso send DEPLOY_KEY gitlab:acme/shop --env staging   # only for that environment
+ocluso send DEPLOY_KEY gitlab:gitlab.acme.com/acme/shop # your own server</code></pre></figure>
+<p>Ocluso signs in to GitLab with a token kept in ocluso (<code>GITLAB_TOKEN</code> with the <code>api</code> scope and Maintainer role, or the one you name with <code>--login</code>) and talks to GitLab's API over HTTPS. The value counts for jobs that start from then on.</p>
+<ul><li>The variable is masked in job logs and only for protected branches. <code>--all-branches</code> is for a new variable that every branch may use.</li><li>GitLab can't mask values under 8 characters or with spaces, so ocluso doesn't send those.</li><li>Ocluso notices if somebody changed the variable in GitLab, by a fingerprint of the value, and leaves it alone. For hidden variables it can't tell, so it asks.</li><li>After <code>ocluso rotate</code>, the copy in GitLab is replaced too. Maintainers of the project can still read it.</li></ul>
+<h2 id="after-a-break-in">After a break-in</h2>
+<figure class="code"><pre><code>ocluso hacked --cancel --dry-run
+ocluso hacked --cancel</code></pre></figure>
+<p>GitLab lets a token revoke itself, and ocluso then checks that it is refused. For a token from your company's server that GitLab.com never knew, it says <code>NOT SURE</code> rather than guessing.</p>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso check GITLAB_TOKEN
+glab auth status
+ocluso send          # every copy, and which are out of date</code></pre></figure>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row">A stored token has no rotation schedule</th><td>only GitLab's own end date reminds you</td><td><code>--rotate-every 90d</code>, then <code>ocluso rotate GITLAB_TOKEN --auto</code></td></tr><tr><th scope="row">glab gets the token for every command, also when an AI agent runs it</th><td>an agent can merge, change settings or read CI variables as you</td><td><code>--no-agents</code>, or a project token with <code>read_api</code> for agents</td></tr><tr><th scope="row"><code>ocluso send</code> makes a masked variable for protected branches only</th><td>the safe default; <code>--all-branches</code> opens it to every branch</td><td>keep it, and protect the branches that deploy</td></tr><tr><th scope="row"><code>rotate --auto</code> revokes the old token at once</th><td>anything still holding the old one stops working</td><td>send copies with <code>ocluso send</code> first, so they are replaced too</td></tr></tbody></table></div>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It doesn't shorten a token's rights. Prefer project or group tokens with the narrowest scope.</li><li>A CI/CD variable can be read by the jobs that use it and by maintainers. Ocluso keeps it current, not secret from them.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Node.js, npm and .env files with ocluso · Ocluso</title>
+  <meta name="description" content="Run Next.js, Vite and Express apps with real keys while .env holds only references. Private registries in .npmrc, npm publish logins, monorepos, and installs that get no keys.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-node.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Node.js, npm and .env files with ocluso">
+  <meta property="og:description" content="Run Next.js, Vite and Express apps with real keys while .env holds only references. Private registries in .npmrc, npm publish logins, monorepos, and installs that get no keys.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-node.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Node.js, npm and .env files with ocluso", "description": "Run Next.js, Vite and Express apps with real keys while .env holds only references. Private registries in .npmrc, npm publish logins, monorepos, and installs that get no keys.", "url": "https://ocluso.example.com/guide-node.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-node.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html" aria-current="page">Docs</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Node.js, npm and .env files with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 5 min read</p>
+<p class="doc-lede">A Node project's <code>.env</code> is read by your app, and by every AI agent that opens the folder. Ocluso turns it into a file of references, so <code>npm run dev</code> still gets real keys and the file itself is safe to show.</p>
+<figure class="diagram"><img src="diagram-node.svg?v=dev" alt=".env holds a reference. npm run dev starts through ocluso, which fills in the references from .env and .env.local and starts the app with the real values. npm install gets none of the app&#x27;s keys." width="460" height="544" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td>npm, pnpm, yarn, bun; Next.js, Vite, Express, node's own <code>--env-file</code>, dotenv; <code>.npmrc</code> and <code>.yarnrc.yml</code></td></tr><tr><th scope="row">What ocluso keeps</th><td>the keys from <code>.env</code>, your registry token, npm's login</td></tr><tr><th scope="row">What a command gets</th><td>the real keys in the environment of <code>npm run …</code>, <code>pnpm dev</code> and the like; the registry token for installs</td></tr><tr><th scope="row">Set up in</th><td>1 minute per project</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<p>Every Node framework reads <code>.env</code>, and the file is plain text in the project folder.</p>
+<ul><li>**AI agents read <code>.env</code>.** Coding agents open files to understand a project. <code>.gitignore</code> keeps <code>.env</code> out of git, not out of the agent's context, so the keys go to the model provider with the conversation.</li><li><strong>Install scripts get your environment.</strong> With keys exported in your shell, <code>npm install</code> hands them to the install script of every dependency, including one that was compromised yesterday.</li><li>**<code>npm login</code> tokens publish.** The token in <code>~/.npmrc</code> can publish every package you maintain. Stolen ones are how malicious versions of popular packages get released.</li><li><strong>Keys leak into the bundle.</strong> A variable named <code>NEXT_PUBLIC_…</code> or <code>VITE_…</code> is compiled into JavaScript that every visitor downloads.</li><li>**<code>.env</code> spreads.** It gets sent in Slack to new teammates, copied into Docker images and kept in backups.</li></ul>
+<h2 id="convert-the-project-s-env">Convert the project's .env</h2>
+<figure class="code"><pre><code>cd shop
+ocluso convert --dry-run     # the plan, with a reason for each line
+ocluso convert               # asks once</code></pre></figure>
+<p>Afterwards:</p>
+<figure class="code"><pre><code># .env
+PORT=3000
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+STRIPE_SECRET_KEY=ocluso://SHOP_STRIPE_SECRET_KEY
+OPENAI_API_KEY=ocluso://OPENAI_API_KEY</code></pre></figure>
+<figure class="code"><pre><code>npm run dev       # works as before, with the real keys</code></pre></figure>
+<p><strong>What ocluso does.</strong> It stores each secret, reads it back, then writes the reference in its place in one step. Comments, quotes, order and line endings stay. A key you already have in ocluso is reused; a new one is named after the folder, so a cloned project's key never becomes "your" <code>OPENAI_API_KEY</code> elsewhere. <code>convert</code> also links the project's runner (npm, pnpm, yarn or bun), so <code>npm run dev</code> fills in the references without a prefix.</p>
+<p>When <code>npm run dev</code> starts, ocluso reads <code>.env</code> and <code>.env.local</code>, fills in only the references and puts the real values in the environment. Your app's own loader (dotenv, Next.js, Vite, <code>node --env-file</code>) leaves variables alone that are already set, so it uses them.</p>
+<p><strong>Left as they are, with the reason:</strong> ordinary settings like <code>PORT</code>, values with <code>$</code>, <code>\</code> or <code>#</code> that loaders read differently, a variable that <code>.env.test</code> or another mode file also sets, and AWS keys (they would win over your AWS profile). Choose such a variable yourself with <code>--only VAR</code>.</p>
+<h2 id="what-reads-the-file-without-ocluso">What reads the file without ocluso</h2>
+<p>A program started without ocluso gets the text <code>ocluso://SHOP_STRIPE_SECRET_KEY</code>, and so do programs that read only the file:</p>
+<ul><li><code>dotenv</code> with <code>override: true</code></li><li>Docker Compose's <code>env_file:</code> (see <a href="guide-docker.html">Docker</a>)</li><li>a Makefile, direnv or script that sources <code>.env</code></li></ul>
+<p>The plan warns about those it finds in the folder. To start anything with the references filled in: <code>ocluso run -- COMMAND</code>.</p>
+<h2 id="installs-get-no-keys">Installs get no keys</h2>
+<p><code>npm install</code>, <code>npx</code>, <code>yarn add</code>, <code>pnpm add</code> and <code>bun install</code> run code from every dependency. Without a prefix they get none of your app's keys. If an install really needs one, say so: <code>ocluso run -t NAME -- npm install</code>.</p>
+<h2 id="a-private-registry-in-npmrc">A private registry in .npmrc</h2>
+<figure class="code"><pre><code>ocluso convert .npmrc</code></pre></figure>
+<p>The project's <code>.npmrc</code> keeps <code>${NPM_TOKEN}</code>:</p>
+<figure class="code"><pre><code>//npm.pkg.github.com/:_authToken=${NPM_TOKEN}
+@acme:registry=https://npm.pkg.github.com</code></pre></figure>
+<p><code>npm install</code> in that folder gets the registry's token and none of your app's keys; <code>npm run dev</code> gets it the other way round. Started without ocluso, the registry refuses you. Yarn 2+ works the same with <code>.yarnrc.yml</code>. pnpm ignores variables in a project's <code>.npmrc</code>, and a variable in <code>~/.npmrc</code> would be open to every project you download, so both are left alone.</p>
+<p>Use a read-only token here: every package's install script runs while it is in the environment.</p>
+<h2 id="npm-s-own-login-publishing">npm's own login (publishing)</h2>
+<p><code>npm login</code> writes a token into <code>~/.npmrc</code>. Move it:</p>
+<figure class="code"><pre><code>ocluso logins move npm
+npm publish</code></pre></figure>
+<p><code>npm publish</code>, <code>npm whoami</code> and the like get the token. An install gets none, because its scripts could read it. For private packages: <code>ocluso run -t NPM_LOGIN -- npm install</code>. pnpm, yarn and bun are signed out of that registry.</p>
+<h2 id="monorepos">Monorepos</h2>
+<figure class="code"><pre><code>ocluso shims add node</code></pre></figure>
+<p>Each package gets the keys of its own <code>.env</code>, by the folder <code>node</code> runs in.</p>
+<h2 id="teammates">Teammates</h2>
+<figure class="code"><pre><code>ocluso convert --example        # writes .env.example: names and references, no values
+git add .env.example</code></pre></figure>
+<p>A teammate copies it to <code>.env</code> and runs <code>ocluso trust</code>, which shows every reference and asks; references that came with a repository do nothing before that. If a key is missing, <code>ocluso run</code> names it and doesn't start the command, and <code>ocluso add NAME</code> fills the gap. To get keys from your 1Password vault instead, see <a href="guide-1password.html">1Password</a>. <code>ocluso project check</code> lists keys the code reads that nobody has written down, with file and line.</p>
+<h2 id="ai-calls-that-never-see-the-key">AI calls that never see the key</h2>
+<p>For OpenAI and Anthropic SDKs in Node, a stand-in keeps the real key out of your process altogether:</p>
+<figure class="code"><pre><code>ocluso edit OPENAI_API_KEY --stand-in
+npm run dev</code></pre></figure>
+<p>See <a href="guide-python-ai.html">Python and AI SDKs</a> for how that works; it is the same for Node.</p>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso dotenv                    # which keys the env files refer to, and which are still plain text
+ocluso doctor
+ocluso log --since 1h            # which keys `npm run dev` got, from which folder</code></pre></figure>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row"><code>convert</code> links npm (or pnpm, yarn, bun) in the project</th><td>every <code>npm run</code> script there gets the keys: <code>test</code> and <code>lint</code> too, which run third-party tools</td><td><code>convert --no-shim</code>, then <code>ocluso run -- npm run dev</code> only where keys are needed</td></tr><tr><th scope="row">AI agents may use the project's keys through <code>npm run</code></th><td>an agent can start the app with live keys, and the app can print them</td><td><code>--no-agents</code> on live keys; test keys for development</td></tr><tr><th scope="row">The app gets the real key</th><td>your app, its dependencies and its logs hold it</td><td><code>--stand-in</code> for OpenAI, Anthropic, Gemini and Groq keys</td></tr><tr><th scope="row"><code>logins move npm</code> keeps your publishing token</th><td><code>npm publish</code> on this machine publishes as you</td><td>a granular token for one package, and two-factor publishing at npm</td></tr><tr><th scope="row">References that came with a repository do nothing before <code>ocluso trust</code></th><td>the safe default</td><td>read the list before you approve it</td></tr></tbody></table></div>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>Your app holds the real key while it runs, and can log it. Ocluso hides keys in terminal output, not in your app's log files.</li><li><code>NEXT_PUBLIC_</code> and <code>VITE_</code> variables are built into the browser bundle by design. Never put a secret there.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

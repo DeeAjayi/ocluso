@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AWS CLI, SDKs and ~/.aws with ocluso · Ocluso</title>
+  <meta name="description" content="Use ocluso with the AWS CLI, the SDKs, Terraform and EKS. SSO profiles, keys in ~/.aws/credentials, one-hour keys and several accounts, without a long-lived key in a file.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-aws.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="AWS CLI, SDKs and ~/.aws with ocluso">
+  <meta property="og:description" content="Use ocluso with the AWS CLI, the SDKs, Terraform and EKS. SSO profiles, keys in ~/.aws/credentials, one-hour keys and several accounts, without a long-lived key in a file.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-aws.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "AWS CLI, SDKs and ~/.aws with ocluso", "description": "Use ocluso with the AWS CLI, the SDKs, Terraform and EKS. SSO profiles, keys in ~/.aws/credentials, one-hour keys and several accounts, without a long-lived key in a file.", "url": "https://ocluso.example.com/guide-aws.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-aws.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html" aria-current="page">Docs</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">AWS CLI, SDKs and ~/.aws with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 7 min read</p>
+<p class="doc-lede">AWS keys are the ones attackers look for first, and <code>~/.aws/credentials</code> is the first place they look. Ocluso takes the key out of that file and gives every AWS tool a key that ends within an hour.</p>
+<figure class="diagram"><img src="diagram-aws.svg?v=dev" alt="An AWS tool needs credentials, finds credential_process in ~/.aws/credentials and runs ocluso, which reads the long-lived key from the keychain, asks AWS STS for a key that ends within an hour, and hands only that back." width="460" height="658" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td><code>aws</code>, every AWS SDK (boto3, JavaScript, Go, Java), the Terraform and OpenTofu AWS provider, CDK, SAM, <code>kubectl</code> on EKS</td></tr><tr><th scope="row">What ocluso keeps</th><td>nothing at all for an SSO profile, or your access key pair in the keychain</td></tr><tr><th scope="row">What a command gets</th><td>temporary credentials that end within an hour</td></tr><tr><th scope="row">Set up in</th><td>2 minutes</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<p><code>aws configure</code> writes your access key to <code>~/.aws/credentials</code>, and an IAM user's key never expires.</p>
+<ul><li><strong>Any program can read the file.</strong> It is plain text, protected only by file permissions that every program running as you passes. A malicious package's install script, a compromised editor extension, or an AI agent asked to "check the AWS setup" can read both halves and send them anywhere.</li><li><strong>The key lasts until someone deletes it.</strong> A key copied today still works next year, from any computer in the world.</li><li><strong>It is usually too powerful.</strong> Keys made for a quick test often carry <code>AdministratorAccess</code>. Whoever has one can create users, run machines on your bill, or delete backups.</li><li><strong>Exports win over your profile.</strong> With <code>AWS_ACCESS_KEY_ID</code> exported in <code>~/.zshrc</code>, every program you start gets it, it sits in your shell history, and the SDKs use it ahead of the profile you meant, so a command meant for <code>dev</code> quietly runs in another account.</li><li><strong>Copies spread.</strong> <code>.env</code> files, notebooks and backups (Time Machine, iCloud Drive) keep old copies you won't find when it is time to rotate.</li></ul>
+<h2 id="pick-the-path-that-fits">Pick the path that fits</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">You have</th><th scope="col">Run</th><th scope="col">Commands get</th></tr></thead><tbody><tr><th scope="row">SSO (IAM Identity Center) or role profiles in <code>~/.aws/config</code></th><td><code>ocluso add NAME --aws-profile PROFILE</code></td><td>temporary credentials from the AWS CLI each time. Nothing is stored</td></tr><tr><th scope="row">Access keys in <code>~/.aws/credentials</code></th><td><code>ocluso logins move aws</code></td><td>a key for one hour, made from the stored one. Every SDK, no prefix</td></tr><tr><th scope="row">Access keys exported in a shell file or <code>.env</code></th><td><code>ocluso</code>, or <code>ocluso add</code> with <code>--short-lived</code></td><td>a key for one hour</td></tr><tr><th scope="row">App secrets in Secrets Manager or Parameter Store</th><td><code>ocluso add NAME --from 'aws-sm://…'</code></td><td>the secret, read with your own AWS login</td></tr></tbody></table></div>
+<h2 id="sso-and-role-profiles-best">SSO and role profiles (best)</h2>
+<p>If you sign in with IAM Identity Center, there is no long-lived key at all. Keep your profile as AWS documents it:</p>
+<figure class="code"><pre><code># ~/.aws/config
+[profile dev]
+sso_session    = acme
+sso_account_id = 111122223333
+sso_role_name  = Developer
+region         = eu-west-1
+
+[sso-session acme]
+sso_start_url = https://acme.awsapps.com/start
+sso_region    = eu-west-1</code></pre></figure>
+<p>Then link the profile to the commands that need it:</p>
+<figure class="code"><pre><code>ocluso aws-profiles                                     # the profiles ocluso sees
+ocluso add aws-dev --aws-profile dev --for aws,tofu,terraform
+ocluso login aws-dev                                    # sign in when the SSO session has run out</code></pre></figure>
+<p>Every day you type the command as before:</p>
+<figure class="code"><pre><code>aws s3 ls
+tofu plan</code></pre></figure>
+<p><strong>What ocluso does.</strong> When <code>aws</code> or <code>tofu</code> starts, the shim asks the AWS CLI for the profile's temporary credentials and passes them to that one command as <code>AWS_ACCESS_KEY_ID</code>, <code>AWS_SECRET_ACCESS_KEY</code> and <code>AWS_SESSION_TOKEN</code>. It unsets <code>AWS_PROFILE</code>, so the command can't wander to another profile, and sets <code>AWS_REGION</code> from the profile if you haven't set one. Ocluso stores only the profile's name. Role profiles (<code>role_arn</code> with <code>source_profile</code>) and profiles with a <code>credential_process</code> work the same way.</p>
+<p><strong>Programs that aren't linked</strong>, such as a Python script, get the profile with a prefix:</p>
+<figure class="code"><pre><code>ocluso run -t aws-dev -- python sync.py</code></pre></figure>
+<h2 id="keys-in-aws-credentials">Keys in ~/.aws/credentials</h2>
+<p>If you have access keys (an IAM user), let ocluso take them over:</p>
+<figure class="code"><pre><code>ocluso logins                     # which profiles hold a plain key
+ocluso logins move aws --dry-run  # what would change
+ocluso logins move aws            # asks first</code></pre></figure>
+<p>Afterwards the file holds no key:</p>
+<figure class="code"><pre><code># ~/.aws/credentials
+[default]
+credential_process = /opt/homebrew/bin/ocluso aws-login default</code></pre></figure>
+<p><strong>What ocluso does.</strong> It first checks that the key can make temporary keys, then stores both halves in your keychain and only then replaces the two lines. [<code>credential_process</code>](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sourcing-external.html) is AWS's own way to get a key from a program: the CLI and every SDK run it when they need credentials. Ocluso answers with a temporary key for one hour and writes a line to its audit log. It answers AWS tools only, never a person typing <code>ocluso aws-login</code> in a terminal.</p>
+<p><strong>What changes for you.</strong> Temporary keys can't call IAM, and regions you have to switch on first may refuse them. For those, use the stored key itself, under the names <code>ocluso logins</code> shows:</p>
+<figure class="code"><pre><code>ocluso run -t AWS_ACCESS_KEY_ID -t AWS_SECRET_ACCESS_KEY -- aws iam list-users</code></pre></figure>
+<p><strong>Left alone, with the reason:</strong> temporary keys (they end by themselves), keys AWS refuses, profiles that already have a <code>credential_process</code>, and profiles ocluso can't read with certainty.</p>
+<p><strong>Undo:</strong> <code>ocluso logins restore aws</code> writes every key back, or <code>ocluso logins restore aws:PROFILE</code> one profile.</p>
+<h2 id="keys-exported-in-your-shell-or-a-env-file">Keys exported in your shell or a .env file</h2>
+<p>The quickest way is to let ocluso find them:</p>
+<figure class="code"><pre><code>cd ~ &amp;&amp; ocluso            # shows the plan, asks once</code></pre></figure>
+<p>Or by hand, from a terminal where the variables are still set:</p>
+<figure class="code"><pre><code>ocluso add AWS_ACCESS_KEY_ID --from-env --for aws,tofu
+ocluso add AWS_SECRET_ACCESS_KEY --from-env --for aws,tofu
+ocluso edit AWS_SECRET_ACCESS_KEY --short-lived    # covers both halves
+ocluso cleanup                                     # remove the export lines and history entries</code></pre></figure>
+<p>With <code>--short-lived</code>, a command gets a key for one hour and never the stored one. If no temporary key can be made, the command doesn't get the real key instead.</p>
+<h2 id="several-aws-accounts">Several AWS accounts</h2>
+<p>Store each account as its own profile key:</p>
+<figure class="code"><pre><code>ocluso add aws-dev    --aws-profile dev    --for aws,tofu
+ocluso add aws-client --aws-profile client
+cd ~/work/client &amp;&amp; ocluso use aws-dev=aws-client   # in this folder only</code></pre></figure>
+<p>In <code>~/work/client</code> and its subfolders, everything that would get <code>aws-dev</code> gets the client's account. If that login doesn't work, the command doesn't run, so your own account never steps in by accident.</p>
+<h2 id="production-accounts-and-ai-agents">Production accounts and AI agents</h2>
+<figure class="code"><pre><code>ocluso add aws-prod --aws-profile prod --no-agents</code></pre></figure>
+<p><code>--no-agents</code> keeps the key away from Claude Code, Codex, Cursor and every other agent ocluso recognises. They get a message to ask you instead. Give agents a read-only role of their own rather than your admin one.</p>
+<h2 id="app-secrets-in-secrets-manager-and-parameter-store">App secrets in Secrets Manager and Parameter Store</h2>
+<p>Your app's database password or Stripe key may already live in AWS. Leave it there:</p>
+<figure class="code"><pre><code>ocluso add STRIPE_KEY --from 'aws-sm://prod/stripe#api_key?region=eu-west-1&amp;profile=dev'
+ocluso add DB_URL     --from 'aws-ssm://myapp/dev/db-url?region=eu-west-1&amp;profile=dev'
+ocluso run -t STRIPE_KEY -t DB_URL -- npm run dev</code></pre></figure>
+<p>Ocluso keeps only the reference and runs <code>aws secretsmanager get-secret-value</code> or <code>aws ssm get-parameter</code> with your own login each time. <code>#field</code> picks one field of a JSON secret, and a Parameter Store name gets its leading <code>/</code> by itself. Add <code>profile=</code> so the same account is always used.</p>
+<h2 id="eks">EKS</h2>
+<p>The <code>aws eks get-token</code> line in your kubeconfig needs AWS credentials. Link kubectl to the profile key:</p>
+<figure class="code"><pre><code>ocluso edit aws-dev --for aws,tofu,kubectl,helm
+kubectl get pods</code></pre></figure>
+<p>More in <a href="guide-kubernetes.html">Kubernetes and Helm</a>.</p>
+<h2 id="after-a-break-in">After a break-in</h2>
+<figure class="code"><pre><code>ocluso hacked --cancel --dry-run
+ocluso hacked --cancel</code></pre></figure>
+<p>AWS is one of the providers where ocluso can switch a key off by itself. At AWS it is deactivated, not deleted, so you can switch it on again; the key needs the right <code>iam:UpdateAccessKey</code>. Ocluso then checks that AWS really refuses it.</p>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>aws sts get-caller-identity        # through the shim
+ocluso log --since 1h              # who used which AWS key, from which folder
+ocluso doctor                      # PATH, shims, keychain, plain copies left over</code></pre></figure>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row"><code>ocluso add</code> with access keys passes the stored, long-lived key to the command</th><td>the command, or anything it starts, can keep a key that never ends</td><td><code>--short-lived</code>, or <code>ocluso logins move aws</code>, which gives one-hour keys</td></tr><tr><th scope="row">AI agents may use an AWS key or profile. Only one you add yourself with PROD, LIVE, ADMIN or ROOT in its name is kept from them by itself</th><td>an agent can run <code>aws</code> with all the rights of that key or role</td><td><code>--no-agents</code> on anything that can change production; <code>ocluso protect</code> for keys that came in another way; a read-only role for agents</td></tr><tr><th scope="row">A linked command gets the key in every folder</th><td>a script in a cloned repository that calls <code>aws</code> uses your account</td><td>link only the commands you use; <code>ocluso use</code> for a client's folder</td></tr><tr><th scope="row">The profile's role decides what a command may do</th><td>ocluso doesn't narrow the role</td><td>a role per job, with the least rights</td></tr><tr><th scope="row">A temporary key lasts an hour</th><td>a copy taken while a command runs works until it ends</td><td>shorter SSO sessions at AWS</td></tr></tbody></table></div>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It can't stop a program from using the key while that program runs. A temporary key limits how long a stolen copy is worth anything.</li><li>Programs that read <code>~/.aws/credentials</code> with their own parser instead of an AWS SDK don't understand <code>credential_process</code>. Use <code>ocluso run</code> for them.</li><li>In CI, don't use ocluso: use <a href="https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services">OIDC</a> so the pipeline has no key at all.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

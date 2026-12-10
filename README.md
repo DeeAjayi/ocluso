@@ -104,6 +104,10 @@ ocluso list                               # offline: expiry, rotation, last chec
 ocluso check                              # online: tests each token, records real expiry
 ```
 
+Step-by-step guides for AWS, Terraform, Kubernetes, Docker, GitHub, GitLab, Node, Python and AI SDKs,
+AI agents, 1Password, Vault and other secret managers, deploy platforms and SSH keys:
+[docs/integrations](docs/integrations/README.md).
+
 ### Commands
 
 | | |

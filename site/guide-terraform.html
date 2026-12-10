@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terraform and OpenTofu with ocluso · Ocluso</title>
+  <meta name="description" content="Give Terraform and OpenTofu providers their keys without TF_VAR_, plain .tfvars or a token in ~/.terraform.d. GitHub, AWS, Google and Cloudflare providers, HCP Terraform and Scalr logins.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-terraform.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Terraform and OpenTofu with ocluso">
+  <meta property="og:description" content="Give Terraform and OpenTofu providers their keys without TF_VAR_, plain .tfvars or a token in ~/.terraform.d. GitHub, AWS, Google and Cloudflare providers, HCP Terraform and Scalr logins.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-terraform.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Terraform and OpenTofu with ocluso", "description": "Give Terraform and OpenTofu providers their keys without TF_VAR_, plain .tfvars or a token in ~/.terraform.d. GitHub, AWS, Google and Cloudflare providers, HCP Terraform and Scalr logins.", "url": "https://ocluso.example.com/guide-terraform.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-terraform.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html" aria-current="page">Docs</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Terraform and OpenTofu with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 6 min read</p>
+<p class="doc-lede">A provider needs a key, and the usual ways to give it one leave that key in a file, in your shell or in the plan. Ocluso hands it to <code>tofu</code> or <code>terraform</code> when they start, and to nothing else.</p>
+<figure class="diagram"><img src="diagram-terraform.svg?v=dev" alt="tofu plan resolves to ocluso&#x27;s shim, which reads the linked keys from the keychain and starts the real tofu with GITHUB_TOKEN for that run only. The key never goes into .tfvars, a plan or state, and the output reaches your terminal with the key hidden." width="460" height="658" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td><code>terraform</code>, <code>tofu</code>, <code>terragrunt</code>; any provider that reads its key from the environment; HCP Terraform, Terraform Enterprise, Scalr and other remote backends</td></tr><tr><th scope="row">What ocluso keeps</th><td>provider keys, and the login <code>terraform login</code> would write in plain text</td></tr><tr><th scope="row">What a command gets</th><td>the provider's own variable (<code>GITHUB_TOKEN</code>, <code>CLOUDFLARE_API_TOKEN</code>…) in its environment only, with the value hidden in its output</td></tr><tr><th scope="row">Set up in</th><td>1 minute per provider</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<p>Terraform gives you several easy places to put a key, and each keeps it longer than you think.</p>
+<ul><li>**<code>terraform.tfvars</code> gets committed.** It is a plain file in the repository folder. One <code>git add .</code> and the key is in the history for good, also after you delete the line.</li><li>**<code>TF_VAR_</code> ends up in plan files and state.** Variable values are saved in plan files, and in state as soon as a resource or output uses them. State lives in S3 or HCP Terraform, readable by everyone with access to it. <code>sensitive = true</code> only hides the value on screen.</li><li>**<code>terraform login</code> keeps a long-lived token in plain text**, in <code>~/.terraform.d/credentials.tfrc.json</code>. It can usually start runs and read the state of every workspace you can.</li><li><strong>Debug logs can contain keys.</strong> With <code>TF_LOG=DEBUG</code>, providers may log request headers, and those logs get pasted into issues and chats.</li><li><strong>Exported keys reach everything.</strong> <code>export GITHUB_TOKEN=…</code> hands the token to every program in that shell, not just Terraform.</li></ul>
+<h2 id="provider-keys-link-the-key-to-tofu">Provider keys: link the key to tofu</h2>
+<p>Leave the provider block empty. Most providers read their key from the environment:</p>
+<figure class="code"><pre><code>provider "github" {}        # reads GITHUB_TOKEN
+provider "cloudflare" {}    # reads CLOUDFLARE_API_TOKEN</code></pre></figure>
+<figure class="code"><pre><code>ocluso add GITHUB_TOKEN --for tofu,terraform,terragrunt     # paste at the hidden prompt
+ocluso add CLOUDFLARE_API_TOKEN --for tofu,terraform</code></pre></figure>
+<p>Open a new terminal. From then on:</p>
+<figure class="code"><pre><code>tofu plan
+terraform apply</code></pre></figure>
+<p><strong>What ocluso does.</strong> <code>tofu</code> now resolves to a small shim in <code>~/.config/ocluso/shims</code>. The shim reads the key from your keychain, starts the real <code>tofu</code> with the key in its environment, and runs the output through a filter, so <code>TF_LOG=DEBUG</code> shows <code>[REDACTED:GITHUB_TOKEN]</code> instead of the token. Colours and the <code>apply</code> prompt behave as normal. <code>echo $GITHUB_TOKEN</code> in the same terminal prints nothing, because the key was never in your shell.</p>
+<p>**Why not <code>TF_VAR_github_token</code>?** The provider reads <code>GITHUB_TOKEN</code> inside its own process, so the value never enters Terraform's graph, plan file or state. A variable does. Masking can clean what appears on screen, not a zipped plan or a remote state object.</p>
+<h2 id="several-providers-several-clouds">Several providers, several clouds</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">Provider</th><th scope="col">Key</th><th scope="col">Set up</th></tr></thead><tbody><tr><th scope="row">GitHub</th><td><code>GITHUB_TOKEN</code></td><td><code>ocluso add GITHUB_TOKEN --for tofu,terraform</code></td></tr><tr><th scope="row">Cloudflare</th><td><code>CLOUDFLARE_API_TOKEN</code></td><td><code>ocluso add CLOUDFLARE_API_TOKEN --for tofu,terraform</code></td></tr><tr><th scope="row">AWS</th><td>temporary credentials</td><td><code>ocluso add aws-dev --aws-profile dev --for tofu,terraform</code> (<a href="guide-aws.html">AWS guide</a>)</td></tr><tr><th scope="row">Google Cloud</th><td>your gcloud sign-in, as a token for an hour</td><td><code>ocluso add GOOGLE_OAUTH_ACCESS_TOKEN --from gcloud://active --for tofu,terraform</code></td></tr><tr><th scope="row">Datadog, PagerDuty, others</th><td>their own variable</td><td><code>ocluso add DD_API_KEY --for tofu,terraform</code></td></tr><tr><th scope="row">GitLab</th><td><code>GITLAB_TOKEN</code></td><td><code>ocluso add GITLAB_TOKEN --for tofu,terraform</code></td></tr></tbody></table></div>
+<p>For Google, ocluso asks <code>gcloud</code> for a fresh access token each time, so the Google provider never sees a service account key file.</p>
+<h2 id="one-repository-declared-in-the-repository">One repository, declared in the repository</h2>
+<p>So that teammates know what a repository needs, commit a file with names only:</p>
+<figure class="code"><pre><code>ocluso project init GITHUB_TOKEN CLOUDFLARE_API_TOKEN</code></pre></figure>
+<p>That writes the names. The <code>commands</code> line is optional and limits them to these programs:</p>
+<figure class="code"><pre><code># .ocluso.toml
+tokens   = ["GITHUB_TOKEN", "CLOUDFLARE_API_TOKEN"]
+commands = ["tofu", "terraform"]</code></pre></figure>
+<p>A teammate who clones it runs <code>ocluso trust</code> once, which shows what the file asks for. Until then, <code>tofu plan</code> gets nothing the file declares and says why. <code>ocluso project check</code> lists what is missing on their machine.</p>
+<h2 id="variables-of-your-own">Variables of your own</h2>
+<p>Sometimes a module really needs a variable, such as a database password. Map the key to <code>TF_VAR_</code> for tofu only:</p>
+<figure class="code"><pre><code>ocluso add DB_PASSWORD
+ocluso map DB_PASSWORD TF_VAR_db_password --for tofu</code></pre></figure>
+<p>Then **delete the line from <code>terraform.tfvars</code>**: a value in that file wins over <code>TF_VAR_</code>, so the old password would still be used. Mark the variable <code>ephemeral = true</code> where your provider supports it (Terraform 1.10 and later, current OpenTofu), because a normal variable can end up in state.</p>
+<p>To move every secret out of a <code>.tfvars</code> file in one go:</p>
+<figure class="code"><pre><code>ocluso convert terraform.tfvars     # shows the plan, asks once
+tofu plan</code></pre></figure>
+<p>Each value is stored, and the file keeps a comment where it was. <code>tofu</code> and <code>terraform</code> in that folder get <code>TF_VAR_name</code>. Started without ocluso, they ask for the value or stop. A variable stays where it is, with the reason, if it has a default or is set in another <code>.tfvars</code> file, because Terraform would quietly use the wrong value.</p>
+<h2 id="hcp-terraform-terraform-enterprise-and-scalr">HCP Terraform, Terraform Enterprise and Scalr</h2>
+<p><code>terraform login</code> writes the token to <code>~/.terraform.d/credentials.tfrc.json</code>. Move it:</p>
+<figure class="code"><pre><code>ocluso logins move terraform --dry-run
+ocluso logins move terraform</code></pre></figure>
+<p><strong>What ocluso does.</strong> It stores the token and sets itself up as a <a href="https://developer.hashicorp.com/terraform/internals/credentials-helpers">credentials helper</a> in a <code>.tfrc</code> file of its own, so your <code>.terraformrc</code> stays as it is. Terraform and OpenTofu ask it for the token of the host they are about to talk to, and get only that one. A new <code>terraform login</code> is kept in ocluso as well. <code>terraform logout</code> doesn't delete it; <code>ocluso logins drop terraform:HOST</code> does.</p>
+<p>The <code>tfe</code> provider doesn't use the helper. Give it the token as a variable for one run:</p>
+<figure class="code"><pre><code>ocluso run -e TFE_TOKEN=TERRAFORM_LOGIN_APP_TERRAFORM_IO -- terraform apply</code></pre></figure>
+<p>If you already use another credentials helper, ocluso leaves Terraform alone, since two helpers are an error.</p>
+<h2 id="output-that-is-data">Output that is data</h2>
+<p>On screen, a hidden key is fine. In a file it would break the file. So when <code>tofu output -json</code>, <code>tofu state pull</code> and similar commands get a key that came from a config file and their output goes to a pipe or file, ocluso doesn't run them and tells you how to save the output instead.</p>
+<h2 id="ai-agents">AI agents</h2>
+<p>An agent can run <code>tofu plan</code> and see the masked output, without ever holding the key. To keep production out of its reach:</p>
+<figure class="code"><pre><code>ocluso edit CLOUDFLARE_API_TOKEN --no-agents</code></pre></figure>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>TF_LOG=DEBUG tofu plan 2&gt;&amp;1 | grep REDACTED   # the key is used and hidden
+ocluso log GITHUB_TOKEN --since 1d            # every use, with folder and command
+ocluso where GITHUB_TOKEN                     # which repositories use it</code></pre></figure>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row">A linked <code>tofu</code> gets the key for every subcommand: <code>plan</code>, <code>apply</code> and <code>destroy</code> alike</th><td>an AI agent that may run <code>tofu plan</code> may also run <code>tofu apply</code></td><td><code>--no-agents</code> on keys that can change production, or <code>--touch-id</code> so every run asks you</td></tr><tr><th scope="row">AI agents may use the key. Only one you type into <code>ocluso add</code> with PROD, LIVE, ADMIN or ROOT in its name is protected by itself</th><td>plans and applies run by an agent with real rights</td><td>as above, and <code>ocluso protect</code> for keys found by <code>ocluso</code> or <code>convert</code></td></tr><tr><th scope="row"><code>ocluso map NAME TF_VAR_name</code> passes the key as a variable</th><td>Terraform can still write it to plan files and state</td><td>the provider's own variable; <code>ephemeral = true</code> on your variables</td></tr><tr><th scope="row">Output is masked on screen</th><td>a value a resource uses still lands in state</td><td>an encrypted backend with few readers</td></tr><tr><th scope="row"><code>logins move terraform</code> answers for each host with your own token</th><td>any configuration you apply uses that token, with all its rights</td><td>a team token with fewer rights</td></tr></tbody></table></div>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It can't keep a value out of state once a resource or output uses it. Only provider variables, <code>ephemeral</code> variables and write-only arguments do that.</li><li>It doesn't encrypt state. Use a remote backend with few readers, or OpenTofu's <a href="https://opentofu.org/docs/language/state/encryption/">state encryption</a>.</li><li>In CI, use the runner's OIDC login instead.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

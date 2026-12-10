@@ -8,6 +8,9 @@ A static, dependency-free marketing page: `index.html`, `styles.css`, a small `s
 site/
 ├── index.html      # the page (placeholders documented in its top comment)
 ├── docs.html       # developer docs (mirrors the repo's README.md and docs/; update both together)
+├── integrations.html, guide-*.html  # integration guides, written by guides.py from docs/integrations/*.md
+├── diagram-*.svg   # their flow diagrams, drawn by diagrams.py
+├── guides.py, diagrams.py  # run both after editing docs/integrations (not uploaded)
 ├── styles.css
 ├── docs.css        # layout for docs.html only
 ├── script.js       # optional: copy buttons and the walkthrough (page works without it)

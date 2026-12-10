@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Python, OpenAI, Anthropic and Gemini SDKs with ocluso · Ocluso</title>
+  <meta name="description" content="Run Python scripts and AI apps with keys from your keychain, give the program a worthless stand-in instead of the real OpenAI or Anthropic key, route through a company AI gateway, and handle Hugging Face and PyPI tokens.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-python-ai.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Python, OpenAI, Anthropic and Gemini SDKs with ocluso">
+  <meta property="og:description" content="Run Python scripts and AI apps with keys from your keychain, give the program a worthless stand-in instead of the real OpenAI or Anthropic key, route through a company AI gateway, and handle Hugging Face and PyPI tokens.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-python-ai.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Python, OpenAI, Anthropic and Gemini SDKs with ocluso", "description": "Run Python scripts and AI apps with keys from your keychain, give the program a worthless stand-in instead of the real OpenAI or Anthropic key, route through a company AI gateway, and handle Hugging Face and PyPI tokens.", "url": "https://ocluso.example.com/guide-python-ai.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-python-ai.html", "image": "https://ocluso.example.com/og.png"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html" aria-current="page">Docs</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 5 min read</p>
+<p class="doc-lede">An AI provider key spends money the moment someone else has it. Ocluso can give a Python program the key only while it runs, or not give it the key at all: the program gets a stand-in, and ocluso adds the real key to each request on its way to the provider.</p>
+<figure class="diagram"><img src="diagram-python-ai.svg?v=dev" alt="The Python app holds a random stand-in and sends its request to ocluso on 127.0.0.1. Ocluso searches the request for other keys, swaps the stand-in for the real key from the keychain, and sends it to api.openai.com only." width="460" height="544" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td><code>python</code>, <code>uv</code>, <code>poetry</code>, Jupyter; the OpenAI, Anthropic, Google Gen AI and Groq SDKs, LangChain, LlamaIndex and anything else that reads their variables; Hugging Face; twine and <code>uv publish</code></td></tr><tr><th scope="row">What ocluso keeps</th><td><code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>, <code>GEMINI_API_KEY</code>, <code>GROQ_API_KEY</code>, <code>HF_TOKEN</code>, PyPI tokens…</td></tr><tr><th scope="row">What a program gets</th><td>the key in its environment, or with <code>--stand-in</code> a random stand-in and a local address</td></tr><tr><th scope="row">Set up in</th><td>1 minute</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<p>The SDKs look for <code>OPENAI_API_KEY</code> and its friends in the environment, so most people export them in their shell file.</p>
+<ul><li><strong>Every program gets an exported key.</strong> <code>export OPENAI_API_KEY=…</code> in <code>~/.zshrc</code> hands it to every process you start, package installs and tools you try once included.</li><li><strong>Notebooks keep it.</strong> <code>os.environ</code> printed in a cell, or a key pasted into one "for now", stays in the <code>.ipynb</code> file, and on GitHub when you share it.</li><li><strong>Logs and tracebacks record it.</strong> Debug logging of HTTP clients, crash reports and tracing tools can record request headers, key included.</li><li><strong>Keys spend money fast.</strong> A leaked provider key is often used within minutes by people reselling access, and the bill is yours.</li><li><strong>Logins are plain files.</strong> <code>hf auth login</code> writes a token to <code>~/.cache/huggingface/token</code>, and <code>~/.pypirc</code> holds an upload token, often for the whole account.</li></ul>
+<h2 id="store-the-key">Store the key</h2>
+<figure class="code"><pre><code>ocluso add OPENAI_API_KEY        # paste at the hidden prompt; recognised as OpenAI
+ocluso add ANTHROPIC_API_KEY</code></pre></figure>
+<p>Ocluso checks each key with the provider's <code>models</code> endpoint. A live Stripe key, an OpenAI or Anthropic admin key, or a name with PROD, LIVE or ADMIN in it gets extra protection by default: Touch ID at every use on a Mac.</p>
+<h2 id="run-a-script">Run a script</h2>
+<figure class="code"><pre><code>ocluso run -t OPENAI_API_KEY -- python eval.py
+ocluso run -t ANTHROPIC_API_KEY -- uv run agent.py</code></pre></figure>
+<p><strong>Use the prefix.</strong> A virtual environment's own <code>python</code> (<code>.venv/bin/python</code>, or one that <code>uv run</code> picks) skips ocluso's shims on your <code>PATH</code>, so linking <code>python</code> with <code>--for</code> is unreliable. <code>ocluso run</code> always works.</p>
+<p>For a project with a <code>.env</code>, <code>ocluso convert</code> stores the keys and leaves references; <code>ocluso run -- python app.py</code> fills them in. python-dotenv's <code>load_dotenv()</code> then leaves the real values alone. <code>dotenv_values()</code> reads only the file and would get the reference text, so use <code>os.environ</code> with it.</p>
+<h2 id="the-stand-in-the-program-never-holds-the-key">The stand-in: the program never holds the key</h2>
+<figure class="code"><pre><code>ocluso run --stand-in -t OPENAI_API_KEY -- python app.py
+ocluso edit OPENAI_API_KEY --stand-in       # always, also through shims</code></pre></figure>
+<p><strong>What ocluso does.</strong> The program gets a random stand-in as <code>OPENAI_API_KEY</code>, and <code>OPENAI_BASE_URL</code> points to ocluso on 127.0.0.1. The SDK sends its request there as usual. Ocluso swaps in the real key and passes the request on to OpenAI, nowhere else. Streaming, file uploads and WebSockets work, and there is no certificate to install. The same works for Anthropic (<code>ANTHROPIC_BASE_URL</code>), Gemini (<code>GOOGLE_GEMINI_BASE_URL</code>) and Groq (<code>GROQ_BASE_URL</code>).</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Without a stand-in</th><th scope="col">With a stand-in</th></tr></thead><tbody><tr><th scope="row">A stack trace, debug log or crash report can contain the key</th><td>They contain a stand-in that is worthless once the command ends</td></tr><tr><th scope="row">A dependency can send the key elsewhere</th><td>It can only send the stand-in</td></tr><tr><th scope="row"><code>os.environ</code> in a notebook shows the key</th><td>It shows the stand-in</td></tr></tbody></table></div>
+<p>Requests that pass through are also searched for your other stored keys and well-known key formats; a key found is replaced by <code>[REDACTED:NAME]</code> before it leaves, and you're told when the command ends. <code>--outgoing block</code> refuses such a request instead.</p>
+<p><strong>What it doesn't stop.</strong> While the command runs, the program can still use the key: spend money, and with an admin key create other keys. Code that sets its own API address bypasses the stand-in and gets "invalid key" from the provider.</p>
+<h2 id="your-company-s-ai-gateway">Your company's AI gateway</h2>
+<p>If requests must go through your company's gateway (LiteLLM, Portkey, an internal proxy), store its key together with its address:</p>
+<figure class="code"><pre><code>ocluso add CORP_AI --env OPENAI_API_KEY --provider openai --base-url https://ai.example.com/v1
+ocluso run --stand-in -t CORP_AI -- python app.py</code></pre></figure>
+<p>Ocluso sends that key only to that address. An address found in the environment or in a repository is never followed. Use <code>--provider anthropic</code> for gateways that speak Anthropic's API, <code>--ca-file corp.pem</code> for a private certificate, and <code>--header 'X-Team: ml'</code> for headers the gateway wants. <code>HTTPS_PROXY</code> and <code>NO_PROXY</code> are respected.</p>
+<h2 id="jupyter">Jupyter</h2>
+<figure class="code"><pre><code>ocluso run --stand-in -t OPENAI_API_KEY -- jupyter lab</code></pre></figure>
+<p>The kernel inherits the stand-in, so a notebook you share or commit with printed environment variables shows nothing useful.</p>
+<h2 id="hugging-face">Hugging Face</h2>
+<p><code>huggingface-cli login</code> (<code>hf auth login</code>) writes a token to a file that Python programs read themselves, so ocluso can't move it without breaking them. Instead:</p>
+<figure class="code"><pre><code>hf auth logout
+ocluso add HF_TOKEN               # a read-only token is enough for downloads
+ocluso run -t HF_TOKEN -- python train.py</code></pre></figure>
+<h2 id="publishing-to-pypi">Publishing to PyPI</h2>
+<p><code>~/.pypirc</code> holds an upload token in plain text, and twine mostly runs in a virtual environment where shims don't reach. Use a token scoped to one project:</p>
+<figure class="code"><pre><code>ocluso add PYPI_SHOP --env TWINE_PASSWORD,UV_PUBLISH_TOKEN   # a token for one PyPI project
+ocluso run -t PYPI_SHOP -- env TWINE_USERNAME=__token__ twine upload dist/*
+ocluso run -t PYPI_SHOP -- uv publish</code></pre></figure>
+<p>Then delete the token from <code>~/.pypirc</code>. Better still, publish from CI with PyPI's <a href="https://docs.pypi.org/trusted-publishers/">trusted publishing</a>, which needs no token.</p>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso check OPENAI_API_KEY
+ocluso log OPENAI_API_KEY --since 1d     # every use, with the script and folder
+ocluso log --event gateway               # stand-in traffic: counts and key names, no content</code></pre></figure>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row"><code>ocluso run -t</code> gives the program the real key</th><td>the program, its libraries and its logs can keep it</td><td><code>--stand-in</code>, or <code>ocluso edit NAME --stand-in</code> for every use</td></tr><tr><th scope="row">A stand-in takes other keys out of a request and sends it on</th><td>the request still leaves, without the key</td><td><code>--outgoing block</code> to refuse such a request</td></tr><tr><th scope="row">AI agents may use a key. Only an admin key or a production-like name typed into <code>ocluso add</code> is protected by itself</th><td>a script an agent writes can spend on your account</td><td><code>--no-agents</code>, or a project key with a spending limit; <code>ocluso protect</code> for keys that came from <code>.env</code></td></tr><tr><th scope="row">ocluso doesn't limit spending</th><td>a runaway loop costs money with or without ocluso</td><td>usage limits and alerts at the provider</td></tr></tbody></table></div>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It doesn't cap spending. Set usage limits at the provider and use project keys with few rights.</li><li>An AI agent with a shell can still go to your keychain directly. Ocluso's guard stops the usual ways, and Touch ID on a key stops the rest.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site has no trackers.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>
