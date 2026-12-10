@@ -108,12 +108,35 @@ def render(lines, cards=False):
             out.append("".join(t))
         elif re.match(r"^(- |\d+\. )", line):
             ordered = not line.startswith("- ")
-            items = []
-            while i < len(lines) and re.match(r"^(- |\d+\. |  )", lines[i]) and lines[i].strip():
-                if lines[i].startswith("  "):
-                    items[-1] += " " + lines[i].strip()
+            marker = r"^- " if not ordered else r"^\d+\. "
+            items, extra = [], []  # an item's text, and code blocks indented under it
+            while i < len(lines):
+                cur = lines[i]
+                if not cur.strip():
+                    # A blank line ends the list, unless more of it follows: an
+                    # indented code block, or the next item of the same kind.
+                    j = i
+                    while j < len(lines) and not lines[j].strip():
+                        j += 1
+                    if j < len(lines) and (re.match(marker, lines[j]) or lines[j].startswith("   ")):
+                        i = j
+                        continue
+                    break
+                if re.match(marker, cur):
+                    items.append(re.sub(r"^(- |\d+\. )", "", cur))
+                    extra.append("")
+                elif cur.startswith("  ") and cur.strip().startswith("```"):
+                    j = i + 1
+                    while not lines[j].strip().startswith("```"):
+                        j += 1
+                    pad = len(cur) - len(cur.lstrip())
+                    code = html.escape("\n".join(l[pad:] for l in lines[i + 1:j]), quote=False)
+                    extra[-1] += f'<figure class="code"><pre><code>{code}</code></pre></figure>'
+                    i = j
+                elif cur.startswith("  "):
+                    items[-1] += " " + cur.strip()
                 else:
-                    items.append(re.sub(r"^(- |\d+\. )", "", lines[i]))
+                    break
                 i += 1
             if cards and all(re.match(r"^\[[^\]]+\]\([^)]+\.md\): ", it) for it in items):
                 li = []
@@ -123,7 +146,7 @@ def render(lines, cards=False):
                 out.append('<ul class="cards">' + "".join(li) + "</ul>")
             else:
                 tag = "ol" if ordered else "ul"
-                out.append(f"<{tag}>" + "".join(f"<li>{inline(it)}</li>" for it in items) + f"</{tag}>")
+                out.append(f"<{tag}>" + "".join(f"<li>{inline(it)}{ex}</li>" for it, ex in zip(items, extra)) + f"</{tag}>")
         else:
             para = []
             while i < len(lines) and lines[i].strip() and not re.match(r"^(#|```|\||- |\d+\. |!\[)", lines[i]):

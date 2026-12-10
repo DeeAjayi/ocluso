@@ -30,6 +30,7 @@ KINDS = {
     "file":    ("#ffffff", "#5e5671", "file"),
     "blocked": ("#fdeeea", "#c2381b", "refused"),
     "kept":    ("#e7f4ef", "#0b7a57", ""),
+    "leak":    ("#fdeeea", "#c2381b", "leaked"),
 }
 
 
@@ -311,6 +312,13 @@ DIAGRAMS = {
         dict(title="ocluso", sub="fills in the keys; nothing in launch.json", kind="ocluso", via="starts it"),
         dict(title="Your app", sub="real keys in its environment, for this run", kind="tool", via="starts the program"),
         dict(title="The IDE's debugger", sub="attaches on port 9229; holds no key", kind="tool", via="attach"),
+    ],
+    "ai-agents-compromised": [
+        dict(title="An injected instruction", sub="in a README, issue, web page or tool output", kind="file"),
+        dict(title="AI agent", sub="follows it as if you had asked", kind="you", via="the agent reads it"),
+        dict(title="Reading a key", sub="refused; so are --no-agents keys", kind="blocked", via="tries to read or ask", side=True),
+        dict(title="`ocluso run -t KEY -- sh -c '…'`", sub="a key the agent is allowed to use", kind="tool", via="uses a key it may use"),
+        dict(title="An attacker's server", sub="the command sends the key along", kind="leak", via="curl, inside that command"),
     ],
 }
 
