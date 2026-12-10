@@ -31,6 +31,11 @@ type place struct {
 	Agents   []string   `json:"agents"`
 	Declared []string   `json:"declared"`              // ocluso.toml | use | env | mcp
 	Servers  []string   `json:"mcp_servers,omitempty"` // "github (Cursor)"
+	// Evidence says how ocluso knows: "declared" (a file or a choice says the
+	// folder needs the key) and "seen" (the log has it handed out there).
+	Evidence []string `json:"evidence"`
+	Stale    bool     `json:"stale,omitempty"` // seen, but not for staleAfter
+	Repo     string   `json:"repo,omitempty"`  // the repository's address, the same on every computer: github.com/owner/name
 
 	commands, agents, declared, servers map[string]bool
 }
@@ -91,6 +96,7 @@ func (r *roots) of(dir string) string {
 
 // uses is what ocluso knows about where tokens are used.
 type uses struct {
+	now     time.Time
 	since   *time.Time
 	places  map[string]map[string]*place // token -> folder
 	folders map[string]bool              // every folder seen, whatever it used
@@ -180,7 +186,7 @@ func mcpUses(f *store.File, u *uses) []mcpUse {
 // ocluso's own records; it never searches the disk. If the log can't be read,
 // the rest is returned along with the error.
 func (a *App) findUses(f *store.File) (*uses, error) {
-	u := &uses{places: map[string]map[string]*place{}, folders: map[string]bool{}, roots: &roots{map[string]string{}, map[[2]uint64]string{}}}
+	u := &uses{now: a.Now(), places: map[string]map[string]*place{}, folders: map[string]bool{}, roots: &roots{map[string]string{}, map[[2]uint64]string{}}}
 	count := func(r pastUse, folder string) {
 		p := u.at(r.Token, folder)
 		p.Uses += r.Uses
@@ -331,6 +337,17 @@ func (u *uses) of(token string) []*place {
 	}
 	for _, p := range out {
 		p.Commands, p.Agents, p.Declared, p.Servers = keys(p.commands), keys(p.agents), keys(p.declared), keys(p.servers)
+		p.Evidence = []string{}
+		if len(p.Declared) > 0 {
+			p.Evidence = append(p.Evidence, "declared")
+		}
+		if p.Uses > 0 {
+			p.Evidence = append(p.Evidence, "seen")
+		}
+		p.Stale = p.Last != nil && u.now.Sub(*p.Last) > staleAfter
+		if p.Exists {
+			p.Repo = repoAddress(p.Folder)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i].Last, out[j].Last
@@ -392,9 +409,26 @@ func day(t, now time.Time) string {
 }
 
 type whereView struct {
-	Name     string   `json:"name"`
-	Commands []string `json:"commands"`
-	Places   []*place `json:"places"`
+	Name     string     `json:"name"`
+	Commands []string   `json:"commands"`
+	Places   []*place   `json:"places"`
+	Copies   []copyView `json:"copies"`
+}
+
+// copyView is a place outside this computer that has the value too.
+type copyView struct {
+	Place  string    `json:"place"`
+	ByHand bool      `json:"by_hand"` // only the user can update it; else ocluso sends new values there
+	At     time.Time `json:"at"`      // when it last had the current value
+	Behind bool      `json:"behind"`  // the key was replaced after that
+}
+
+func copiesView(t *store.Token) []copyView {
+	out := []copyView{}
+	for _, c := range t.Copies {
+		out = append(out, copyView{printable(c.String()), c.ByHand(), c.At, t.RotatedAt != nil && c.At.Before(*t.RotatedAt)})
+	}
+	return out
 }
 
 // cmdWhere shows which folders use each token. Like `log`, agents may run
@@ -422,7 +456,7 @@ func (a *App) cmdWhere(in []string) error {
 		if len(p.pos) > 0 && !contains(p.pos, t.Name) {
 			continue
 		}
-		v := whereView{t.Name, append([]string{}, t.Commands...), u.of(t.Name)}
+		v := whereView{t.Name, append([]string{}, t.Commands...), u.of(t.Name), copiesView(t)}
 		views = append(views, v)
 		for _, x := range v.Places {
 			if x.Folder != "" {
@@ -456,6 +490,9 @@ func (a *App) cmdWhere(in []string) error {
 			var notes []string
 			if x.Folder != "" && !x.Exists {
 				notes = append(notes, "folder moved or deleted")
+			}
+			if x.Stale {
+				notes = append(notes, "not seen for "+plural(int(a.Now().Sub(*x.Last).Hours()/24), "day"))
 			}
 			for _, d := range x.Declared {
 				notes = append(notes, map[string]string{"ocluso.toml": "approved " + project.FileName, "use": "chosen with ocluso use", "env": ".env file", "file": "config file", "mcp": "MCP server " + strings.Join(x.Servers, ", ")}[d])
