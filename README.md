@@ -143,6 +143,7 @@ AI agents, 1Password, Vault and other secret managers, deploy platforms and SSH 
 | `cleanup [FILE:LINE…] [--dry-run] [--yes] [--json]` | Remove shell-file lines and history entries whose value ocluso already stores. Asks first. Humans only |
 | `integrations [--json]` | Which tools and MCP servers are connected, and which are missing |
 | `where [NAME…] [--json]` | Which folders use each token |
+| `impact NAME [--json]` | What replacing a key touches, and the steps |
 | `guard -- 'CMD'` | Would the agent guard block this? |
 | `log [NAME] [--since 24h] [--agents] [--event E] [-f] [--json]` | Audit trail: who used which token, when, for what |
 | `doctor [--json]` | Is everything working, and if not, what to type |
@@ -564,7 +565,23 @@ ocluso where [NAME…]     # folders, commands, last use, how often
 
 This comes from the audit log, approved `.ocluso.toml` files, `ocluso use` and approved MCP
 servers. Worktrees count as their main repository, and folders that are gone are marked. `rm` and
-`rotate` also name the folders.
+`rotate` also name the folders. Folders that haven't used a key for 90 days are marked too: they may
+not need it any more, or run rarely. `--json` says how each use is known (`declared` by a file or a
+choice, `seen` in the log), the repository's address (`github.com/owner/name`, the same on every
+computer; a user name or token in the remote is left out), the key's copies elsewhere, and its id and
+version: the id stays the same when the key is replaced, and the version goes up by one.
+
+### Before replacing a key
+
+```bash
+ocluso impact GITHUB_TOKEN          # what replacing it touches, and the steps
+ocluso impact GITHUB_TOKEN --json
+```
+
+It lists the folders that use the key, its copies (which ones ocluso updates and which only you can
+change), commands it goes to that never used it, and the steps for this kind of key. It is only what
+ocluso saw or was told about: a program that reads the key some other way isn't in the list. `rotate`
+prints one line of it first, and the app's Replace sheet shows the same.
 
 ### Copies in GitHub, Kubernetes and other places
 
