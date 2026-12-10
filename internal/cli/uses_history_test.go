@@ -122,11 +122,30 @@ func TestWhereKeepsUsesThatLeftTheNewestFiles(t *testing.T) {
 		t.Errorf("since %v after the old files went", since)
 	}
 
-	// A log that starts again from scratch starts the summary again too.
+	// A log that starts again, or older entries coming in, never cost the
+	// summary: it may hold the only record of old uses.
 	os.Remove(filepath.Join(dir, "audit.log.1"))
-	write("audit.log", use(0, often, "human", "gh api user"))
+	write("audit.log", use(0, often, "human", "gh api user"), use(7, often, "human", "gh api user"))
 	_, at = where()
-	if _, ok := at[rare]; ok || at[often].Uses != 1 {
-		t.Errorf("after a new log: %+v", at)
+	expect(at, rare, 2)
+	expect(at, often, 4) // days 3 and 4 from the summary, days 0 and 7 from the log
+	_, at = where()
+	expect(at, often, 4)
+
+	// A summary from a newer ocluso is read as far as it goes and left alone.
+	summary := filepath.Join(dir, "audit-uses.json")
+	b, _ := os.ReadFile(summary)
+	newer := strings.Replace(string(b), `"version":1`, `"version":99`, 1)
+	os.WriteFile(summary, []byte(newer), 0o600)
+	where()
+	if b, _ := os.ReadFile(summary); string(b) != newer {
+		t.Errorf("a newer summary was written over: %s", b)
+	}
+
+	// A damaged one is started again.
+	os.WriteFile(summary, []byte("{"), 0o600)
+	where()
+	if b, _ := os.ReadFile(summary); !strings.Contains(string(b), `"version":1`) {
+		t.Errorf("a damaged summary stayed: %s", b)
 	}
 }

@@ -195,16 +195,10 @@ func (a *App) findUses(f *store.File) (*uses, error) {
 		}
 	}
 	var logErr error
-	recent := &pastUses{}
-	err := audit.Each(recent.add)
+	recent, past, err := readUses()
 	if err != nil {
 		logErr = fmt.Errorf("cannot read the activity log; if it exists, make it readable: chmod 600 %s", shellQuote(audit.Path()))
 	}
-	var boundary time.Time
-	if recent.Since != nil && err == nil {
-		boundary = *recent.Since
-	}
-	past := loadPast(boundary)
 	var servers []pastUse
 	for _, s := range []*pastUses{past, recent} {
 		if t := s.Since; t != nil && (u.since == nil || t.Before(*u.since)) {
