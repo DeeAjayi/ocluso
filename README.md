@@ -963,7 +963,9 @@ line in **Activity** has **Trace** (**Why?** on a block): what happened, and the
 with a dashed line from a block to the use that got the key later.
 
 The file is mode 0600. At 10 MB it becomes `audit.log.1`, and nine older files are kept: more than a year for most
-people. Each event is also mirrored to
+people. `ocluso where` reads the newest two; what leaves them is summed up in `audit-uses.json` (names, folders and
+counts, 0600), so a key used once long ago still shows where it was used. To forget it all, delete
+`audit-uses.json` along with the log files. Each event is also mirrored to
 the system log (macOS unified log / syslog), where it is harder to quietly rewrite:
 `log show --last 1d --predicate 'eventMessage CONTAINS "ocluso audit"'`. Set
 `OCLUSO_NO_SYSLOG=1` to disable the mirror (agents can't). `ocluso log --verify` compares the two and shows

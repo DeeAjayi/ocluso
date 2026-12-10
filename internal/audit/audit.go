@@ -414,17 +414,71 @@ func each(recent bool, fn func(Entry)) error {
 		open = append(open, f)
 	}
 	for _, fh := range slices.Backward(open) {
-		r := bufio.NewReaderSize(fh, 256<<10)
-		for long := false; ; {
-			line, err := r.ReadSlice('\n')
-			var e Entry
-			if err == nil && !long && json.Unmarshal(line, &e) == nil {
+		scan(fh, fn)
+	}
+	return nil
+}
+
+// scan calls fn for each entry of fh. Lines that are damaged or absurdly long
+// are skipped, and so is a last line without a newline: it is still being written.
+func scan(fh *os.File, fn func(Entry)) {
+	r := bufio.NewReaderSize(fh, 256<<10)
+	for long := false; ; {
+		line, err := r.ReadSlice('\n')
+		var e Entry
+		if err == nil && !long && json.Unmarshal(line, &e) == nil {
+			fn(e)
+		}
+		long = errors.Is(err, bufio.ErrBufferFull)
+		if err != nil && !long {
+			return
+		}
+	}
+}
+
+// EachOlder calls fn for the entries of the older files, the ones Each leaves
+// out, whose time is in [from, to), newest file first. It stops after the
+// first file that starts before from: what is older was seen before. The
+// files are all opened first, so a rotation meanwhile can't show one twice.
+func EachOlder(from, to time.Time, fn func(Entry)) error {
+	var open []*os.File
+	defer func() {
+		for _, f := range open {
+			f.Close()
+		}
+	}()
+	for i := 2; i <= keepOld; i++ {
+		fh, err := os.Open(path + "." + strconv.Itoa(i))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		fi, err := fh.Stat()
+		same := func(o *os.File) bool { x, err := o.Stat(); return err == nil && os.SameFile(x, fi) }
+		if err != nil || slices.ContainsFunc(open, same) {
+			fh.Close()
+			continue
+		}
+		open = append(open, fh)
+	}
+	for _, fh := range open {
+		var first time.Time
+		scan(fh, func(e Entry) {
+			t := e.Time
+			if t.IsZero() {
+				return
+			}
+			if first.IsZero() || t.Before(first) {
+				first = t
+			}
+			if !t.Before(from) && t.Before(to) {
 				fn(e)
 			}
-			long = errors.Is(err, bufio.ErrBufferFull)
-			if err != nil && !long { // the end; a last line without a newline is still being written
-				break
-			}
+		})
+		if !first.IsZero() && first.Before(from) {
+			break
 		}
 	}
 	return nil

@@ -181,42 +181,41 @@ func mcpUses(f *store.File, u *uses) []mcpUse {
 // the rest is returned along with the error.
 func (a *App) findUses(f *store.File) (*uses, error) {
 	u := &uses{places: map[string]map[string]*place{}, folders: map[string]bool{}, roots: &roots{map[string]string{}, map[[2]uint64]string{}}}
-	var servers []audit.Entry
-	count := func(token, folder string, e audit.Entry) {
-		p := u.at(token, folder)
-		p.Uses++
-		if t := e.Time; p.Last == nil || t.After(*p.Last) {
+	count := func(r pastUse, folder string) {
+		p := u.at(r.Token, folder)
+		p.Uses += r.Uses
+		if t := r.Last; p.Last == nil || t.After(*p.Last) {
 			p.Last = &t
 		}
-		if c := programOf(e.Command); c != "" {
+		for _, c := range r.Commands {
 			p.commands[c] = true
 		}
-		if e.Actor != "" && e.Actor != "human" {
-			p.agents[printable(e.Actor)] = true
+		for _, a := range r.Agents {
+			p.agents[printable(a)] = true
 		}
 	}
 	var logErr error
-	err := audit.Each(func(e audit.Entry) {
-		if t := e.Time; !t.IsZero() && (u.since == nil || t.Before(*u.since)) {
-			u.since = &t
-		}
-		folder := u.roots.of(e.Cwd)
-		u.folders[folder] = true
-		if e.Event != "access" {
-			return
-		}
-		if e.Via == "mcp-server" {
-			servers = append(servers, e)
-			return
-		}
-		for _, n := range e.Tokens {
-			if f.Get(n) != nil {
-				count(n, folder, e)
-			}
-		}
-	})
+	recent, past, err := readUses()
 	if err != nil {
 		logErr = fmt.Errorf("cannot read the activity log; if it exists, make it readable: chmod 600 %s", shellQuote(audit.Path()))
+	}
+	var servers []pastUse
+	for _, s := range []*pastUses{past, recent} {
+		if t := s.Since; t != nil && (u.since == nil || t.Before(*u.since)) {
+			u.since = t
+		}
+		for _, d := range s.Folders {
+			u.folders[u.roots.of(d)] = true
+		}
+		for _, r := range s.Uses {
+			switch {
+			case f.Get(r.Token) == nil:
+			case r.Server != "":
+				servers = append(servers, r)
+			default:
+				count(r, u.roots.of(r.Cwd))
+			}
+		}
 	}
 	tr, terr := project.LoadTrust(config.TrustedProjects())
 	if terr != nil {
@@ -289,20 +288,16 @@ func (a *App) findUses(f *store.File) (*uses, error) {
 			p.servers[m.label] = true
 		}
 	}
-	for _, e := range servers {
+	for _, r := range servers {
 		// The log has the folder the app was in, which says little.
-		folder := u.roots.of(e.Cwd)
+		folder := u.roots.of(r.Cwd)
 		for _, m := range ms {
-			if m.command == e.Command {
+			if m.command == r.Server {
 				folder = m.folder
 				break
 			}
 		}
-		for _, n := range e.Tokens {
-			if f.Get(n) != nil {
-				count(n, folder, e)
-			}
-		}
+		count(r, folder)
 	}
 	return u, logErr
 }

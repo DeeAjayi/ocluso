@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -126,5 +127,30 @@ func TestFilterByKey(t *testing.T) {
 	}
 	if (Filter{ID: "a"}).Match(Entry{}) {
 		t.Error("entries without an id")
+	}
+}
+
+// A file seen under two names, as during a rotation, counts once.
+func TestEachOlderReadsEachFileOnce(t *testing.T) {
+	t.Setenv("OCLUSO_NO_SYSLOG", "1")
+	SetPath(filepath.Join(t.TempDir(), "audit.log"))
+	day := func(n int) time.Time { return time.Date(2026, 1, n, 0, 0, 0, 0, time.UTC) }
+	var b []byte
+	for _, d := range []int{2, 3} {
+		l, _ := json.Marshal(Entry{Time: day(d), Event: "access"})
+		b = append(append(b, l...), '\n')
+	}
+	os.WriteFile(Path()+".2", b, 0o600)
+	if err := os.Link(Path()+".2", Path()+".3"); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	if err := EachOlder(day(1), day(9), func(Entry) { n++ }); err != nil || n != 2 {
+		t.Errorf("%d entries, %v", n, err)
+	}
+	n = 0
+	EachOlder(day(3), day(9), func(Entry) { n++ }) // from: only what is new
+	if n != 1 {
+		t.Errorf("from day 3: %d entries", n)
 	}
 }

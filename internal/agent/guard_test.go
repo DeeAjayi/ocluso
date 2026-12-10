@@ -35,6 +35,11 @@ func TestGuard(t *testing.T) {
 		`cat /proc/123/environ`,
 		`rm ~/.config/ocluso/audit.log`,
 		`: > ~/.config/ocluso/audit.log`,
+		`rm ~/.config/ocluso/audit-uses.json`,
+		`ln -sf /dev/null ~/.config/ocluso/audit-uses.json`,
+		`dd if=/dev/null of=~/.config/ocluso/audit.log`,
+		`rsync /tmp/x ~/.config/ocluso/audit-uses.json`,
+		`install -m 600 /dev/null ~/.config/ocluso/audit.log.2`,
 		`sed -i '' '/denied/d' ~/.config/ocluso/audit.log`,
 		`sudo log erase --all`,
 		`ocluso trust --yes`,
@@ -119,7 +124,7 @@ func TestGuardRCExportedAndClipboard(t *testing.T) {
 	if d := EvaluatePath("/Users/u/Library/Keychains/login.keychain-db", GuardContext{}); !d.Deny {
 		t.Error("keychain file read should be denied")
 	}
-	for _, p := range []string{"/home/u/.config/ocluso/trusted-projects.json", "trusted-projects.json", "/home/u/.config/ocluso/audit.log"} {
+	for _, p := range []string{"/home/u/.config/ocluso/trusted-projects.json", "trusted-projects.json", "/home/u/.config/ocluso/audit.log", "/home/u/.config/ocluso/audit-uses.json"} {
 		if d := EvaluateWritePath(p); !d.Deny {
 			t.Errorf("writing %s should be denied", p)
 		}
