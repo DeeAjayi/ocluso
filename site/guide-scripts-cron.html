@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shell scripts, curl, Make and cron with ocluso · Ocluso</title>
+  <meta name="description" content="Call APIs with curl without leaving the key in your history or the process list, give Makefiles and scripts only the keys they need, and run scheduled jobs with keys from the keychain.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-scripts-cron.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png?v=dev" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=dev">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Shell scripts, curl, Make and cron with ocluso">
+  <meta property="og:description" content="Call APIs with curl without leaving the key in your history or the process list, give Makefiles and scripts only the keys they need, and run scheduled jobs with keys from the keychain.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-scripts-cron.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Shell scripts, curl, Make and cron with ocluso", "description": "Call APIs with curl without leaving the key in your history or the process list, give Makefiles and scripts only the keys they need, and run scheduled jobs with keys from the keychain.", "url": "https://ocluso.example.com/guide-scripts-cron.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-scripts-cron.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="integrations.html" aria-current="page">Integrations</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Shell scripts, curl, Make and cron with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 4 min read</p>
+<p class="doc-lede">Most keys end up in scripts: a <code>curl</code> to an API, a Makefile target, a nightly cron job. These are the places where a key slips into shell history, a process list or a log. Ocluso gives the script the key for the length of one run.</p>
+<figure class="diagram"><img src="diagram-scripts-cron.svg?v=dev" alt="You start a script through ocluso run with the keys it needs. Ocluso reads them from the keychain and starts the script with only those keys, optionally with a clean environment. Its output is masked, and the run is logged with the script&#x27;s name and folder." width="460" height="544" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td><code>curl</code>, <code>httpie</code>, <code>sh</code>/<code>bash</code> scripts, Make, just, Task, cron, launchd</td></tr><tr><th scope="row">What ocluso keeps</th><td>any API key or token</td></tr><tr><th scope="row">What a command gets</th><td>the keys you name, in its environment, with the values hidden in its output</td></tr><tr><th scope="row">Set up in</th><td>1 minute</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<ul><li><strong>Keys typed on the command line are saved.</strong> <code>curl -H "Authorization: Bearer sk-…"</code> goes into <code>~/.zsh_history</code>, and while it runs, other programs can read it in the process list (<code>ps</code>).</li><li><strong>Scripts export everything.</strong> A script that <code>source</code>s a secrets file or <code>.env</code> hands every key to every program it starts, whether it needs it or not.</li><li><strong>Make prints commands.</strong> By default Make echoes each command before running it, so <code>curl -H "Authorization: …$(API_KEY)"</code> prints the key into the terminal and CI logs.</li><li><strong>Cron jobs need the key on disk.</strong> A crontab can't prompt, so the key goes into the crontab itself, a script, or a file next to it, readable by anything running as you.</li><li><strong>Debug output leaks.</strong> <code>curl -v</code> and <code>set -x</code> print headers and expanded variables, keys included.</li></ul>
+<h2 id="curl-and-other-one-off-api-calls">curl and other one-off API calls</h2>
+<figure class="code"><pre><code>ocluso add API_KEY
+ocluso run -t API_KEY -- sh -c 'curl -sS -H "Authorization: Bearer $API_KEY" https://api.example.com/v1/me'</code></pre></figure>
+<p>The single quotes matter: your own shell must not fill in <code>$API_KEY</code> (it doesn't have it); the <code>sh</code> that ocluso starts does. The key still appears in that <code>sh</code>'s arguments for a moment, so for anything long-running prefer a header file curl reads from stdin:</p>
+<figure class="code"><pre><code>ocluso run -t API_KEY -- sh -c 'printf "Authorization: Bearer %s\n" "$API_KEY" | curl -sS -H @- https://api.example.com/v1/me'</code></pre></figure>
+<h2 id="scripts">Scripts</h2>
+<figure class="code"><pre><code>ocluso run -t GITHUB_TOKEN -t SLACK_WEBHOOK -- ./release.sh
+ocluso run --clean-env -t GITHUB_TOKEN -- ./release.sh</code></pre></figure>
+<p><code>--clean-env</code> starts the script with nothing from your shell except basics such as <code>PATH</code> and <code>HOME</code>, plus the keys you name. Anything else you exported stays out.</p>
+<p>In the script, read the key from its variable as usual (<code>"$GITHUB_TOKEN"</code>), and never <code>echo</code> it or turn on <code>set -x</code> around it. If it does get printed, ocluso hides it in the output.</p>
+<h2 id="make-just-and-task">Make, just and Task</h2>
+<p>Link the tools the targets call, and the targets need nothing special:</p>
+<figure class="code"><pre><code>ocluso add GITHUB_TOKEN --for gh
+make release           # its `gh release create` gets the token by itself</code></pre></figure>
+<p>If a target reads a key itself, give the whole run the key:</p>
+<figure class="code"><pre><code>ocluso run -t NPM_TOKEN -- make publish</code></pre></figure>
+<p>Prefix such lines with <code>@</code> in the Makefile, so Make doesn't echo the command with the key in it.</p>
+<p>For a repository, declare the keys once so teammates get the same:</p>
+<figure class="code"><pre><code>ocluso project init NPM_TOKEN GITHUB_TOKEN
+ocluso run -- make publish        # injects everything .ocluso.toml declares</code></pre></figure>
+<h2 id="cron-and-launchd">cron and launchd</h2>
+<figure class="code"><pre><code>0 3 * * *  /opt/homebrew/bin/ocluso run -t BACKUP_TOKEN -- /Users/me/bin/backup.sh &gt;&gt; /Users/me/backup.log 2&gt;&amp;1</code></pre></figure>
+<ul><li>Use full paths: cron has almost no <code>PATH</code>.</li><li><strong>On a Mac, the keychain answers only while the Mac is unlocked.</strong> A job that runs while it is locked or at the login screen can't get the key and fails. ocluso says so in the job's output and leaves a <code>failed</code> line in its log.</li><li>A key behind Touch ID never works in a scheduled job: nobody is there to approve it.</li></ul>
+<p><strong>Watching keys from cron.</strong> <code>ocluso check</code> and <code>ocluso list --exit-code</code> return 0 for fine, 1 for a warning (expiring soon, rotation due), 2 for a problem (expired, invalid) and 3 when a provider couldn't be reached:</p>
+<figure class="code"><pre><code>0 8 * * 1-5  /opt/homebrew/bin/ocluso check --quiet || /Users/me/bin/notify "ocluso: keys need attention"</code></pre></figure>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row"><code>ocluso run</code> keeps the rest of your environment</th><td>keys you still export in your shell go to the script too</td><td><code>--clean-env</code>; <code>ocluso cleanup</code> to remove old exports</td></tr><tr><th scope="row">Output is hidden only on its way to the screen</th><td>a script that writes the key to a file or sends it somewhere does so</td><td>review scripts that handle keys; never log headers</td></tr><tr><th scope="row">A linked command gets the key wherever it runs</th><td>a Makefile in a cloned repository that calls <code>gh</code> uses your token</td><td>link only what you use; <code>ocluso trust</code> shows what a repository's <code>.ocluso.toml</code> asks for</td></tr><tr><th scope="row">AI agents may run <code>ocluso run</code> with any key they may use</th><td>an agent can write a script that sends a key elsewhere, then run it</td><td><code>--no-agents</code> on keys that matter; stand-ins for AI provider keys</td></tr></tbody></table></div>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso log --since 1d              # each run, with the script and folder
+ocluso log --event failed          # keys a job wanted and didn't get</code></pre></figure>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>Once the script has the key, it can do anything with it. Masking hides it from the screen, not from the script.</li><li><code>sh -c '…$KEY…'</code> puts the key in that shell's arguments while it runs. Prefer stdin or a header file for long-running commands.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-google-cloud.html">Google Cloud, gcloud and GKE with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-pulumi.html">Pulumi with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-databases.html">Postgres, MySQL, Redis and MongoDB passwords with ocluso</a></li><li><a href="guide-stripe.html">Stripe keys, the Stripe CLI and webhooks with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-heroku-digitalocean-render.html">Heroku, DigitalOcean and Render CLIs with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-ides.html">VS Code and JetBrains run configurations with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li><li><a href="guide-version-managers.html">mise, asdf, nvm, pyenv, tfenv and direnv with ocluso</a></li><li><a href="guide-log-tools.html">Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

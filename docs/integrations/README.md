@@ -24,7 +24,9 @@ Every guide uses one or more of these five ways: four hand a key to a command on
 ## Cloud and infrastructure
 
 - [AWS CLI, SDKs and ~/.aws](aws.md): SSO profiles, keys in `~/.aws/credentials`, one-hour keys, several accounts.
+- [Google Cloud, gcloud and GKE](google-cloud.md): your gcloud sign-in as a one-hour token instead of service account files, Secret Manager.
 - [Terraform and OpenTofu](terraform.md): provider keys without `TF_VAR_`, `.tfvars`, HCP Terraform and Scalr logins.
+- [Pulumi](pulumi.md): the access token and config passphrase out of `~/.pulumi` and your shell, short-lived cloud credentials.
 - [kubectl, Helm and kubeconfig](kubernetes.md): logins out of `~/.kube/config`, agents out of production, Secrets without a file.
 - [Docker, Compose and registries](docker.md): registry logins, Compose environment, builds that get no keys.
 
@@ -37,11 +39,15 @@ Every guide uses one or more of these five ways: four hand a key to a command on
 
 - [Node.js, npm and .env files](node.md): `.env` as references, private registries, npm publish, monorepos.
 - [Python and AI SDKs](python-ai.md): OpenAI, Anthropic, Gemini and Groq with a stand-in, company AI gateways, Hugging Face, PyPI.
+- [Postgres, MySQL, Redis and MongoDB](databases.md): connection strings out of `.env` and `~/.pgpass`, Touch ID for production.
+- [Stripe](stripe.md): live keys behind Touch ID and away from agents, the Stripe CLI, webhook secrets.
 - [Vercel, Cloudflare, Netlify and others](deploy-platforms.md): send a key to a platform and keep every copy current.
+- [Heroku, DigitalOcean and Render](heroku-digitalocean-render.md): their CLIs without a login file, one token each.
 
 ## AI agents
 
 - [Claude Code, Codex, Cursor and others](ai-agents.md): what `ocluso setup` adds, the guard, the MCP server, keys in MCP settings, what an agent saw.
+- [VS Code and JetBrains](ides.md): run and debug with keys, without putting them in `launch.json` or run configurations.
 
 ## Secret managers
 
@@ -52,6 +58,11 @@ Every guide uses one or more of these five ways: four hand a key to a command on
 
 - [SSH keys, Apple .p8 keys and other key files](ssh-keys.md): ssh and git keep working, other tools get a temporary copy.
 
+## Your shell and scripts
+
+- [mise, asdf, nvm, pyenv, tfenv and direnv](version-managers.md): how the shims fit together, the `mise activate` trap, direnv and `.env`.
+- [Shell scripts, curl, Make and cron](scripts-cron.md): API calls without the key in your history, scripts with only the keys they need, scheduled jobs.
+
 ## Your company's log tools
 
-Sending ocluso's activity log to Splunk, Datadog, Grafana Loki, Elasticsearch or OpenTelemetry is covered in [LOGS.md](../LOGS.md).
+- [Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry](log-tools.md): send ocluso's activity log off the laptop, and trace a leaked key back to who used it.

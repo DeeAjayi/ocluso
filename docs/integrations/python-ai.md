@@ -122,7 +122,7 @@ ocluso log --event gateway               # stand-in traffic: counts and key name
 |---|---|---|
 | `ocluso run -t` gives the program the real key | the program, its libraries and its logs can keep it | `--stand-in`, or `ocluso edit NAME --stand-in` for every use |
 | A stand-in takes other keys out of a request and sends it on | the request still leaves, without the key | `--outgoing block` to refuse such a request |
-| AI agents may use a key. Only an admin key or a production-like name typed into `ocluso add` is protected by itself | a script an agent writes can spend on your account | `--no-agents`, or a project key with a spending limit; `ocluso protect` for keys that came from `.env` |
+| AI agents may use a key. An admin key or a production-like name typed into `ocluso add` asks for Touch ID, or gets a stand-in where Touch ID isn't available | a script an agent writes can spend on your account | `--no-agents`, or a project key with a spending limit; `ocluso protect` for keys that came from `.env` |
 | ocluso doesn't limit spending | a runaway loop costs money with or without ocluso | usage limits and alerts at the provider |
 
 ## What ocluso doesn't do

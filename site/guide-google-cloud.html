@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Google Cloud, gcloud and GKE with ocluso · Ocluso</title>
+  <meta name="description" content="Give Terraform, scripts and tools a Google token that ends within an hour instead of a service account key file. Service account files kept encrypted, Secret Manager references, and what stays with gcloud.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-google-cloud.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png?v=dev" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=dev">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Google Cloud, gcloud and GKE with ocluso">
+  <meta property="og:description" content="Give Terraform, scripts and tools a Google token that ends within an hour instead of a service account key file. Service account files kept encrypted, Secret Manager references, and what stays with gcloud.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-google-cloud.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Google Cloud, gcloud and GKE with ocluso", "description": "Give Terraform, scripts and tools a Google token that ends within an hour instead of a service account key file. Service account files kept encrypted, Secret Manager references, and what stays with gcloud.", "url": "https://ocluso.example.com/guide-google-cloud.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-google-cloud.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="integrations.html" aria-current="page">Integrations</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Google Cloud, gcloud and GKE with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 4 min read</p>
+<p class="doc-lede">Google Cloud's worst habit is the service account key: a JSON file that never expires and works from anywhere. Ocluso lets most tools use your own gcloud sign-in as a token for one hour instead, and keeps the key files you can't avoid encrypted.</p>
+<figure class="diagram"><img src="diagram-google-cloud.svg?v=dev" alt="gcloud keeps and renews your sign-in. When tofu starts, ocluso asks gcloud for an access token, which Google makes for one hour, and gives it to that one command as GOOGLE_OAUTH_ACCESS_TOKEN. No key file is involved." width="460" height="658" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td>the Terraform and OpenTofu Google provider, scripts that call Google's APIs, <code>gcloud</code>, <code>kubectl</code> on GKE, Secret Manager</td></tr><tr><th scope="row">What ocluso keeps</th><td>nothing for your gcloud sign-in, which gcloud keeps itself; service account files, encrypted; references to Secret Manager</td></tr><tr><th scope="row">What a command gets</th><td>an access token for one hour, or the path of a temporary copy of a key file</td></tr><tr><th scope="row">Set up in</th><td>2 minutes</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<p>Google's tools make long-lived keys easy to download and easy to forget.</p>
+<ul><li><strong>Service account keys never expire.</strong> A JSON key from the console works until someone deletes it, from any computer in the world. They sit in <code>~/Downloads</code>, in repositories and in backups.</li><li><strong>They are often far too powerful.</strong> A key made "to get it working" often has Editor or Owner on the whole project.</li><li><strong>Application default credentials are a file.</strong> <code>gcloud auth application-default login</code> writes a refresh token to <code>~/.config/gcloud/application_default_credentials.json</code>. Any program can read it and keep making tokens as you until you revoke it.</li><li>**<code>GOOGLE_APPLICATION_CREDENTIALS</code> points at a plain file**, and every program you start with it set can read the key.</li><li><strong>Agents read files.</strong> An AI agent asked to "fix the Google auth error" will happily open the key file, and its contents go to the model provider.</li></ul>
+<h2 id="option-1-your-gcloud-sign-in-as-a-one-hour-token-best">Option 1: your gcloud sign-in as a one-hour token (best)</h2>
+<figure class="code"><pre><code>gcloud auth login                     # as usual; gcloud keeps and renews this itself
+ocluso add GOOGLE_OAUTH_ACCESS_TOKEN --from gcloud://active --for tofu,terraform
+tofu plan</code></pre></figure>
+<p><strong>What ocluso does.</strong> When <code>tofu</code> starts, ocluso runs <code>gcloud auth print-access-token</code> with your own sign-in and gives the token to that one command as <code>GOOGLE_OAUTH_ACCESS_TOKEN</code>, which the Google provider reads. The token ends within an hour. Nothing is stored: the reference is all ocluso keeps, so a fresh token is made each time.</p>
+<p>For another account than the active one: <code>--from gcloud://me@example.com</code>.</p>
+<p><strong>Then remove the file the libraries read</strong>, if only Terraform needed it:</p>
+<figure class="code"><pre><code>gcloud auth application-default revoke</code></pre></figure>
+<p><code>ocluso logins</code> lists both gcloud files and says why it leaves gcloud's own login where it is: gcloud keeps and renews it itself, so a copy would stop working.</p>
+<h2 id="option-2-a-service-account-key-you-can-t-avoid">Option 2: a service account key you can't avoid</h2>
+<p>Some tools insist on a key file. Keep it in ocluso instead of on disk:</p>
+<figure class="code"><pre><code>ocluso keep ~/Downloads/acme-shop-3f2a1b.json --name GCP_DEPLOY
+ocluso run -t GCP_DEPLOY -- python deploy.py</code></pre></figure>
+<p><strong>What ocluso does.</strong> It stores the file encrypted, reads it back, then deletes it. Ocluso recognises a service account file and passes it as <code>GOOGLE_APPLICATION_CREDENTIALS</code>, pointing at a temporary copy that only you can read and that is deleted when the command ends. Key files are off-limits to AI agents unless you say <code>--agents</code>.</p>
+<h2 id="secret-manager">Secret Manager</h2>
+<p>Your app's own secrets can stay in Google Secret Manager:</p>
+<figure class="code"><pre><code>ocluso add STRIPE_KEY --from 'gcp-sm://acme-shop/stripe-key'          # latest version
+ocluso add DB_PASSWORD --from 'gcp-sm://acme-shop/db-password/7'      # a fixed version
+ocluso run -t STRIPE_KEY -t DB_PASSWORD -- npm run dev</code></pre></figure>
+<p>Ocluso keeps the reference and runs <code>gcloud secrets versions access</code> with your sign-in each time. See <a href="guide-secret-managers.html">secret managers</a>.</p>
+<h2 id="gke">GKE</h2>
+<p>A GKE kubeconfig signs in with <code>gke-gcloud-auth-plugin</code>, which uses your gcloud sign-in. That is already a command rather than a stored token, so <code>ocluso kube move</code> leaves it alone. To keep AI agents out of a production cluster, give them a separate, read-only login; see <a href="guide-kubernetes.html">Kubernetes</a>.</p>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row">The token is made with your own sign-in, with all your rights</th><td>a command can do anything you can in every project</td><td>a gcloud configuration with a less powerful account for everyday work</td></tr><tr><th scope="row">AI agents may use the <code>gcloud://</code> token</th><td>an agent's <code>tofu apply</code> runs with your rights</td><td><code>--no-agents</code>, and a service account with few rights for agents</td></tr><tr><th scope="row">Linked commands get the token in every folder</th><td>any repository's <code>tofu</code> uses your account</td><td>link only what needs it; <code>ocluso use</code> per folder</td></tr><tr><th scope="row">A kept key file is handed out as a temporary copy</th><td>other programs of yours can read it while the command runs</td><td>replace key files with Option 1 where the tool allows it</td></tr><tr><th scope="row">gcloud's own login stays in <code>~/.config/gcloud</code></th><td>any program can still use gcloud as you</td><td><code>gcloud auth revoke</code> on machines you don't use for Google Cloud</td></tr></tbody></table></div>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso check GOOGLE_OAUTH_ACCESS_TOKEN      # asks gcloud for a token now
+ocluso logins                               # gcloud files still on disk
+ocluso log --since 1h</code></pre></figure>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It can't take over gcloud's own login. Programs that read <code>~/.config/gcloud</code> themselves still get it.</li><li>Google's client libraries for Python, Node and Go don't read <code>GOOGLE_OAUTH_ACCESS_TOKEN</code>. For them, use a kept key file or their own sign-in.</li><li>In CI, use <a href="https://cloud.google.com/iam/docs/workload-identity-federation">Workload Identity Federation</a> so no key exists at all.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-pulumi.html">Pulumi with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-databases.html">Postgres, MySQL, Redis and MongoDB passwords with ocluso</a></li><li><a href="guide-stripe.html">Stripe keys, the Stripe CLI and webhooks with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-heroku-digitalocean-render.html">Heroku, DigitalOcean and Render CLIs with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-ides.html">VS Code and JetBrains run configurations with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li><li><a href="guide-version-managers.html">mise, asdf, nvm, pyenv, tfenv and direnv with ocluso</a></li><li><a href="guide-scripts-cron.html">Shell scripts, curl, Make and cron with ocluso</a></li><li><a href="guide-log-tools.html">Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

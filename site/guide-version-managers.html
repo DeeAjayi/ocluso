@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mise, asdf, nvm, pyenv, tfenv and direnv with ocluso · Ocluso</title>
+  <meta name="description" content="How ocluso&#x27;s shims sit in front of a version manager&#x27;s own, the mise activate trap, why direnv and ocluso both reading .env goes wrong, and how to use ocluso without changing PATH at all.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-version-managers.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png?v=dev" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=dev">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="mise, asdf, nvm, pyenv, tfenv and direnv with ocluso">
+  <meta property="og:description" content="How ocluso&#x27;s shims sit in front of a version manager&#x27;s own, the mise activate trap, why direnv and ocluso both reading .env goes wrong, and how to use ocluso without changing PATH at all.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-version-managers.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "mise, asdf, nvm, pyenv, tfenv and direnv with ocluso", "description": "How ocluso's shims sit in front of a version manager's own, the mise activate trap, why direnv and ocluso both reading .env goes wrong, and how to use ocluso without changing PATH at all.", "url": "https://ocluso.example.com/guide-version-managers.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-version-managers.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="integrations.html" aria-current="page">Integrations</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">mise, asdf, nvm, pyenv, tfenv and direnv with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 4 min read</p>
+<p class="doc-lede">Version managers and ocluso both work by putting small programs first on your <code>PATH</code>. They get along, with one exception worth knowing about. direnv is different: it loads <code>.env</code> itself, and then hands your shell whatever is in the file.</p>
+<figure class="diagram"><img src="diagram-version-managers.svg?v=dev" alt="You type terraform. Ocluso&#x27;s shim comes first on PATH and adds the key, then hands over to the next terraform on PATH, the version manager&#x27;s shim, which picks the version for this folder and starts it. With mise activate, the version&#x27;s own folder comes first and the key is skipped." width="460" height="544" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td>tfenv, asdf, mise (with shims), nvm, pyenv, rbenv, goenv and other managers with shims of their own; direnv</td></tr><tr><th scope="row">What ocluso adds</th><td>one line in your shell file that puts <code>~/.config/ocluso/shims</code> first on <code>PATH</code></td></tr><tr><th scope="row">What changes</th><td><code>which terraform</code> shows ocluso's shim; the version manager still picks the version</td></tr><tr><th scope="row">Set up in</th><td>nothing extra, if you use shims; one change for <code>mise activate</code></td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<ul><li><strong>Version managers don't keep keys, but people put keys next to them.</strong> <code>.tool-versions</code>, <code>.mise.toml</code> and <code>.envrc</code> sit in the repository, and <code>[env]</code> sections or <code>export</code> lines with keys in them get committed.</li><li>**direnv exports every line of <code>.envrc</code> into your shell.** With <code>dotenv</code> in <code>.envrc</code>, all of <code>.env</code> lands in your shell when you <code>cd</code> in, and every program you start from there gets every key, AI agents' shells included.</li><li>**mise's <code>[env]</code> does the same** for variables in <code>.mise.toml</code>: they are in your shell's environment, visible to everything.</li><li><strong>Agents inherit the shell.</strong> An agent started in that folder has the keys in <code>env</code>, no file reading needed.</li></ul>
+<h2 id="how-the-shims-fit-together">How the shims fit together</h2>
+<figure class="code"><pre><code>ocluso add GITHUB_TOKEN --for terraform
+which terraform        # ~/.config/ocluso/shims/terraform
+terraform plan         # tfenv still picks the version in .terraform-version</code></pre></figure>
+<p><strong>What ocluso does.</strong> Its shim adds the key, then runs the *next* <code>terraform</code> on <code>PATH</code>: tfenv's, asdf's or mise's shim, which picks the version for the folder as before. When asdf or mise has no version of their own ("system"), they look further down <code>PATH</code>, find ocluso's shim again, and ocluso sends the command on instead of back, so nothing loops.</p>
+<h2 id="the-mise-activate-trap">The mise activate trap</h2>
+<p><code>mise activate</code> puts the version's own folder first, at every prompt. Then <code>terraform</code> is the real program, ocluso's shim is skipped, and the command runs without its key. Nothing breaks; it just fails to sign in.</p>
+<figure class="code"><pre><code>ocluso doctor          # names the folder that comes before ocluso's</code></pre></figure>
+<p>Two fixes:</p>
+<figure class="code"><pre><code># in ~/.zshrc, instead of: eval "$(mise activate zsh)"
+eval "$(mise activate zsh --shims)"</code></pre></figure>
+<p>mise's shims stay where your shell file puts them, behind ocluso's. Or keep <code>mise activate</code> and start such commands with <code>ocluso run -- terraform plan</code>.</p>
+<h2 id="direnv">direnv</h2>
+<p>If <code>.envrc</code> loads <code>.env</code>, direnv puts every value in your shell:</p>
+<figure class="code"><pre><code># .envrc
+dotenv</code></pre></figure>
+<p>After <code>ocluso convert</code>, <code>.env</code> holds references (<code>STRIPE_KEY=ocluso://SHOP_STRIPE_KEY</code>), so direnv now exports the reference, not the key. That is safe, but a program started without ocluso gets the reference text. <code>convert</code> warns about <code>.envrc</code> in its plan for this reason.</p>
+<p>The cleanest setup is to let direnv handle ordinary settings and ocluso the keys:</p>
+<ul><li>Keep <code>PORT</code>, <code>NODE_ENV</code> and the like in <code>.envrc</code> or <code>.env</code>.</li><li>Let ocluso fill in the keys when a command starts: the shim <code>convert</code> adds, or <code>ocluso run -- COMMAND</code>.</li><li>Don't <code>export</code> a key in <code>.envrc</code> at all.</li></ul>
+<h2 id="without-shims-in-your-terminal">Without shims in your terminal</h2>
+<p>If you'd rather nothing changed <code>PATH</code> in your terminal:</p>
+<figure class="code"><pre><code>ocluso setup --only claude,codex,cursor    # connect agents; leave shell files alone
+ocluso run -t GITHUB_TOKEN -- terraform plan</code></pre></figure>
+<p>Inside an agent's session, ocluso still puts its shims first, so <code>gh</code> and <code>tofu</code> get their keys there, and its hooks still stop commands that would read a key. <code>ocluso shims rm COMMAND</code> removes one shim; <code>ocluso convert --no-shim</code> doesn't add one.</p>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row"><code>ocluso setup</code> puts the shims first on <code>PATH</code> in your shell</th><td>something that rearranges <code>PATH</code> at every prompt can push them back, and keys are silently skipped</td><td><code>mise activate --shims</code>; <code>ocluso doctor</code> after changing your shell file</td></tr><tr><th scope="row">A shim gives its key to the next program of that name on <code>PATH</code></th><td>a program of that name earlier in a project's own <code>bin</code> folder would get it</td><td>keep project folders off the front of <code>PATH</code>; check <code>which</code> when in doubt</td></tr><tr><th scope="row"><code>convert</code> leaves <code>.envrc</code> alone and only warns</th><td>direnv still exports whatever else the file holds</td><td>move keys out of <code>.envrc</code>; keep only settings there</td></tr><tr><th scope="row">Shims are on for every folder</th><td>a linked command gets its key wherever you run it</td><td><code>ocluso use</code> per folder, or <code>.ocluso.toml</code> with <code>commands =</code></td></tr></tbody></table></div>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso doctor           # PATH order, the shims, and plain copies of keys in this terminal
+ocluso shims list       # which commands have a shim
+which -a terraform      # every terraform on PATH, in order</code></pre></figure>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It can't see keys direnv or mise already exported into a running shell. Close that terminal after moving them.</li><li>It doesn't manage versions. It only stands in front of whatever does.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-google-cloud.html">Google Cloud, gcloud and GKE with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-pulumi.html">Pulumi with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-databases.html">Postgres, MySQL, Redis and MongoDB passwords with ocluso</a></li><li><a href="guide-stripe.html">Stripe keys, the Stripe CLI and webhooks with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-heroku-digitalocean-render.html">Heroku, DigitalOcean and Render CLIs with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-ides.html">VS Code and JetBrains run configurations with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li><li><a href="guide-scripts-cron.html">Shell scripts, curl, Make and cron with ocluso</a></li><li><a href="guide-log-tools.html">Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

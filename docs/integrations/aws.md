@@ -191,7 +191,7 @@ ocluso doctor                      # PATH, shims, keychain, plain copies left ov
 | By default | What that leaves open | Tighten it |
 |---|---|---|
 | `ocluso add` with access keys passes the stored, long-lived key to the command | the command, or anything it starts, can keep a key that never ends | `--short-lived`, or `ocluso logins move aws`, which gives one-hour keys |
-| AI agents may use an AWS key or profile. Only one you add yourself with PROD, LIVE, ADMIN or ROOT in its name is kept from them by itself | an agent can run `aws` with all the rights of that key or role | `--no-agents` on anything that can change production; `ocluso protect` for keys that came in another way; a read-only role for agents |
+| AI agents may use an AWS key or profile. A profile you add yourself with PROD, LIVE, ADMIN or ROOT in its name is kept from them by itself; such an access key asks for Touch ID instead, which an agent gets past once you approve | an agent can run `aws` with all the rights of that key or role | `--no-agents` on anything that can change production; `ocluso protect` for keys that came in another way; a read-only role for agents |
 | A linked command gets the key in every folder | a script in a cloned repository that calls `aws` uses your account | link only the commands you use; `ocluso use` for a client's folder |
 | The profile's role decides what a command may do | ocluso doesn't narrow the role | a role per job, with the least rights |
 | A temporary key lasts an hour | a copy taken while a command runs works until it ends | shorter SSO sessions at AWS |

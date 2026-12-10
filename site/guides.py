@@ -22,8 +22,10 @@ REPO = "https://github.com/DeeAjayi/ocluso"
 BASE = "https://ocluso.example.com/"
 
 # The order of the guides on the index page and in "More guides".
-ORDER = ["aws", "terraform", "kubernetes", "docker", "github", "gitlab", "node",
-         "python-ai", "deploy-platforms", "ai-agents", "1password", "secret-managers", "ssh-keys"]
+ORDER = ["aws", "google-cloud", "terraform", "pulumi", "kubernetes", "docker", "github", "gitlab",
+         "node", "python-ai", "databases", "stripe", "deploy-platforms", "heroku-digitalocean-render",
+         "ai-agents", "ides", "1password", "secret-managers", "ssh-keys", "version-managers",
+         "scripts-cron", "log-tools"]
 
 
 def page_name(md):
@@ -157,6 +159,8 @@ HEAD = """<!doctype html>
   <meta name="color-scheme" content="light">
   <link rel="canonical" href="{url}">
   <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png?v=dev" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=dev">
   <meta property="og:type" content="{og}">
   <meta property="og:site_name" content="Ocluso">
   <meta property="og:title" content="{title}">

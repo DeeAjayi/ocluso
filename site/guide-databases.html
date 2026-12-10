@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Postgres, MySQL, Redis and MongoDB passwords with ocluso · Ocluso</title>
+  <meta name="description" content="Keep database passwords and connection strings out of .env, ~/.pgpass and shell history. Run psql, migrations and ORMs with the real URL, and keep AI agents off production data.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-databases.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png?v=dev" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=dev">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Postgres, MySQL, Redis and MongoDB passwords with ocluso">
+  <meta property="og:description" content="Keep database passwords and connection strings out of .env, ~/.pgpass and shell history. Run psql, migrations and ORMs with the real URL, and keep AI agents off production data.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-databases.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Postgres, MySQL, Redis and MongoDB passwords with ocluso", "description": "Keep database passwords and connection strings out of .env, ~/.pgpass and shell history. Run psql, migrations and ORMs with the real URL, and keep AI agents off production data.", "url": "https://ocluso.example.com/guide-databases.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-databases.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="integrations.html" aria-current="page">Integrations</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Postgres, MySQL, Redis and MongoDB passwords with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 4 min read</p>
+<p class="doc-lede">A database password is a key to your customers' data. It usually lives in a connection string in <code>.env</code>, where every tool and AI agent in the project can read it. Ocluso keeps the string in your keychain and hands it to the command that connects.</p>
+<figure class="diagram"><img src="diagram-databases.svg?v=dev" alt=".env holds a reference instead of DATABASE_URL. When you run a migration through ocluso, it fills in the real connection string for that command only. A production URL asks for Touch ID first, and AI agents are refused it." width="460" height="658" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td><code>psql</code>, <code>mysql</code>, <code>redis-cli</code>, <code>mongosh</code>; Prisma, Drizzle, Django, Rails, Alembic, Flyway and other tools that read a URL or password from the environment</td></tr><tr><th scope="row">What ocluso keeps</th><td>connection strings (<code>DATABASE_URL</code>) and passwords (<code>PGPASSWORD</code>, <code>MYSQL_PWD</code>…)</td></tr><tr><th scope="row">What a command gets</th><td>the real value in its environment, hidden in its output</td></tr><tr><th scope="row">Set up in</th><td>2 minutes</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<ul><li>**The password is in <code>.env</code>, in plain text.** <code>DATABASE_URL=postgres://app:…@db.example.com/shop</code> is read by AI agents opening the project, copied into Docker images and sent to teammates in Slack.</li><li>**<code>~/.pgpass</code> and <code>~/.my.cnf</code> are plain files** that any program running as you can read, and they often hold every database you've ever connected to.</li><li><strong>Passwords end up in shell history.</strong> <code>psql "postgres://admin:…@prod…"</code> and <code>mysql -p…</code> are saved in <code>~/.zsh_history</code>, and other programs can see a command's arguments while it runs.</li><li><strong>Production is one variable away.</strong> The same <code>.env</code> pattern for staging and production means a migration, a seed script or an AI agent's "let me check the data" can run against production.</li><li><strong>Database passwords rarely rotate.</strong> Unlike API keys, they often stay the same for years, shared by people who have long since left.</li></ul>
+<h2 id="move-the-connection-strings-out-of-env">Move the connection strings out of .env</h2>
+<figure class="code"><pre><code>cd shop
+ocluso convert --dry-run
+ocluso convert</code></pre></figure>
+<p><strong>What ocluso stores, and what it leaves.</strong> A URL with a real password in it (<code>postgres://app:Xk29…@db.example.com/shop</code>) is stored whole and replaced by a reference. So is a variable whose name says it is a password, such as <code>DB_PASSWORD</code>. Ocluso leaves these alone, each with the reason in the plan:</p>
+<ul><li>a URL without a password, or one to <code>localhost</code> or <code>127.0.0.1</code>: there is nothing to protect</li><li>a short or ordinary password such as <code>postgres</code>: hiding it would also hide the word wherever a program prints it</li><li>placeholders such as <code>changeme</code></li></ul>
+<p>To store one of those anyway: <code>ocluso convert --only DATABASE_URL</code>.</p>
+<p>Afterwards your tools work as before:</p>
+<figure class="code"><pre><code>npm run dev                         # the runner convert linked
+ocluso run -- npx prisma migrate deploy
+ocluso run -- python manage.py migrate</code></pre></figure>
+<h2 id="psql-mysql-and-the-other-clients">psql, mysql and the other clients</h2>
+<figure class="code"><pre><code>ocluso add PG_STAGING --env PGPASSWORD
+ocluso run -t PG_STAGING -- psql -h db.staging.example.com -U app shop</code></pre></figure>
+<p><code>psql</code> reads <code>PGPASSWORD</code>, so the password never appears in the command line or your history. For MySQL use <code>--env MYSQL_PWD</code>; for Redis, <code>redis-cli</code> reads <code>REDISCLI_AUTH</code>. A whole URL works too: <code>ocluso run -t DATABASE_URL -- sh -c 'psql "$DATABASE_URL"'</code>, with single quotes so your own shell doesn't fill it in.</p>
+<p>Don't link <code>psql</code> itself with <code>--for psql</code>: it would hand the same password to every <code>psql</code> you run, against any server.</p>
+<p>Then empty <code>~/.pgpass</code> and <code>~/.my.cnf</code> of the passwords you moved.</p>
+<h2 id="production-touch-id-and-no-agents">Production: Touch ID, and no agents</h2>
+<figure class="code"><pre><code>ocluso add PROD_DATABASE_URL --env DATABASE_URL</code></pre></figure>
+<p>Typed into <code>ocluso add</code> in a terminal, a key with PROD in its name gets the strongest protection there is by itself: on a Mac, Touch ID at every use. To do the same for a key that came another way:</p>
+<figure class="code"><pre><code>ocluso protect PROD_DATABASE_URL
+ocluso edit PROD_DATABASE_URL --no-agents</code></pre></figure>
+<p>Then a production migration asks you first, and says which command and folder ask:</p>
+<figure class="code"><pre><code>ocluso run -t PROD_DATABASE_URL -- npx prisma migrate deploy</code></pre></figure>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row"><code>convert</code> leaves <code>localhost</code> URLs and short passwords in <code>.env</code></th><td>they stay readable in the file</td><td>fine for a local database; <code>--only VAR</code> for anything else</td></tr><tr><th scope="row"><code>convert</code> links the project's runner, so every <code>npm run</code> script there gets the URL</th><td>a test or lint script gets your database too</td><td><code>convert --no-shim</code>, and <code>ocluso run</code> only for what connects</td></tr><tr><th scope="row">AI agents may use a stored connection string. One added with PROD, LIVE, ADMIN or ROOT in its name asks for Touch ID first, but an agent can still use it once you approve</th><td>an agent can query or change the data that string reaches</td><td><code>--no-agents</code> on anything but a disposable local database</td></tr><tr><th scope="row">Only production-like names get Touch ID by themselves</th><td>a staging database with real customer data doesn't ask</td><td><code>ocluso edit NAME --touch-id</code></td></tr><tr><th scope="row">Output is masked</th><td>a query result can still show the data itself</td><td>use a read-only database user for looking around</td></tr></tbody></table></div>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso dotenv                 # which values in the env files are references, which are still plain
+ocluso log PROD_DATABASE_URL  # every use, with the command and folder</code></pre></figure>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It can't limit what a connected client does. Use database users with only the rights each job needs, and a read-only user for exploring.</li><li>The data itself isn't a key: rows a query prints are shown as they are.</li><li>A URL with a password ocluso doesn't recognise as one (no host with a dot, say) is left in the file unless you name it with <code>--only</code>.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-google-cloud.html">Google Cloud, gcloud and GKE with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-pulumi.html">Pulumi with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-stripe.html">Stripe keys, the Stripe CLI and webhooks with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-heroku-digitalocean-render.html">Heroku, DigitalOcean and Render CLIs with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-ides.html">VS Code and JetBrains run configurations with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li><li><a href="guide-version-managers.html">mise, asdf, nvm, pyenv, tfenv and direnv with ocluso</a></li><li><a href="guide-scripts-cron.html">Shell scripts, curl, Make and cron with ocluso</a></li><li><a href="guide-log-tools.html">Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>
