@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pulumi with ocluso · Ocluso</title>
+  <meta name="description" content="Keep the Pulumi access token and the config passphrase out of ~/.pulumi and your shell, give cloud providers short-lived credentials, and keep agents away from pulumi up in production.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-pulumi.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Pulumi with ocluso">
+  <meta property="og:description" content="Keep the Pulumi access token and the config passphrase out of ~/.pulumi and your shell, give cloud providers short-lived credentials, and keep agents away from pulumi up in production.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-pulumi.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Pulumi with ocluso", "description": "Keep the Pulumi access token and the config passphrase out of ~/.pulumi and your shell, give cloud providers short-lived credentials, and keep agents away from pulumi up in production.", "url": "https://ocluso.example.com/guide-pulumi.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-pulumi.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="integrations.html" aria-current="page">Integrations</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Pulumi with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 3 min read</p>
+<p class="doc-lede">Pulumi needs up to three kinds of key: its own access token, a passphrase that unlocks your stack's secrets, and the cloud credentials your program uses. Ocluso gives all three to <code>pulumi</code> when it starts, and to nothing else.</p>
+<figure class="diagram"><img src="diagram-pulumi.svg?v=dev" alt="You type pulumi up. Ocluso&#x27;s shim reads PULUMI_ACCESS_TOKEN, the config passphrase and short-lived cloud credentials, and starts the real pulumi with them in its environment for this run. The output reaches your terminal with the values hidden." width="460" height="544" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td>the <code>pulumi</code> CLI, Pulumi Cloud or a self-managed backend, the passphrase secrets provider, AWS, Google, Azure and other providers</td></tr><tr><th scope="row">What ocluso keeps</th><td><code>PULUMI_ACCESS_TOKEN</code>, <code>PULUMI_CONFIG_PASSPHRASE</code>, cloud keys or profile references</td></tr><tr><th scope="row">What a command gets</th><td>those values in <code>pulumi</code>'s environment only, hidden in its output</td></tr><tr><th scope="row">Set up in</th><td>2 minutes</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<ul><li>**<code>pulumi login</code> writes the token to <code>~/.pulumi/credentials.json</code>**, in plain text, where any program can read it. The token can read every stack you can, including their secrets.</li><li><strong>The passphrase ends up exported.</strong> With the passphrase secrets provider, people put <code>export PULUMI_CONFIG_PASSPHRASE=…</code> in their shell file, so every program gets it, and with it every encrypted secret in every stack config committed to the repository.</li><li>**<code>pulumi stack output --show-secrets</code> and <code>pulumi config get</code> print secrets** in plain text, into scrollback, logs and AI agents' conversations.</li><li><strong>Cloud credentials are the same story as Terraform's</strong>: long-lived keys in <code>~/.aws/credentials</code> or a service account file.</li></ul>
+<h2 id="set-it-up">Set it up</h2>
+<figure class="code"><pre><code>pulumi logout                                       # removes the token from ~/.pulumi/credentials.json
+ocluso add PULUMI_ACCESS_TOKEN --for pulumi         # paste the token; ocluso checks it with Pulumi
+ocluso add PULUMI_CONFIG_PASSPHRASE --for pulumi    # only if you use the passphrase provider
+ocluso add aws-dev --aws-profile dev --for pulumi   # cloud credentials, short-lived</code></pre></figure>
+<p>Open a new terminal. Then, as usual:</p>
+<figure class="code"><pre><code>pulumi preview
+pulumi up</code></pre></figure>
+<p><strong>What ocluso does.</strong> <code>pulumi</code> now resolves to ocluso's shim, which reads the linked values, starts the real <code>pulumi</code> with them in its environment, and hides them in the output. Pulumi reads <code>PULUMI_ACCESS_TOKEN</code> instead of its credentials file, so you stay signed in without the file. For AWS, the profile gives temporary credentials each run; see <a href="guide-aws.html">AWS</a>. For Google, use <code>--from gcloud://active</code> as in <a href="guide-google-cloud.html">Google Cloud</a>.</p>
+<h2 id="per-stack-per-folder">Per stack, per folder</h2>
+<p>A client's or production stack can use another token:</p>
+<figure class="code"><pre><code>ocluso add pulumi-client --env PULUMI_ACCESS_TOKEN
+cd ~/work/client-infra &amp;&amp; ocluso use PULUMI_ACCESS_TOKEN=pulumi-client</code></pre></figure>
+<h2 id="output-that-is-data">Output that is data</h2>
+<p><code>pulumi stack output --json</code> and <code>pulumi stack export</code> can contain secret values. On screen, keys ocluso knows are hidden; in a file they would break it. Prefer <code>--show-secrets</code> only when you need it, and never in an agent's session.</p>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row">A linked <code>pulumi</code> gets the keys for every command: <code>preview</code>, <code>up</code> and <code>destroy</code> alike</th><td>an AI agent that may preview may also run <code>pulumi up</code> or <code>destroy</code></td><td><code>--no-agents</code> on production credentials, or <code>--touch-id</code> so every run asks you</td></tr><tr><th scope="row">AI agents may use the Pulumi token</th><td>an agent can read every stack's outputs and secrets with <code>--show-secrets</code></td><td><code>--no-agents</code> on the token; a team token with fewer rights</td></tr><tr><th scope="row">The passphrase unlocks every stack that uses it</th><td>one stolen passphrase opens all of them</td><td>a passphrase per stack, or a cloud KMS secrets provider</td></tr><tr><th scope="row">ocluso hides values it stores</th><td>a stack's own secrets that ocluso doesn't store are printed as they are</td><td>avoid <code>--show-secrets</code>; keep secrets in a secret manager</td></tr></tbody></table></div>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso check PULUMI_ACCESS_TOKEN
+pulumi whoami
+ocluso log --since 1h</code></pre></figure>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It doesn't manage Pulumi's own secrets: values in <code>Pulumi.&lt;stack&gt;.yaml</code> stay encrypted by Pulumi, and anyone with the passphrase or the cloud key can read them.</li><li>In CI, use Pulumi's OIDC integration rather than a stored access token.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-google-cloud.html">Google Cloud, gcloud and GKE with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-databases.html">Postgres, MySQL, Redis and MongoDB passwords with ocluso</a></li><li><a href="guide-stripe.html">Stripe keys, the Stripe CLI and webhooks with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-heroku-digitalocean-render.html">Heroku, DigitalOcean and Render CLIs with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-ides.html">VS Code and JetBrains run configurations with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li><li><a href="guide-version-managers.html">mise, asdf, nvm, pyenv, tfenv and direnv with ocluso</a></li><li><a href="guide-scripts-cron.html">Shell scripts, curl, Make and cron with ocluso</a></li><li><a href="guide-log-tools.html">Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

@@ -148,7 +148,7 @@ ocluso where GITHUB_TOKEN                     # which repositories use it
 | By default | What that leaves open | Tighten it |
 |---|---|---|
 | A linked `tofu` gets the key for every subcommand: `plan`, `apply` and `destroy` alike | an AI agent that may run `tofu plan` may also run `tofu apply` | `--no-agents` on keys that can change production, or `--touch-id` so every run asks you |
-| AI agents may use the key. Only one you type into `ocluso add` with PROD, LIVE, ADMIN or ROOT in its name is protected by itself | plans and applies run by an agent with real rights | as above, and `ocluso protect` for keys found by `ocluso` or `convert` |
+| AI agents may use the key. Only one you type into `ocluso add` with PROD, LIVE, ADMIN or ROOT in its name asks for Touch ID by itself, and an agent can still use it once you approve | plans and applies run by an agent with real rights | as above, and `ocluso protect` for keys found by `ocluso` or `convert` |
 | `ocluso map NAME TF_VAR_name` passes the key as a variable | Terraform can still write it to plan files and state | the provider's own variable; `ephemeral = true` on your variables |
 | Output is masked on screen | a value a resource uses still lands in state | an encrypted backend with few readers |
 | `logins move terraform` answers for each host with your own token | any configuration you apply uses that token, with all its rights | a team token with fewer rights |

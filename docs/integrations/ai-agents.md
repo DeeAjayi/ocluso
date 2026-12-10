@@ -137,7 +137,7 @@ The Ocluso app's **Activity** groups this by task, such as "Claude Code in ~/api
 
 | By default | What that leaves open | Tighten it |
 |---|---|---|
-| AI agents may use every key except key files, and except a key you typed into `ocluso add` that looks dangerous (PROD, LIVE, ADMIN or ROOT in its name, a live Stripe key, an admin key) | keys found by `ocluso`, `convert` or an import are open to agents, whatever they are | `ocluso protect` lists the dangerous ones and protects them; `--no-agents`; `--agents=claude-code` to allow one agent only |
+| AI agents may use every key except key files. A key you typed into `ocluso add` that looks dangerous (PROD, LIVE, ADMIN or ROOT in its name, a live Stripe key, an admin key) asks for Touch ID, or without Touch ID is kept from agents | after one approved prompt an agent has that key; keys found by `ocluso`, `convert` or an import are open to agents, whatever they are | `ocluso protect` lists the dangerous ones and protects them; `--no-agents`; `--agents=claude-code` to allow one agent only |
 | The guard exists only where the agent has hooks | Zed, Cline, Amp, goose and opencode aren't stopped from reading a file | keep keys out of files with `convert`; Touch ID on the ones that matter |
 | Touch ID only for keys that look like production | other keys are used without asking you | `ocluso edit NAME --touch-id` |
 | Agents are told which key names exist | a name tells an agent what it could ask for | names are not secrets; keep values out of reach as above |

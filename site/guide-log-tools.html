@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso · Ocluso</title>
+  <meta name="description" content="Send ocluso&#x27;s activity log from developers&#x27; laptops to your company&#x27;s log tool. What each level sends, the token each product needs, and how to trace a leaked key back to the laptop and AI session that used it.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-log-tools.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso">
+  <meta property="og:description" content="Send ocluso&#x27;s activity log from developers&#x27; laptops to your company&#x27;s log tool. What each level sends, the token each product needs, and how to trace a leaked key back to the laptop and AI session that used it.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-log-tools.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso", "description": "Send ocluso's activity log from developers' laptops to your company's log tool. What each level sends, the token each product needs, and how to trace a leaked key back to the laptop and AI session that used it.", "url": "https://ocluso.example.com/guide-log-tools.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-log-tools.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="integrations.html" aria-current="page">Integrations</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 4 min read</p>
+<p class="doc-lede">Ocluso writes a line every time a key is used: who, which key, which program, and whether it was refused. That log lives on the laptop, where its owner, or malware running as them, can change it. Sending a copy to your company's log tool puts it where the laptop can't reach.</p>
+<figure class="diagram"><img src="diagram-log-tools.svg?v=dev" alt="Each use of a key adds a line to ocluso&#x27;s log on the laptop. A small process sends the lines in batches to the company&#x27;s log tool over HTTPS, with a write-only token, and keeps them until the tool confirms they are stored. No key is ever in a line." width="460" height="544" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td>Splunk (HTTP Event Collector), Datadog Logs, Grafana Loki, Elasticsearch, OpenTelemetry (OTLP/HTTP), Axiom, Better Stack, Sumo Logic, syslog over TLS, any HTTPS endpoint</td></tr><tr><th scope="row">What is sent</th><td>one JSON line per event: time, event, who, key names, result; more at higher levels. Never a key, a command's arguments or free text</td></tr><tr><th scope="row">Who turns it on</th><td>the person, with <code>ocluso log --to</code>, or the company, with a policy file</td></tr><tr><th scope="row">Set up in</th><td>10 minutes, mostly making a write-only token</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<ul><li><strong>The log stays on the laptop.</strong> If a laptop is compromised, the attacker can edit <code>~/.config/ocluso/audit.log</code> like any of the owner's files. Ocluso mirrors it to the system log and <code>ocluso log --verify</code> compares the two, but both are on the same machine.</li><li><strong>Nobody sees across laptops.</strong> When a key leaks, the question "which machine, which AI session used it" has to be asked of every developer by hand.</li><li><strong>Off is off.</strong> Nothing is sent anywhere unless someone turns it on. That is deliberate: it shows who worked on what, and when.</li></ul>
+<h2 id="turn-it-on-for-yourself">Turn it on for yourself</h2>
+<figure class="code"><pre><code>ocluso log --to --preview                                  # exactly what would be sent
+ocluso log --to splunk+https://splunk.example.com:8088     # asks whether it needs a token, then for the token, hidden
+ocluso log --to                                            # where it goes, last success, what is waiting
+ocluso log --to off</code></pre></figure>
+<h2 id="turn-it-on-for-a-company">Turn it on for a company</h2>
+<p>Put a policy file on each laptop with your device management:</p>
+<ul><li>macOS: <code>/Library/Application Support/Ocluso/policy.json</code></li><li>Linux: <code>/etc/ocluso/policy.json</code></li></ul>
+<figure class="code"><pre><code>{
+  "log_to": "loki+https://logs-prod-012.grafana.net",
+  "log_level": "full",
+  "log_token": "123456:glc_…"
+}</code></pre></figure>
+<p>Everybody on the laptop can read that file, so the token must only allow adding lines. People can always see that it is on: <code>ocluso log --to</code>, <code>ocluso doctor</code>, <code>ocluso policy</code> and the app's Activity page say so.</p>
+<h2 id="addresses-and-tokens">Addresses and tokens</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">Product</th><th scope="col">Address</th><th scope="col">Token that can only add</th></tr></thead><tbody><tr><th scope="row">Splunk</th><td><code>splunk+https://splunk.example.com:8088</code></td><td>an HEC token, limited to the indexes you allow</td></tr><tr><th scope="row">Datadog</th><td><code>datadog+https://http-intake.logs.datadoghq.eu</code> (your site's host)</td><td>an API key, which is <strong>not</strong> limited to logs: put a collector in between</td></tr><tr><th scope="row">Grafana Loki</th><td><code>loki+https://logs-prod-NNN.grafana.net</code></td><td>Grafana Cloud <code>USER:TOKEN</code> with only <code>logs:write</code></td></tr><tr><th scope="row">Elasticsearch</th><td><code>elastic+https://es.example.com:9243/ocluso-activity</code></td><td>an API key with only <code>create_doc</code> and <code>auto_configure</code> on that index</td></tr><tr><th scope="row">OpenTelemetry</th><td><code>otlp+https://collector.example.com:4318</code></td><td>a Bearer token, or <code>USER:TOKEN</code></td></tr><tr><th scope="row">Anything else</th><td><code>https://…</code> or <code>syslog+tls://host:6514</code></td><td>a Bearer token</td></tr></tbody></table></div>
+<p>Where a product has no token that can only add lines, send to a collector of your own (Vector, the OpenTelemetry Collector) and keep the product's key there.</p>
+<h2 id="what-each-level-sends">What each level sends</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">Level</th><th scope="col">Sent</th></tr></thead><tbody><tr><th scope="row"><code>names</code> (the default)</th><td>time, what happened, who (the person or which AI agent), the key's name, how it ended</td></tr><tr><th scope="row"><code>full</code></th><td>also the program's name, the folder, how long it took, and an id linking start to end</td></tr><tr><th scope="row"><code>trace</code></th><td>also the user's and computer's name, the AI agent's session, where a key went, why one was refused, and a fingerprint of the key</td></tr></tbody></table></div>
+<p>Tell people before you choose <code>trace</code>.</p>
+<p><strong>What ocluso does.</strong> Commands don't wait: a small process sends the lines in batches over HTTPS, tries again later if the tool is down, and keeps them until the tool confirms they are stored. Each line has a random device id and a sequence number, so gaps and doubles show. A daily sign of life says how many lines were lost or removed from the local log.</p>
+<h2 id="a-key-leaked-who-used-it">A key leaked. Who used it?</h2>
+<figure class="code"><pre><code>ocluso log --leaked        # paste the key at the hidden prompt; nothing is stored or sent</code></pre></figure>
+<p>It prints the key's fingerprint (or the AWS access key id). Search your log tool for it in <code>keys.print</code> or <code>keys.id</code> (sent at the <code>trace</code> level). The lines tell you the user, host, AI session, program and where the key went. Then look in the provider's own audit log for what was done with it.</p>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row">Nothing is sent</th><td>the only record is on the laptop</td><td><code>ocluso log --to</code>, or a company policy</td></tr><tr><th scope="row">The <code>names</code> level</th><td>you know which key, not which program or folder</td><td><code>full</code>; <code>trace</code> only with people's knowledge</td></tr><tr><th scope="row">A laptop that is off sends nothing, and so looks like a quiet one</th><td>a silent device is not proof of nothing</td><td>watch for missing daily signs of life</td></tr><tr><th scope="row">The token is on every laptop</th><td>anybody with it can add false lines</td><td>write-only tokens; never treat a single line as proof</td></tr></tbody></table></div>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso log --to            # last success and what is waiting
+ocluso log --to --send     # send what is waiting now
+ocluso doctor</code></pre></figure>
+<p>More detail, including an example receiver, is in <a href="https://github.com/DeeAjayi/ocluso/blob/main/docs/LOGS.md">LOGS.md</a>.</p>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It logs what goes through ocluso. A program that reads the keychain directly, or a key copied before ocluso had it, leaves no line.</li><li>The log tools were tested with stand-ins that behave like their documentation, not with the products themselves.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-google-cloud.html">Google Cloud, gcloud and GKE with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-pulumi.html">Pulumi with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-databases.html">Postgres, MySQL, Redis and MongoDB passwords with ocluso</a></li><li><a href="guide-stripe.html">Stripe keys, the Stripe CLI and webhooks with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-heroku-digitalocean-render.html">Heroku, DigitalOcean and Render CLIs with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-ides.html">VS Code and JetBrains run configurations with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li><li><a href="guide-version-managers.html">mise, asdf, nvm, pyenv, tfenv and direnv with ocluso</a></li><li><a href="guide-scripts-cron.html">Shell scripts, curl, Make and cron with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

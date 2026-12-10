@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stripe keys, the Stripe CLI and webhooks with ocluso · Ocluso</title>
+  <meta name="description" content="Keep live Stripe keys behind Touch ID and away from AI agents, give development the test key, run the Stripe CLI without its login file, and replace every copy of a key in one step.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-stripe.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="Stripe keys, the Stripe CLI and webhooks with ocluso">
+  <meta property="og:description" content="Keep live Stripe keys behind Touch ID and away from AI agents, give development the test key, run the Stripe CLI without its login file, and replace every copy of a key in one step.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-stripe.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Stripe keys, the Stripe CLI and webhooks with ocluso", "description": "Keep live Stripe keys behind Touch ID and away from AI agents, give development the test key, run the Stripe CLI without its login file, and replace every copy of a key in one step.", "url": "https://ocluso.example.com/guide-stripe.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-stripe.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="integrations.html" aria-current="page">Integrations</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">Stripe keys, the Stripe CLI and webhooks with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 4 min read</p>
+<p class="doc-lede">A live Stripe secret key can refund every payment and move your balance. Ocluso treats it as the most dangerous key you have: it asks for Touch ID at every use and keeps AI agents away from it, while the test key works without friction.</p>
+<figure class="diagram"><img src="diagram-stripe.svg?v=dev" alt="A live key typed into ocluso add is recognised by its sk_live_ prefix and put behind Touch ID, out of reach of AI agents. The test key goes to npm run dev as usual. Copies of the live key on Vercel are replaced when you rotate." width="460" height="526" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td>the Stripe CLI, Stripe's libraries for Node, Python, Ruby and others, webhook signing secrets, Vercel, Netlify and other hosts</td></tr><tr><th scope="row">What ocluso keeps</th><td><code>sk_test_</code> and <code>sk_live_</code> secret keys, <code>rk_</code> restricted keys, <code>whsec_</code> webhook secrets</td></tr><tr><th scope="row">What a command gets</th><td>the key in its environment; the live key only after Touch ID</td></tr><tr><th scope="row">Set up in</th><td>2 minutes</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<ul><li><strong>The live key sits next to the test key.</strong> <code>.env</code> files often hold both, or a live key "just for this test", and AI agents read <code>.env</code>.</li><li><strong>A secret key can do almost everything.</strong> Refunds, payouts, customer data and creating more keys. A leaked one is used fast.</li><li>**<code>stripe login</code> writes keys to a file.** The Stripe CLI keeps its keys in <code>~/.config/stripe/config.toml</code>, where any program can read them.</li><li><strong>Live keys live in many places</strong>: your laptop, CI, Vercel, a teammate's <code>.env</code>. Rolling a key in the dashboard breaks the ones nobody remembered.</li><li><strong>Webhook secrets are copied by hand</strong> from <code>stripe listen</code> output into <code>.env</code>, and then into the host.</li></ul>
+<h2 id="test-and-live-keys">Test and live keys</h2>
+<figure class="code"><pre><code>ocluso add STRIPE_SECRET_KEY                 # paste the sk_test_ key
+ocluso add STRIPE_LIVE_KEY --env STRIPE_SECRET_KEY   # paste the sk_live_ key; asks to set up Touch ID
+ocluso edit STRIPE_LIVE_KEY --no-agents</code></pre></figure>
+<p><strong>What ocluso does.</strong> It recognises a Stripe key by its prefix and checks it with Stripe. A live secret key (<code>sk_live_</code>, <code>rk_live_</code>) typed into <code>ocluso add</code> in a terminal gets the strongest protection by itself: on a Mac, Touch ID at every use (without Touch ID, it is made off-limits to AI agents). Leave the options off when you add it, or this doesn't happen. Then <code>--no-agents</code> makes sure no AI agent can use it, even if you approve a prompt by habit.</p>
+<p>Every day, development uses the test key:</p>
+<figure class="code"><pre><code>ocluso run -t STRIPE_SECRET_KEY -- npm run dev</code></pre></figure>
+<p>A one-off job against live data asks you first:</p>
+<figure class="code"><pre><code>ocluso run -t STRIPE_LIVE_KEY -- node scripts/backfill-invoices.js</code></pre></figure>
+<p>Better still, make a <a href="https://docs.stripe.com/keys#limit-access">restricted key</a> with only the rights a job needs, and store that instead.</p>
+<h2 id="env-files">.env files</h2>
+<figure class="code"><pre><code>ocluso convert</code></pre></figure>
+<p>Stripe keys are recognised by their format, so they are stored and replaced by references even under unusual variable names. Publishable keys (<code>pk_</code>) and variables named <code>PUBLISHABLE</code> stay: they are meant to be public.</p>
+<h2 id="the-stripe-cli">The Stripe CLI</h2>
+<p>The CLI reads <code>STRIPE_API_KEY</code> from the environment, so you can skip <code>stripe login</code>:</p>
+<figure class="code"><pre><code>ocluso map STRIPE_SECRET_KEY STRIPE_API_KEY --for stripe
+ocluso edit STRIPE_SECRET_KEY --for stripe
+stripe customers list
+stripe listen --forward-to localhost:3000/api/webhooks</code></pre></figure>
+<p>If you logged in before, <code>stripe logout</code> removes the keys from its config file.</p>
+<h2 id="webhook-signing-secrets">Webhook signing secrets</h2>
+<p><code>stripe listen</code> prints a <code>whsec_</code> secret. Store it once instead of pasting it into <code>.env</code>:</p>
+<figure class="code"><pre><code>ocluso add STRIPE_WEBHOOK_SECRET          # paste at the hidden prompt</code></pre></figure>
+<p>For production, the endpoint's secret from the dashboard goes to your host with <code>send</code> (below).</p>
+<h2 id="live-keys-on-your-host">Live keys on your host</h2>
+<figure class="code"><pre><code>ocluso send STRIPE_LIVE_KEY vercel:acme/shop --as STRIPE_SECRET_KEY
+ocluso send STRIPE_WEBHOOK_SECRET vercel:acme/shop</code></pre></figure>
+<p>When you roll the key in Stripe's dashboard, paste the new one once and every copy follows:</p>
+<figure class="code"><pre><code>ocluso rotate STRIPE_LIVE_KEY --check</code></pre></figure>
+<p>Stripe can keep the old key working for a while when you roll it; let it expire after your next deployment. See <a href="guide-deploy-platforms.html">deploy platforms</a>.</p>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row">Only a live key typed into <code>ocluso add</code> gets Touch ID by itself</th><td>a live key found by <code>ocluso</code> or <code>convert</code> in a <code>.env</code> file is used without asking</td><td><code>ocluso protect</code>, which lists such keys and protects them</td></tr><tr><th scope="row">AI agents may use the test key</th><td>an agent can create test data, which is usually fine</td><td><code>--no-agents</code> if your test account holds anything real</td></tr><tr><th scope="row">A secret key has every right</th><td>whatever runs with it can refund, pay out and read customers</td><td>restricted keys per job</td></tr><tr><th scope="row"><code>--for stripe</code> gives the CLI the key for every command</th><td><code>stripe</code> commands an agent runs act on that account</td><td>keep the CLI on the test key</td></tr></tbody></table></div>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso check STRIPE_SECRET_KEY STRIPE_LIVE_KEY
+ocluso send                         # where the live key was sent, and which copies are old
+ocluso log STRIPE_LIVE_KEY          # every use, and every refused one</code></pre></figure>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>Once you approve Touch ID, that command has the live key. Read the prompt: it says which command and folder ask.</li><li>It doesn't see Stripe's own logs. Check the dashboard's API request log after a leak.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-google-cloud.html">Google Cloud, gcloud and GKE with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-pulumi.html">Pulumi with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-databases.html">Postgres, MySQL, Redis and MongoDB passwords with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-heroku-digitalocean-render.html">Heroku, DigitalOcean and Render CLIs with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-ides.html">VS Code and JetBrains run configurations with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li><li><a href="guide-version-managers.html">mise, asdf, nvm, pyenv, tfenv and direnv with ocluso</a></li><li><a href="guide-scripts-cron.html">Shell scripts, curl, Make and cron with ocluso</a></li><li><a href="guide-log-tools.html">Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

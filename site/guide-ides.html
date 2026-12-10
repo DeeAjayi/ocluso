@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VS Code and JetBrains run configurations with ocluso · Ocluso</title>
+  <meta name="description" content="Run and debug apps from VS Code, IntelliJ, PyCharm and other IDEs with keys from your keychain, without putting them in launch.json, run configurations or an env file the IDE reads.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <link rel="canonical" href="https://ocluso.example.com/guide-ides.html">
+  <link rel="icon" href="favicon.svg?v=dev" type="image/svg+xml">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Ocluso">
+  <meta property="og:title" content="VS Code and JetBrains run configurations with ocluso">
+  <meta property="og:description" content="Run and debug apps from VS Code, IntelliJ, PyCharm and other IDEs with keys from your keychain, without putting them in launch.json, run configurations or an env file the IDE reads.">
+  <meta property="og:url" content="https://ocluso.example.com/guide-ides.html">
+  <meta property="og:image" content="https://ocluso.example.com/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css?v=dev">
+  <link rel="stylesheet" href="docs.css?v=dev">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "VS Code and JetBrains run configurations with ocluso", "description": "Run and debug apps from VS Code, IntelliJ, PyCharm and other IDEs with keys from your keychain, without putting them in launch.json, run configurations or an env file the IDE reads.", "url": "https://ocluso.example.com/guide-ides.html", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "author": {"@type": "Organization", "name": "Ocluso", "url": "https://ocluso.example.com/"}, "mainEntityOfPage": "https://ocluso.example.com/guide-ides.html", "image": "https://ocluso.example.com/og.png"}</script>
+  <script data-goatcounter="https://ocluso.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-logo" viewBox="3 3 26 26"><path d="M16 3A13 13 0 0 0 3.35 13H28.65A13 13 0 0 0 16 3zM3 16A13 13 0 0 0 4.22 21.5H27.78A13 13 0 0 0 29 16zM6.16 24.5A13 13 0 0 0 16 29 13 13 0 0 0 25.84 24.5z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#i-logo"/></svg>Ocluso</a>
+    <nav aria-label="Primary"><ul class="nav-links">
+      <li class="wide"><a href="index.html#features">Features</a></li>
+      <li class="wide"><a href="index.html#agents">Agents</a></li>
+      <li><a href="docs.html">Docs</a></li>
+      <li class="wide"><a href="integrations.html" aria-current="page">Integrations</a></li>
+      <li class="wide"><a href="articles.html">Articles</a></li>
+      <li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li>
+    </ul></nav>
+    <a class="btn main" href="index.html#install">Install</a>
+  </div>
+</header>
+<main id="main" class="wrap article"><article class="doc">
+<p class="meta"><a href="integrations.html">Integrations</a></p>
+<h1 class="doc-title">VS Code and JetBrains run configurations with ocluso</h1>
+<p class="meta"><time datetime="2026-12-10">10 December 2026</time> · 4 min read</p>
+<p class="doc-lede">IDEs start your program themselves, not through your shell, so ocluso's shims may not be in the way. And the usual fix, pasting the key into a run configuration, writes it into a project file. There are two clean ways: start the program through ocluso, or start it from a terminal and attach the debugger.</p>
+<figure class="diagram"><img src="diagram-ides.svg?v=dev" alt="The IDE&#x27;s run configuration starts ocluso run with your program after it. Ocluso fills in the keys and starts the program, which the debugger follows. Or you start the program yourself in the IDE&#x27;s terminal through ocluso and attach the debugger to it." width="460" height="430" loading="lazy"></figure>
+<h2 id="at-a-glance">At a glance</h2>
+<div class="table-wrap"><table><tbody><tr><th scope="row">Works with</th><td>VS Code and its forks (Cursor, Windsurf), IntelliJ IDEA, PyCharm, WebStorm, GoLand and the other JetBrains IDEs</td></tr><tr><th scope="row">What ocluso keeps</th><td>your app's keys, as anywhere else</td></tr><tr><th scope="row">What the program gets</th><td>the real keys in its environment, for that run</td></tr><tr><th scope="row">Set up in</th><td>5 minutes per project</td></tr></tbody></table></div>
+<h2 id="if-you-keep-the-default">If you keep the default</h2>
+<ul><li><strong>Run configurations store environment variables in project files.</strong> VS Code keeps them in <code>.vscode/launch.json</code>, JetBrains in <code>.idea/workspace.xml</code> or a shared <code>.run/*.xml</code>. These get committed, synced and read by AI agents.</li><li>**<code>envFile</code> reads <code>.env</code> itself.** VS Code's <code>envFile</code> and JetBrains' EnvFile plugin load the file directly, so after <code>ocluso convert</code> the program gets the reference text, and before it the keys are in a plain file.</li><li><strong>IDE terminals inherit everything.</strong> Keys you export in your shell file are in every IDE terminal and every task, and AI assistants inside the IDE can run commands there.</li><li><strong>Debug consoles show values.</strong> Inspecting <code>process.env</code> or <code>os.environ</code> in a breakpoint shows every key, in a panel that gets screenshotted and shared.</li></ul>
+<h2 id="the-integrated-terminal">The integrated terminal</h2>
+<p>The IDE's terminal runs your shell file, so ocluso's shims work there as in any terminal:</p>
+<figure class="code"><pre><code>npm run dev            # the shim convert linked fills in the keys
+ocluso run -- python app.py</code></pre></figure>
+<p>This is also the simplest way to debug: start the program through ocluso with its debug flag, then attach.</p>
+<h2 id="attach-the-debugger-works-everywhere">Attach the debugger (works everywhere)</h2>
+<p>Start the program from the IDE's terminal:</p>
+<figure class="code"><pre><code>ocluso run -- node --inspect app.js
+ocluso run -- python -m debugpy --listen 5678 --wait-for-client app.py</code></pre></figure>
+<p>Then attach. In VS Code, <code>.vscode/launch.json</code>:</p>
+<figure class="code"><pre><code>{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "Attach to node", "type": "node", "request": "attach", "port": 9229 },
+    { "name": "Attach to Python", "type": "debugpy", "request": "attach", "connect": { "host": "127.0.0.1", "port": 5678 } }
+  ]
+}</code></pre></figure>
+<p>In a JetBrains IDE, use <strong>Attach to Node.js/Chrome</strong> or <strong>Python Debug Server</strong> with the same port. The file holds no key, so it is safe to commit.</p>
+<h2 id="start-the-program-through-ocluso">Start the program through ocluso</h2>
+<p>For a run configuration that launches the program itself, put ocluso in front of it. In VS Code, for a task in <code>.vscode/tasks.json</code>:</p>
+<figure class="code"><pre><code>{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "dev", "type": "shell", "command": "ocluso run -- npm run dev", "problemMatcher": [] }
+  ]
+}</code></pre></figure>
+<p>In a JetBrains IDE, a <strong>Shell Script</strong> run configuration with the script text <code>ocluso run -- npm run dev</code> does the same. For launch configurations that start the runtime directly, the attach approach above is more reliable than wrapping the runtime.</p>
+<h2 id="remove-keys-from-existing-configurations">Remove keys from existing configurations</h2>
+<ol><li>Search the project for keys in run configurations: <code>ocluso commit-check</code> finds stored keys and about 35 key formats in what you are about to commit, <code>.vscode</code> and <code>.idea</code> files included.</li><li>Delete <code>env</code> entries with keys from <code>launch.json</code> and run configurations, and <code>envFile</code> lines that point at <code>.env</code>.</li><li>Rotate any key that was in a committed configuration.</li></ol>
+<h2 id="ai-assistants-inside-the-ide">AI assistants inside the IDE</h2>
+<p>Copilot, Junie, Cursor and Windsurf are connected by <code>ocluso setup</code>, which adds the MCP server and, where the assistant has hooks, the guard. See <a href="guide-ai-agents.html">AI agents</a>.</p>
+<h2 id="ocluso-s-defaults-and-when-to-tighten-them">Ocluso's defaults, and when to tighten them</h2>
+<div class="table-wrap"><table><thead><tr><th scope="col">By default</th><th scope="col">What that leaves open</th><th scope="col">Tighten it</th></tr></thead><tbody><tr><th scope="row">Shims work in the IDE's terminal, which runs your shell file</th><td>a task the IDE runs without your shell file gets no keys, and nothing says so</td><td>start such tasks with <code>ocluso run</code></td></tr><tr><th scope="row"><code>ocluso run</code> passes the rest of your environment</th><td>keys you still export reach the program too</td><td><code>ocluso run --clean-env -t NAME</code>; <code>ocluso cleanup</code></td></tr><tr><th scope="row">The program gets the real key</th><td>a breakpoint shows it, and the program can log it</td><td><code>--stand-in</code> for OpenAI, Anthropic, Gemini and Groq keys</td></tr><tr><th scope="row">AI assistants may run commands that use your keys</th><td>an assistant in the IDE can start the app with live keys</td><td><code>--no-agents</code> on live keys</td></tr></tbody></table></div>
+<h2 id="check-it-works">Check it works</h2>
+<figure class="code"><pre><code>ocluso log --since 1h          # a run started from the IDE shows its program and folder
+ocluso commit-check            # no key in what you are about to commit</code></pre></figure>
+<h2 id="what-ocluso-doesn-t-do">What ocluso doesn't do</h2>
+<ul><li>It doesn't edit <code>launch.json</code>, run configurations or IDE settings for you.</li><li>A program the IDE starts without ocluso gets no keys, and with <code>envFile</code> it gets the reference text.</li></ul>
+<aside class="try-it"><h2>See what's lying around on your computer</h2><p>Free and open source. It changes nothing and sends nothing.</p><pre><code>brew install deeajayi/tap/ocluso
+ocluso report</code></pre></aside>
+<h2>More integration guides</h2><ul><li><a href="guide-aws.html">AWS CLI, SDKs and ~/.aws with ocluso</a></li><li><a href="guide-google-cloud.html">Google Cloud, gcloud and GKE with ocluso</a></li><li><a href="guide-terraform.html">Terraform and OpenTofu with ocluso</a></li><li><a href="guide-pulumi.html">Pulumi with ocluso</a></li><li><a href="guide-kubernetes.html">kubectl, Helm and kubeconfig with ocluso</a></li><li><a href="guide-docker.html">Docker, Compose and container registries with ocluso</a></li><li><a href="guide-github.html">GitHub CLI, git and GitHub Actions with ocluso</a></li><li><a href="guide-gitlab.html">GitLab, glab and self-hosted GitLab with ocluso</a></li><li><a href="guide-node.html">Node.js, npm and .env files with ocluso</a></li><li><a href="guide-python-ai.html">Python, OpenAI, Anthropic and Gemini SDKs with ocluso</a></li><li><a href="guide-databases.html">Postgres, MySQL, Redis and MongoDB passwords with ocluso</a></li><li><a href="guide-stripe.html">Stripe keys, the Stripe CLI and webhooks with ocluso</a></li><li><a href="guide-deploy-platforms.html">Vercel, Cloudflare, Netlify, Fly.io, Railway and Supabase with ocluso</a></li><li><a href="guide-heroku-digitalocean-render.html">Heroku, DigitalOcean and Render CLIs with ocluso</a></li><li><a href="guide-ai-agents.html">Claude Code, Codex, Cursor and other AI agents with ocluso</a></li><li><a href="guide-1password.html">1Password with ocluso</a></li><li><a href="guide-secret-managers.html">Vault, AWS, Google, Azure, Doppler and other secret managers with ocluso</a></li><li><a href="guide-ssh-keys.html">SSH keys, Apple .p8 keys and other key files with ocluso</a></li><li><a href="guide-version-managers.html">mise, asdf, nvm, pyenv, tfenv and direnv with ocluso</a></li><li><a href="guide-scripts-cron.html">Shell scripts, curl, Make and cron with ocluso</a></li><li><a href="guide-log-tools.html">Splunk, Datadog, Grafana Loki, Elasticsearch and OpenTelemetry with ocluso</a></li></ul>
+</article></main>
+<footer>
+  <div class="wrap foot">
+    <div><a class="brand" href="index.html"><svg aria-hidden="true"><use href="index.html#i-logo"/></svg>Ocluso</a><p>Open source under Apache 2.0. This site counts visits with <a href="https://www.goatcounter.com">GoatCounter</a>: no cookies, nothing about you.</p></div>
+    <div><h3>Product</h3><ul><li><a href="index.html#features">Features</a></li><li><a href="index.html#install">Install</a></li><li><a href="https://github.com/DeeAjayi/ocluso/releases">Releases</a></li></ul></div>
+    <div><h3>Docs</h3><ul><li><a href="docs.html#quickstart">Quick start</a></li><li><a href="docs.html#commands">Commands</a></li><li><a href="integrations.html">Integrations</a></li><li><a href="docs.html#security">Security model</a></li></ul></div>
+    <div><h3>Project</h3><ul><li><a href="https://github.com/DeeAjayi/ocluso">GitHub</a></li><li><a href="https://github.com/DeeAjayi/ocluso/issues">Issues</a></li><li><a href="https://github.com/DeeAjayi/ocluso/blob/main/SECURITY.md">Report a vulnerability</a></li></ul></div>
+  </div>
+</footer>
+</body>
+</html>

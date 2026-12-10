@@ -22,8 +22,10 @@ REPO = "https://github.com/DeeAjayi/ocluso"
 BASE = "https://ocluso.example.com/"
 
 # The order of the guides on the index page and in "More guides".
-ORDER = ["aws", "terraform", "kubernetes", "docker", "github", "gitlab", "node",
-         "python-ai", "deploy-platforms", "ai-agents", "1password", "secret-managers", "ssh-keys"]
+ORDER = ["aws", "google-cloud", "terraform", "pulumi", "kubernetes", "docker", "github", "gitlab",
+         "node", "python-ai", "databases", "stripe", "deploy-platforms", "heroku-digitalocean-render",
+         "ai-agents", "ides", "1password", "secret-managers", "ssh-keys", "version-managers",
+         "scripts-cron", "log-tools"]
 
 
 def page_name(md):
