@@ -50,10 +50,10 @@ func oldSave(t *testing.T, path string, change func(tokens []map[string]any)) {
 func sample() *File {
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	f := &File{Version: 1, Settings: Settings{KubeProtected: []KubeCluster{{Context: "prod", Server: "https://p"}}, KubeShims: []string{"kubectl"}, KubeClients: []string{"/x"}}}
-	f.Put(&Token{Name: "AI", CreatedAt: at, Store: "macos-keychain", StandIn: true, BaseURL: "https://ai.corp/v1", CAFile: "/ca", CASum: "s", Headers: []string{"A: b"}})
-	f.Put(&Token{Name: "LOCKED", CreatedAt: at, Store: "touch-id", KeptIn: "1password"})
-	f.Put(&Token{Name: "PLAIN", CreatedAt: at})
-	f.Put(&Token{Name: "kube-prod", CreatedAt: at, AgentDenied: true, Kube: &KubeLogin{User: "u", Cert: "CERT", Key: "EC", Clusters: []KubeCluster{{Context: "prod"}}, Files: []string{"/k"}}})
+	f.Put(&Token{ID: "00000000000000a1", Name: "AI", CreatedAt: at, Store: "macos-keychain", StandIn: true, BaseURL: "https://ai.corp/v1", CAFile: "/ca", CASum: "s", Headers: []string{"A: b"}})
+	f.Put(&Token{ID: "00000000000000a2", Name: "LOCKED", CreatedAt: at, Store: "touch-id", KeptIn: "1password"})
+	f.Put(&Token{ID: "00000000000000a3", Name: "PLAIN", CreatedAt: at})
+	f.Put(&Token{ID: "00000000000000a4", Name: "kube-prod", CreatedAt: at, AgentDenied: true, Kube: &KubeLogin{User: "u", Cert: "CERT", Key: "EC", Clusters: []KubeCluster{{Context: "prod"}}, Files: []string{"/k"}}})
 	return f
 }
 

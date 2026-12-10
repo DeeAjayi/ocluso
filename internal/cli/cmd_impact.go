@@ -14,6 +14,8 @@ import (
 // impactView is what replacing one key touches, as far as ocluso knows.
 type impactView struct {
 	Name      string     `json:"name"`
+	ID        string     `json:"id,omitempty"`
+	Version   int        `json:"version"`
 	Provider  string     `json:"provider,omitempty"`
 	Identity  string     `json:"identity,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
@@ -131,7 +133,7 @@ func expiryWords(t, now time.Time) string {
 }
 
 func (a *App) impactOf(t *store.Token, u *uses) impactView {
-	v := impactView{Name: t.Name, Provider: t.Provider, ExpiresAt: t.ExpiresAt, Places: u.of(t.Name), Copies: copiesView(t), Idle: []string{}, Coverage: impactCoverage}
+	v := impactView{Name: t.Name, ID: t.ID, Version: t.Ver(), Provider: t.Provider, ExpiresAt: t.ExpiresAt, Places: u.of(t.Name), Copies: copiesView(t), Idle: []string{}, Coverage: impactCoverage}
 	if t.LastCheck != nil {
 		v.Identity = t.LastCheck.Identity
 	}

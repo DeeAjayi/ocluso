@@ -410,6 +410,8 @@ func day(t, now time.Time) string {
 
 type whereView struct {
 	Name     string     `json:"name"`
+	ID       string     `json:"id,omitempty"`
+	Version  int        `json:"version"`
 	Commands []string   `json:"commands"`
 	Places   []*place   `json:"places"`
 	Copies   []copyView `json:"copies"`
@@ -456,7 +458,7 @@ func (a *App) cmdWhere(in []string) error {
 		if len(p.pos) > 0 && !contains(p.pos, t.Name) {
 			continue
 		}
-		v := whereView{t.Name, append([]string{}, t.Commands...), u.of(t.Name), copiesView(t)}
+		v := whereView{t.Name, t.ID, t.Ver(), append([]string{}, t.Commands...), u.of(t.Name), copiesView(t)}
 		views = append(views, v)
 		for _, x := range v.Places {
 			if x.Folder != "" {

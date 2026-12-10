@@ -383,7 +383,7 @@ func (a *App) cmdAdd(in []string) error {
 			if t := f.Get(name); t != nil {
 				now := a.Now().UTC()
 				f.Retire(t, old, now)
-				t.RotatedAt = &now // a replacement, also for `hacked`
+				t.Renew(now) // a replacement, also for `hacked`
 			}
 			return nil
 		}); err != nil {

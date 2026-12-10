@@ -49,6 +49,10 @@ type extraToken struct {
 	// Rules that 0.9 and older don't know: they would hand out the key itself.
 	// Such an entry is incomplete to them, so they refuse it.
 	Rules string `json:"rules,omitempty"`
+	// Kept here, as versions before 0.13 drop what they don't know from
+	// tokens.json. An entry they replace is another key, with another id.
+	ID      string `json:"id,omitempty"`
+	Version int    `json:"version,omitempty"`
 }
 
 // vital: without this the entry would be used for something else. Headers and
@@ -58,7 +62,7 @@ func (x *extraToken) vital() bool {
 }
 
 func (x *extraToken) empty() bool {
-	return !x.vital() && x.KeptIn == "" && x.CAFile == "" && len(x.Headers) == 0
+	return !x.vital() && x.KeptIn == "" && x.CAFile == "" && len(x.Headers) == 0 && x.ID == "" && x.Version == 0
 }
 
 // kubeMark is an entry in tokens.json's "repos" that stands for no folder. 0.3
@@ -213,7 +217,11 @@ func load(path string) (f *File, whole bool, err error) {
 		// The two must fit: the same entry, and details that make it complete.
 		// A tokens.json from before the details (a backup) gets them as well:
 		// the other way round a company's key would go to the provider.
-		fits := ok && e.CreatedAt.Equal(t.CreatedAt) && (e.vital() || !t.Incomplete())
+		same := ok && e.CreatedAt.Equal(t.CreatedAt)
+		if same && t.ID == "" {
+			t.ID, t.Version = e.ID, e.Version
+		}
+		fits := same && (e.vital() || !t.Incomplete())
 		if !fits || t.From != "" || t.AWSProfile != "" {
 			whole = whole && !t.Incomplete()
 			continue
@@ -282,7 +290,7 @@ func Save(path string, f *File) error {
 	main.Settings = markKube(f.Settings)
 	tokens := []json.RawMessage{}
 	for _, t := range f.Tokens {
-		e := extraToken{CreatedAt: t.CreatedAt, KeptIn: t.KeptIn, BaseURL: t.BaseURL, CAFile: t.CAFile, CASum: t.CASum, Headers: t.Headers}
+		e := extraToken{CreatedAt: t.CreatedAt, KeptIn: t.KeptIn, BaseURL: t.BaseURL, CAFile: t.CAFile, CASum: t.CASum, Headers: t.Headers, ID: t.ID, Version: t.Version}
 		if t.Kube != nil {
 			e.Kube = enc(t.Kube, t.Kube.rest)
 		}
@@ -293,7 +301,7 @@ func Save(path string, f *File) error {
 			e.Rules = "0.10"
 		}
 		c := *t
-		c.KeptIn, c.BaseURL, c.CAFile, c.CASum, c.Headers, c.Kube, c.KeyFile = "", "", "", "", nil, nil, nil
+		c.KeptIn, c.BaseURL, c.CAFile, c.CASum, c.Headers, c.Kube, c.KeyFile, c.ID, c.Version = "", "", "", "", nil, nil, nil, "", 0
 		if e.vital() {
 			c.Store = needs04 + t.RealStore()
 		}

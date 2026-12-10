@@ -299,7 +299,8 @@ func (a *App) noteFetched(name, value string) {
 			return store.ErrUnchanged
 		}
 		if changed, _ = f.Note(t, value, now); changed {
-			t.RotatedAt, t.LastCheck, t.CancelledAt = &now, nil, nil
+			t.Renew(now)
+			t.LastCheck, t.CancelledAt = nil, nil
 			if t.ExpirySource != "manual" {
 				t.ExpiresAt, t.ExpirySource = nil, ""
 			}
