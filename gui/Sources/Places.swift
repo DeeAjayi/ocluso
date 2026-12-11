@@ -90,6 +90,7 @@ struct NeedsPage: View {
                                 }
                             }
                         }
+                        SnoozedLine()
                         if needs.isEmpty, !store.tokens.isEmpty { Today(wide: width > S(560)).padding(.top, 6) }
                     }
                     .page(900)
