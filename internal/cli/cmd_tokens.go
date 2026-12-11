@@ -380,15 +380,23 @@ func (a *App) cmdAdd(in []string) error {
 	if why != "" && a.stdinTTY() {
 		storeName, note = a.protectNew(f, t, value, why)
 	}
+	// --force over a key whose value ocluso could not read (a Touch ID key not
+	// opened, a password manager that is locked): a Touch ID key's fingerprint
+	// still tells whether it is the same; anything else counts as replaced.
+	prev := f.Get(name)
+	same := old != "" && old == value || old == "" && isTouch(prev) && f.Locked(value) == prev
+	replaced := prev != nil && prev.AWSProfile == "" && !same
 	backendDesc, detected, err := a.storeNewToken(t, value, storeName, !p.has("provider"), "cli")
 	if err != nil {
 		return err
 	}
-	if old != "" && old != value {
+	if replaced {
 		if err := a.update(func(f *store.File) error {
 			if t := f.Get(name); t != nil {
 				now := a.Now().UTC()
-				f.Retire(t, old, now)
+				if old != "" {
+					f.Retire(t, old, now) // a Touch ID key's was retired by its fingerprint
+				}
 				t.Renew(now) // a replacement, also for `hacked`
 			}
 			return nil
@@ -400,8 +408,8 @@ func (a *App) cmdAdd(in []string) error {
 		backendDesc = "this Mac's keychain, behind Touch ID"
 	}
 	a.printf("Stored %s in %s.\n%s", name, backendDesc, note)
-	if prev := f.Get(name); prev != nil { // --force: other places may have the one before
-		if old == value {
+	if prev != nil { // --force: other places may have the one before
+		if same {
 			late := prev.Old()
 			if err := a.update(func(f *store.File) error {
 				if x := f.Get(name); x != nil {
