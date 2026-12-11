@@ -232,9 +232,24 @@ struct NeedRow: View {
     @ObservedObject private var nav = Nav.shared
     @State private var over = false
 
+    @ObservedObject private var alerts = AlertWatch.shared
+
+    /// The alert this row stands for, when it is open.
+    private var openAlert: AlertsResponse.Item? {
+        guard case .tip(let t) = need, t.id.hasPrefix("alert-"), let id = alerts.opened, t.id == "alert-\(id)" else { return nil }
+        return alerts.items.first { $0.id == id }
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row
+            if let a = openAlert { AlertDetail(item: a).background(selected ? Theme.selection : .clear).transition(.opacity) }
+        }
+    }
+
+    private var row: some View {
         let layout = wide ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-        HStack(spacing: 12) {
+        return HStack(spacing: 12) {
             StateDot(tint: tint)
             layout {
                 title.font(.ui(size: isKey ? 12.5 : 13, weight: isKey ? .medium : .semibold, design: isKey ? .monospaced : .default)).foregroundStyle(Theme.ink).lineLimit(wide ? 1 : 2).truncationMode(.middle).help(more)
@@ -246,7 +261,9 @@ struct NeedRow: View {
             if case .tip(let t) = need, t.hideable {
                 Button { store.hiddenTips.formUnion([t.id] + t.covers) } label: { Image(systemName: "xmark").font(.ui(size: 10, weight: .semibold)) }.buttonStyle(IconButton()).fixedSize().help("Don't suggest this again").accessibilityLabel("Don't suggest this again")
             }
-            if let a = action { Button(a.title) { nav.select(need.item); a.run() }.buttonStyle(MainButton(strong: first)).disabled(!a.enabled || store.loadState == .cliMissing) }
+            if openAlert != nil {
+                Button("Close") { alerts.opened = nil }.buttonStyle(MainButton(strong: false))
+            } else if let a = action { Button(a.title) { nav.select(need.item); a.run() }.buttonStyle(MainButton(strong: first)).disabled(!a.enabled || store.loadState == .cliMissing) }
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8).frame(minHeight: S(44))
         .background(selected ? Theme.selection : (over ? Theme.hover : .clear))
@@ -323,21 +340,27 @@ struct KeyTable: View {
 
     struct Columns {
         let goes: Bool, works: Bool, bar: Bool, kept: Bool, brief: Bool, uses: Bool
+        var widths: [String: CGFloat] = [:] // set by dragging a column's edge
+        /// A column's width: what the user dragged it to, or what it starts as.
+        func w(_ key: String, _ start: CGFloat) -> CGFloat { widths[key] ?? start }
         /// Where each key is kept is only worth a column when there are several places.
         init(_ width: CGFloat, places: Int, brief: Bool) { self.brief = brief; kept = !brief && places > 1 && width > S(960); goes = !brief && width > S(840); works = width > S(620); bar = width > S(560); uses = !brief && width > S(700) }
     }
 
+    @State private var widths = KeyTable.savedWidths()
+
     var body: some View {
-        let c = Columns(width, places: Set(store.tokens.map(\.storeLabel)).count, brief: brief)
-        VStack(spacing: 0) {
+        var c = Columns(width, places: Set(store.tokens.map(\.storeLabel)).count, brief: brief)
+        if !brief { c.widths = widths }
+        return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 head("Name", "name").frame(maxWidth: .infinity, alignment: .leading)
-                head(c.works ? "Works" : "", "works").frame(width: c.works ? S(124) : S(16), alignment: .leading)
-                if c.kept { Text("Kept in").frame(width: S(130), alignment: .leading) }
-                if c.goes { Text("Goes to").frame(width: S(120), alignment: .leading) }
-                if c.uses { head("Uses", "uses").frame(width: S(64), alignment: .trailing) }
-                head("Last used", "used").frame(width: S(92), alignment: .leading)
-                head("Runs out", "ends").frame(width: c.bar ? S(170) : S(90), alignment: .leading)
+                head(c.works ? "Works" : "", "works").frame(width: c.works ? c.w("works", S(124)) : S(16), alignment: .leading).overlay(alignment: .trailing) { if c.works { edge("works", S(124)) } }
+                if c.kept { Text("Kept in").frame(width: c.w("kept", S(130)), alignment: .leading).overlay(alignment: .trailing) { edge("kept", S(130)) } }
+                if c.goes { Text("Goes to").frame(width: c.w("goes", S(120)), alignment: .leading).overlay(alignment: .trailing) { edge("goes", S(120)) } }
+                if c.uses { head("Uses", "uses").frame(width: c.w("uses", S(64)), alignment: .trailing).overlay(alignment: .trailing) { edge("uses", S(64)) } }
+                head("Last used", "used").frame(width: c.w("used", S(92)), alignment: .leading).overlay(alignment: .trailing) { edge("used", S(92)) }
+                head("Runs out", "ends").frame(width: c.bar ? c.w("ends", S(170)) : S(90), alignment: .leading)
                 Color.clear.frame(width: S(68), height: 1)
             }
             .font(.ui(size: 11.5, weight: .medium)).foregroundStyle(Theme.faint).lineLimit(1).padding(.horizontal, 8).padding(.bottom, 6).accessibilityHidden(sort == nil)
@@ -350,6 +373,22 @@ struct KeyTable: View {
         }
         .padding(.horizontal, -8)
     }
+
+    /// The right edge of a column's title, on the Keys page: drag it to make the column wider or narrower,
+    /// double-click it to put it back. The widths are kept.
+    @ViewBuilder private func edge(_ key: String, _ start: CGFloat) -> some View {
+        if sort != nil {
+            ColumnEdge(width: Binding(get: { widths[key] ?? start }, set: { widths[key] = $0 }), range: S(48)...S(360)) {
+                widths[key] = nil
+            } done: { KeyTable.save(widths) }
+            .offset(x: 9)
+        }
+    }
+
+    static func savedWidths() -> [String: CGFloat] {
+        (UserDefaults.standard.dictionary(forKey: "keyColumns") as? [String: Double] ?? [:]).mapValues { CGFloat($0) }
+    }
+    static func save(_ w: [String: CGFloat]) { UserDefaults.standard.set(w.mapValues { Double($0) }, forKey: "keyColumns") }
 
     /// A column's title; on the Keys page a button that sorts by it, and again to undo.
     @ViewBuilder private func head(_ title: String, _ key: String) -> some View {
@@ -391,15 +430,15 @@ private struct KeyRow: View {
                     Group { if let s = state.symbol { Image(systemName: s).font(.ui(size: 10.5, weight: .semibold)).foregroundStyle(state.tint) } else { StateDot(tint: nil) } }.frame(width: S(12))
                     if columns.works { Text(state.word).foregroundStyle(state.symbol == nil ? Theme.soft : (t.isInvalid ? Theme.bad : Theme.ink)) }
                 }
-                .frame(width: columns.works ? S(124) : S(16), alignment: .leading).help(state.word)
-                if columns.kept { Text(t.hasValue ? t.storeLabel : "AWS sign-in").foregroundStyle(Theme.soft).truncationMode(.tail).frame(width: S(130), alignment: .leading).help(t.from ?? t.storeLabel) }
-                if columns.goes { Text(t.key_file?.isSSH == true ? "ssh, git" : (t.commands ?? []).joined(separator: ", ")).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).frame(width: S(120), alignment: .leading) }
+                .frame(width: columns.works ? columns.w("works", S(124)) : S(16), alignment: .leading).help(state.word)
+                if columns.kept { Text(t.hasValue ? t.storeLabel : "AWS sign-in").foregroundStyle(Theme.soft).truncationMode(.tail).frame(width: columns.w("kept", S(130)), alignment: .leading).help(t.from ?? t.storeLabel) }
+                if columns.goes { Text(t.key_file?.isSSH == true ? "ssh, git" : (t.commands ?? []).joined(separator: ", ")).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).frame(width: columns.w("goes", S(120)), alignment: .leading) }
                 if columns.uses {
                     let n = store.places?.tokens.first { $0.name == t.name }?.uses ?? 0
-                    Text(n == 0 ? "–" : n.formatted(.number)).foregroundStyle(n == 0 ? Theme.faint : Theme.soft).frame(width: S(64), alignment: .trailing)
+                    Text(n == 0 ? "–" : n.formatted(.number)).foregroundStyle(n == 0 ? Theme.faint : Theme.soft).frame(width: columns.w("uses", S(64)), alignment: .trailing)
                 }
-                last(use).frame(width: S(92), alignment: .leading)
-                ends(t).frame(width: columns.bar ? S(170) : S(90), alignment: .leading)
+                last(use).frame(width: columns.w("used", S(92)), alignment: .leading)
+                ends(t).frame(width: columns.bar ? columns.w("ends", S(170)) : S(90), alignment: .leading)
                 Color.clear.frame(width: S(68), height: 1)
             }
             .font(.ui(size: 12.5)).monospacedDigit().lineLimit(1)
@@ -1014,5 +1053,28 @@ struct KeyChip: View {
         }
         .buttonStyle(.plain).disabled(t == nil)
         .accessibilityLabel(count.map { "\(name), used \(Fmt.count($0, "time"))" } ?? name).help(t == nil ? "" : "Open \(name)")
+    }
+}
+
+/// A thin handle on a column's edge that resizes it.
+struct ColumnEdge: View {
+    @Binding var width: CGFloat
+    let range: ClosedRange<CGFloat>
+    let reset: () -> Void
+    let done: () -> Void
+    @State private var start: CGFloat?
+    @State private var over = false
+
+    var body: some View {
+        Rectangle().fill(over || start != nil ? Theme.line : .clear).frame(width: 1, height: 14)
+            .frame(width: 9).contentShape(Rectangle())
+            .onHover { over = $0; if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1).onChanged { g in
+                if start == nil { start = width }
+                width = min(max((start ?? width) + g.translation.width, range.lowerBound), range.upperBound)
+            }.onEnded { _ in start = nil; done() })
+            .onTapGesture(count: 2) { reset(); done() }
+            .help("Drag to resize; double-click to put it back")
+            .accessibilityHidden(true)
     }
 }

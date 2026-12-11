@@ -145,11 +145,11 @@ struct OclusoApp: App {
         .commands { AppCommands(store: store) }
 
         MenuBarExtra {
-            MenuBarPanel().environmentObject(store)
+            MenuBarMenu().environmentObject(store)
         } label: {
             MenuBarLabel(store: store)
         }
-        .menuBarExtraStyle(.window)
+        .menuBarExtraStyle(.menu)
 
         Settings {
             SettingsView().environmentObject(store).frame(width: 460)

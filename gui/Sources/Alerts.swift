@@ -122,26 +122,55 @@ struct AlertsResponse: Codable {
         }
     }
 
-    /// What happened, and the two answers. Closing it answers nothing.
+    /// The alert open in its row on Needs you, if any.
+    @Published var opened: String?
+
+    /// Opens the alert in its row on Needs you, with what happened and the two answers. Closing it answers nothing.
     func review(_ id: String) {
         TokenStore.shared.show()
         guard let a = items.first(where: { $0.id == id }) else { return Nav.shared.go(.activity) } // answered already
         if a.kind == "refused" { Task { await ok([id]) }; return Nav.shared.go(.activity) }
-        let d = NSAlert()
-        d.messageText = a.title
-        var lines = [a.kind == "host" ? a.sentBy + " Was that you?" : (a.serious ? a.text : "Was that you?")]
-        if let c = a.command, !c.isEmpty { lines.append("Command: " + Outside.text(c, max: 200)) }
-        if let f = a.folder, !f.isEmpty { lines.append("Folder: " + Outside.name(f, max: 100)) }
-        if let c = a.chain, !c.isEmpty { lines.append("Started by: " + c.map { Outside.name($0, max: 40) }.joined(separator: " \u{2190} ")) }
-        lines.append(a.at.formatted(date: .abbreviated, time: .shortened))
-        d.informativeText = lines.joined(separator: "\n")
-        d.addButton(withTitle: "That's Fine").keyEquivalent = "" // not by a reflex on Return
-        d.addButton(withTitle: "Not Me: Revoke Keys\u{2026}")
-        d.addButton(withTitle: "Decide Later").keyEquivalent = "\u{1b}"
-        let answer: (NSApplication.ModalResponse) -> Void = { r in
-            if r == .alertFirstButtonReturn { Task { await AlertWatch.shared.ok([id]) } }
-            if r == .alertSecondButtonReturn { Nav.shared.go(.breakIn) }
+        Nav.shared.go(.keys)
+        Nav.shared.select(.tip("alert-\(id)"))
+        opened = id
+    }
+
+    /// What there is to know about it, a line each.
+    static func lines(_ a: AlertsResponse.Item) -> [(label: String, text: String, mono: Bool)] {
+        var l: [(String, String, Bool)] = [("", a.kind == "host" ? a.sentBy : (a.serious ? a.text : "Was that you?"), false)]
+        if let c = a.command, !c.isEmpty { l.append(("Command", Outside.text(c, max: 200), true)) }
+        if let f = a.folder, !f.isEmpty { l.append(("Folder", Outside.name(f, max: 100), false)) }
+        if let c = a.chain, !c.isEmpty { l.append(("Started by", c.map { Outside.name($0, max: 40) }.joined(separator: " \u{2190} "), false)) }
+        l.append(("When", a.at.formatted(date: .abbreviated, time: .shortened), false))
+        return l
+    }
+}
+
+/// An alert opened in its row: what happened, then That's Fine or Not Me.
+struct AlertDetail: View {
+    let item: AlertsResponse.Item
+    @ObservedObject private var watch = AlertWatch.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                ForEach(Array(AlertWatch.lines(item).enumerated()), id: \.offset) { _, l in
+                    GridRow {
+                        Text(l.label).font(.ui(size: 12)).foregroundStyle(Theme.faint)
+                        Text(l.text).font(.ui(size: l.mono ? 12 : 12.5, design: l.mono ? .monospaced : .default)).foregroundStyle(l.label.isEmpty ? Theme.ink : Theme.soft)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                Button("That's Fine") { Task { await watch.ok([item.id]); watch.opened = nil } }.buttonStyle(MainButton(strong: false))
+                    .help("It was you or something you expect: don't mention it again")
+                Button("Not Me: Revoke Keys\u{2026}") { watch.opened = nil; Nav.shared.go(.breakIn) }.buttonStyle(MainButton(strong: false)).foregroundStyle(Theme.bad)
+                    .help("Revoke the keys it could have used, and replace them")
+                Spacer(minLength: 8)
+                Button("Decide Later") { watch.opened = nil }.buttonStyle(LinkButton()).keyboardShortcut(.cancelAction)
+            }
         }
-        if let w = Nav.mainWindow, w.isVisible, w.attachedSheet == nil { d.beginSheetModal(for: w, completionHandler: answer) } else { answer(d.runModal()) }
+        .padding(.leading, 40).padding(.trailing, 14).padding(.top, 2).padding(.bottom, 12)
     }
 }

@@ -212,30 +212,33 @@ struct Sidebar: View {
         }
     }
 
+    /// Three groups, each with a small title. Nothing important sits at the bottom, where a window's edge can hide it.
+    private static let groups: [(String, [Nav.Page])] = [("Keys", [.keys, .vault, .activity]), ("Who and where", [.access, .projects, .integrations]), ("Protect", [.clean, .breakIn])]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 9) { Mark(size: 20); Text("Ocluso").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Theme.ink) }
-                .padding(.horizontal, 8).padding(.bottom, 14).accessibilityHidden(true)
-            ForEach([Nav.Page.keys, .vault, .activity, .access, .projects], id: \.self) { item($0) }
-            Spacer(minLength: 8)
-            ForEach([Nav.Page.integrations, .clean, .breakIn], id: \.self) { item($0) }
-            Spacer().frame(height: 6)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(store.storesInUse).font(.ui(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
-                Text(store.tokens.isEmpty ? "No keys yet" : "Holds your \(Fmt.count(store.tokens.count, "key"))").font(.ui(size: 12)).foregroundStyle(Theme.soft)
-                if let n = store.notes.first {
-                    Button { nav.go(.integrations) } label: { Text("Claude Code's guard is off").font(.ui(size: 12)).foregroundStyle(Theme.warn) }
-                        .buttonStyle(.plain).help(KeyWords.sentence(n.detail ?? "") + ". Click to see your agents")
+            HStack(spacing: 9) {
+                Mark(size: 20)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Ocluso").font(.ui(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Text(store.storesInUse).font(.ui(size: 11.5)).foregroundStyle(Theme.soft).lineLimit(1)
                 }
             }
-            .lineLimit(2).padding(.horizontal, 8).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .top) { Hairline() }.overlay(alignment: .bottom) { Hairline() }.padding(.bottom, 6)
-            SettingsLink { line("gearshape", "Settings", "", false) }.buttonStyle(SideButton(on: false)).help("Settings (⌘,)")
+            .padding(.horizontal, 8).padding(.bottom, 6)
+            .help(store.tokens.isEmpty ? "No keys yet" : "\(store.storesInUse) holds your \(Fmt.count(store.tokens.count, "key"))")
+            if store.notes.first != nil {
+                Button { nav.go(.integrations) } label: { Text("Claude Code's guard is off").font(.ui(size: 12)).foregroundStyle(Theme.warn) }
+                    .buttonStyle(.plain).padding(.horizontal, 8).help(KeyWords.sentence(store.notes.first?.detail ?? "") + ". Click to see your agents")
+            }
+            ForEach(Self.groups, id: \.0) { g in
+                Text(g.0).font(.ui(size: 11, weight: .medium)).foregroundStyle(Theme.faint).padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 3).accessibilityAddTraits(.isHeader)
+                ForEach(g.1, id: \.self) { item($0) }
+            }
+            Spacer(minLength: 8)
         }
         .padding(.horizontal, 10).padding(.top, nav.fullScreen ? 18 : 50).padding(.bottom, 10)
         .frame(width: S(184))
-        .background(Theme.pane)
-        .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
+        .background(SidebarBackground())
     }
 
     private func line(_ symbol: String, _ title: String, _ detail: String, _ warn: Bool) -> some View {
@@ -294,16 +297,20 @@ struct CommandBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // As Apple's toolbars: the sidebar's button on the leading side, search and the main action on the trailing side.
             HStack(spacing: 10) {
-                FindField { SearchField(text: $nav.query, prompt: prompt, focus: nav.focusSearch) } trailing: {
+                Button { nav.sidebarHidden.toggle() } label: { Image(systemName: "sidebar.left").font(.ui(size: 14)) }
+                    .buttonStyle(IconButton()).help(nav.sidebarHidden ? "Show the sidebar (⌃⌘S)" : "Hide the sidebar (⌃⌘S)").accessibilityLabel(nav.sidebarHidden ? "Show sidebar" : "Hide sidebar")
+                Spacer(minLength: 8)
+                FindField(capsule: true) { SearchField(text: $nav.query, prompt: prompt, focus: nav.focusSearch) } trailing: {
                     if store.busy { ProgressView().controlSize(.mini).accessibilityLabel("Working") } else { KeyCap(text: "⌘F") }
                 }
-                Button { store.sheet = .add } label: { Label("Add key", systemImage: "plus") }.buttonStyle(MainButton())
-                    .disabled(store.loadState == .cliMissing).help("Add a key (⌘N)").accessibilityLabel("Add a key")
+                .frame(maxWidth: S(420))
+                AddKeyButton { store.sheet = .add }.disabled(store.loadState == .cliMissing)
             }
-            .padding(.horizontal, 28).padding(.leading, nav.sidebarHidden && !nav.fullScreen ? 70 : 0) // clear of the window buttons
-            .frame(maxWidth: S(1120)).frame(maxWidth: .infinity, minHeight: max(52, S(48)))
-            Hairline()
+            .padding(.horizontal, 20).padding(.leading, nav.sidebarHidden && !nav.fullScreen ? 70 : 0) // clear of the window buttons
+            .frame(maxWidth: .infinity, minHeight: max(52, S(48)))
+            if !LiquidGlass.on { Hairline() }
         }
         .fixedSize(horizontal: false, vertical: true)
         .background(DragArea())
@@ -320,16 +327,49 @@ struct CommandBar: View {
 
 /// The box around a search field.
 struct FindField<Field: View, Trailing: View>: View {
+    var capsule = false // in the toolbar: a capsule, of glass where macOS has it
     @ViewBuilder var field: Field
     @ViewBuilder var trailing: Trailing
     var body: some View {
-        HStack(spacing: 8) {
+        let row = HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").font(.ui(size: 12)).foregroundStyle(Theme.soft).accessibilityHidden(true)
             field.frame(height: S(18))
             trailing
         }
-        .padding(.horizontal, 10).frame(minHeight: S(28))
-        .background(Theme.field, in: Theme.shape).overlay(Theme.shape.strokeBorder(Theme.line))
+        .padding(.horizontal, capsule ? 12 : 10).frame(minHeight: S(capsule ? 30 : 28))
+        if capsule { row.glass(Capsule(), fallback: Theme.field) } else { row.background(Theme.field, in: Theme.shape).overlay(Theme.shape.strokeBorder(Theme.line)) }
+    }
+}
+
+/// Liquid Glass, where this macOS has it (26 and later); the app's own flat look before.
+enum LiquidGlass {
+    static var on: Bool { if #available(macOS 26.0, *) { return true }; return false }
+}
+
+extension View {
+    /// A control of glass in the shape given, or, before macOS 26, the colour given with a hairline.
+    @ViewBuilder func glass<S: InsettableShape>(_ shape: S, fallback: Color, tint: Color? = nil) -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(tint.map { SwiftUI.Glass.regular.tint($0).interactive() } ?? SwiftUI.Glass.regular.interactive(), in: shape)
+        } else {
+            background(fallback, in: shape).overlay(shape.strokeBorder(Theme.line))
+        }
+    }
+}
+
+/// The window's main action: a teal capsule of glass on macOS 26, the app's own teal button before.
+struct AddKeyButton: View {
+    let action: () -> Void
+    var body: some View {
+        Group {
+            if #available(macOS 26.0, *) {
+                Button(action: action) { Label("Add key", systemImage: "plus").font(.ui(size: 12.5, weight: .semibold)).foregroundStyle(Theme.onFill).padding(.horizontal, 4) }
+                    .buttonStyle(.glassProminent).tint(Theme.fill).controlSize(.large)
+            } else {
+                Button(action: action) { Label("Add key", systemImage: "plus") }.buttonStyle(MainButton())
+            }
+        }
+        .help("Add a key (⌘N)").accessibilityLabel("Add a key")
     }
 }
 
@@ -796,5 +836,16 @@ struct WindowTitle: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
         DispatchQueue.main.async { if let w = v.window, w.title != title { w.title = title } }
+    }
+}
+
+/// Behind the sidebar: on macOS 26 a pane of glass that floats inside the window, as Apple's own sidebars do.
+struct SidebarBackground: View {
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            Color.clear.glassEffect(.regular, in: .rect(cornerRadius: 16)).padding(6)
+        } else {
+            Theme.pane.overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
+        }
     }
 }
