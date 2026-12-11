@@ -669,7 +669,16 @@ final class TokenStore: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    var attentionCount: Int { tokens.filter(\.needsAttention).count + asks.count }
+    var attentionCount: Int { tokens.filter { $0.needsAttention && !isSnoozed($0) }.count + asks.count }
+
+    /// Keys put off with "Later" on Needs you: name -> until when. Kept across launches.
+    @Published var snoozed: [String: Date] = (UserDefaults.standard.dictionary(forKey: "snoozed") as? [String: Date]) ?? [:] {
+        didSet { UserDefaults.standard.set(snoozed.filter { $0.value > Date() }, forKey: "snoozed") }
+    }
+    /// Put off until then, unless it has stopped working or run out: that is never put off.
+    func isSnoozed(_ t: Token) -> Bool { t.rank != 0 && (snoozed[t.name].map { $0 > Date() } ?? false) }
+    func snooze(_ t: Token, until: Date) { snoozed[t.name] = until; objectWillChange.send() }
+    func unsnooze(_ name: String) { snoozed[name] = nil }
 
     /// One line on all keys. Only keys a check has confirmed count as working.
     var healthSummary: String {

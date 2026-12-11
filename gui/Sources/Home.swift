@@ -261,6 +261,7 @@ struct NeedRow: View {
             if case .tip(let t) = need, t.hideable {
                 Button { store.hiddenTips.formUnion([t.id] + t.covers) } label: { Image(systemName: "xmark").font(.ui(size: 10, weight: .semibold)) }.buttonStyle(IconButton()).fixedSize().help("Don't suggest this again").accessibilityLabel("Don't suggest this again")
             }
+            if case .key(let t) = need, t.rank != 0 { LaterMenu(token: t) }
             if openAlert != nil {
                 Button("Close") { alerts.opened = nil }.buttonStyle(MainButton(strong: false))
             } else if let a = action { Button(a.title) { nav.select(need.item); a.run() }.buttonStyle(MainButton(strong: first)).disabled(!a.enabled || store.loadState == .cliMissing) }
@@ -1138,5 +1139,45 @@ struct ColumnEdge: View {
             .onTapGesture(count: 2) { reset(); done() }
             .help("Drag to resize; double-click to put it back")
             .accessibilityHidden(true)
+    }
+}
+
+/// Puts a key off on Needs you: until tomorrow, for three days, or until the day before it runs out.
+/// It comes back by itself then, or as soon as it stops working.
+struct LaterMenu: View {
+    let token: Token
+    @EnvironmentObject var store: TokenStore
+    var body: some View {
+        let cal = Calendar.current
+        let morning = { (d: Date) in cal.date(bySettingHour: 9, minute: 0, second: 0, of: d) ?? d }
+        Menu {
+            Button("Tomorrow") { store.snooze(token, until: morning(cal.date(byAdding: .day, value: 1, to: Date())!)) }
+            Button("In 3 Days") { store.snooze(token, until: morning(cal.date(byAdding: .day, value: 3, to: Date())!)) }
+            if let e = token.ends, let before = cal.date(byAdding: .day, value: -1, to: e), before.timeIntervalSinceNow > 86400 {
+                Button("The Day Before It Runs Out (\(before.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))))") { store.snooze(token, until: morning(before)) }
+            }
+        } label: {
+            Text("Later").font(.ui(size: 12.5, weight: .medium)).foregroundStyle(Theme.soft)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("Hide it here for a while. It comes back by itself, or at once if it stops working")
+        .accessibilityLabel("Remind me later about \(token.name)")
+    }
+}
+
+/// "SCALR_TOKEN put off until Sat · Show now", under the list.
+struct SnoozedLine: View {
+    @EnvironmentObject var store: TokenStore
+    var body: some View {
+        let keys = store.tokens.filter { $0.needsAttention && store.isSnoozed($0) }
+        if !keys.isEmpty {
+            HStack(spacing: 8) {
+                Image(systemName: "clock").font(.ui(size: 11)).foregroundStyle(Theme.faint)
+                Text(keys.count == 1 ? "\(keys[0].name) put off until \(store.snoozed[keys[0].name]!.formatted(.dateTime.weekday(.abbreviated).hour().minute()))" : "\(Fmt.count(keys.count, "key")) put off for later")
+                    .font(.ui(size: 12)).foregroundStyle(Theme.soft).lineLimit(1).truncationMode(.middle)
+                    .help(keys.map { "\($0.name): until \(store.snoozed[$0.name]!.formatted(date: .abbreviated, time: .shortened))" }.joined(separator: "\n"))
+                Button("Show now") { for k in keys { store.unsnooze(k.name) } }.buttonStyle(LinkButton())
+            }
+        }
     }
 }

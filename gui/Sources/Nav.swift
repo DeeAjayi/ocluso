@@ -116,7 +116,7 @@ final class Nav: ObservableObject {
     /// Everything that needs the user, the most pressing first: an agent that is waiting, a key that
     /// stopped working, something half done, a key that runs out, then suggestions.
     var needs: [Need] {
-        let keys = store.tokens.filter(\.needsAttention).sorted { ($0.rank, $0.ends ?? .distantFuture, $0.name) < ($1.rank, $1.ends ?? .distantFuture, $1.name) }
+        let keys = store.tokens.filter { $0.needsAttention && !store.isSnoozed($0) }.sorted { ($0.rank, $0.ends ?? .distantFuture, $0.name) < ($1.rank, $1.ends ?? .distantFuture, $1.name) }
         var t = tips
         var out = store.asks.map(Need.ask)
         out += keys.filter { $0.rank == 0 }.map(Need.key)
