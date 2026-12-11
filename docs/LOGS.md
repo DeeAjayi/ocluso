@@ -19,7 +19,7 @@ redirects are not followed. The rest of your answer is ignored.
 | A number comes twice with the same text | A retry. Keep one |
 | A number comes twice with different text | Keep both. The laptop was set back to an earlier state, for example a virtual machine |
 | A number is missing | The line was lost, or somebody removed it |
-| `event: heartbeat` | Sent on every day ocluso is used. `dropped`: lines given up because the queue was full. `removed`: lines of the last 24 hours missing from the local log, by the system log's copy. `refused`: lines your receiver refused while it took the ones after them, and `refused_seq` the numbers of the last ten (from ocluso 0.13) |
+| `event: heartbeat` | Sent on every day ocluso is used. `dropped`: lines given up because the queue was full. `removed`: lines of the last 24 hours missing from the local log, by the system log's copy. `refused`: lines your receiver refused while it took the ones after them, and `refused_seq` the numbers of the last ten (from ocluso 0.15) |
 | `event: device` | A new id, with the one from `before` if known: a new laptop, a restored backup or a deleted queue |
 | `event: log-to`, `result: off` | The person switched their own address off. This event is always about their own address, never about the company's, which is in its policy |
 | `seq: 0` | The test when somebody switches it on |
@@ -83,7 +83,7 @@ Without a receiver, `ocluso log --session ID` shows one conversation and `ocluso
 
 ## Your company's receiver and your own, both at once
 
-From ocluso 0.13 a person can send to an address of their own while the company's policy sends to the company's. Before, the policy's
+From ocluso 0.15 a person can send to an address of their own while the company's policy sends to the company's. Before, the policy's
 address replaced theirs. Each place has its own queue, device id, numbers and level, so each receiver sees a series without holes; neither
 sees the other's id. `ocluso log --to` shows both, and `--json` lists them under `destinations` (its top-level fields are the company's, as
 before). `ocluso log --to off` switches off only the person's own; the company's can't be changed on the laptop.
@@ -122,15 +122,15 @@ If a receiver refuses a request as wrong (400, 422, 413, or a product that names
 batches until it has the line. Then it sends the lines after it, one by one: once one of them is stored, the refused line is set aside, so that
 it holds up nothing more, and the next heartbeat tells its number (`refused`, `refused_seq`). If none of the next five is stored, or there is no
 line after it yet, it counts as the receiver's problem and nothing is set aside. `ocluso log --to` and `ocluso doctor` show refused lines and
-what the receiver said. Before 0.13, a line that was always refused held up everything after it. After any other failure ocluso waits
+what the receiver said. Before 0.15, a line that was always refused held up everything after it. After any other failure ocluso waits
 one minute, then longer, up to an hour. A batch that is too large (413) is made smaller. Redirects are not followed.
 
 - Datadog and Loki refuse lines that are some hours or days old, and a laptop can be off for longer. So the date there is the time of arrival (Loki,
   OTLP: if the line is older than 30 minutes; Loki: rounded down to ten minutes). The time on the laptop is in the field `time`.
 - Datadog: the fields are attributes under `ocluso`, for example `@ocluso.user:jane` or `@ocluso.keys.print:"sha256:…"`. The message says in short
   what happened (`access GITHUB_TOKEN by claude-code via shim: exit 0`), the host is the computer's name at level `trace` and the device id
-  otherwise, and `status` is `warn` for refused keys. Before 0.13, the whole line was the message.
-- OpenTelemetry: the body is the line, and from 0.13 every field is an attribute too: OpenTelemetry's names where there are some (`user.name`,
+  otherwise, and `status` is `warn` for refused keys. Before 0.15, the whole line was the message.
+- OpenTelemetry: the body is the line, and from 0.15 every field is an attribute too: OpenTelemetry's names where there are some (`user.name`,
   `host.name`, `session.id`, `process.executable.name`, `process.working_directory`) and `ocluso.…` for the rest (`ocluso.device`, `ocluso.seq`,
   `ocluso.event`, `ocluso.tokens`, `ocluso.keys.print`, `ocluso.keys.id`, `ocluso.to`, `ocluso.reason`…).
 - Elasticsearch: the fields are under `ocluso`, for example `ocluso.user`. The API key (`auto_configure` lets it make the index and add fields that are
@@ -143,7 +143,7 @@ POST /_security/api_key
 
 - Loki: the stream is `{service_name="ocluso"}`. `| json` gives the fields.
 
-From 0.13 these are tested against the products themselves, in Docker: Grafana Loki 3.4, Elasticsearch 8.17 (with the API key above), the
+From 0.15 these are tested against the products themselves, in Docker: Grafana Loki 3.4, Elasticsearch 8.17 (with the API key above), the
 OpenTelemetry Collector 0.120 and Splunk Enterprise 9.4 (with and without indexer acknowledgment). The tests send through ocluso's own code and
 read the lines back with each product's search: `make logtools-test`, and `make logtools-down` to stop them. Datadog needs an account, so it is
 tested with a stand-in that behaves like its documentation; with `OCLUSO_LOGTOOLS_DATADOG=http-intake.logs.datadoghq.eu` and `DD_API_KEY` set,
