@@ -26,7 +26,7 @@ struct PlainPage: View {
         if !rc.isEmpty {
             let files = Set(rc.map { Folder.short($0.file) }).sorted()
             out.append(Place(id: "rc", symbol: "terminal.fill", title: "Shell files", detail: files.joined(separator: ", "), keys: rc.map(\.name),
-                             note: "Every program you start gets these, agents included.", button: "Move") { [store] in store.sheet = .importRC })
+                             note: "Every program you start gets these, agents included.", button: "Move into Ocluso") { [store] in store.sheet = .importRC })
         }
         for (folder, files) in store.envFiles.sorted(by: { $0.key < $1.key }) {
             for f in files {
@@ -35,7 +35,7 @@ struct PlainPage: View {
                 let movable = plain.contains { ($0.reason ?? "").isEmpty }
                 let name = (f.file as NSString).lastPathComponent
                 out.append(Place(id: "env-" + f.file, symbol: "doc.text.fill", title: "\(name) in \(Folder.name(folder))", detail: Folder.short(folder), keys: plain.map(\.var),
-                                 note: f.in_git == true ? "Git has this file, so its history keeps the old keys." : "", button: movable && store.canConvert ? "Convert" : "Show",
+                                 note: f.in_git == true ? "Git has this file, so its history keeps the old keys." : "", button: movable && store.canConvert ? "Move into Ocluso" : "Show",
                                  open: { [nav] in nav.open(.folder(folder)) }) { [store, nav] in
                     if movable, store.canConvert { store.sheet = .convert(URL(fileURLWithPath: Folder.full(f.file))) } else { nav.open(.folder(folder)) }
                 })
@@ -43,7 +43,7 @@ struct PlainPage: View {
         }
         for s in store.integrations?.mcp_servers ?? [] where s.status == "exposed" {
             out.append(Place(id: "mcp-" + s.id, symbol: "server.rack", title: "\(s.title), an MCP server" + (s.appName.map { " in \($0)" } ?? ""), detail: s.file.map(Folder.short) ?? "", keys: s.keys ?? [],
-                             note: s.in_git == true ? "Git has this file, so its history keeps the old key." : "", button: s.move != nil ? "Move the key" : "Show",
+                             note: s.in_git == true ? "Git has this file, so its history keeps the old key." : "", button: s.move != nil ? "Move into Ocluso" : "Show",
                              open: { [nav] in nav.open(.server(s.id)) }) { [store, nav] in
                 if s.move != nil { store.sheet = .moveMCP(s) } else { nav.open(.server(s.id)) }
             })
@@ -51,7 +51,7 @@ struct PlainPage: View {
         for f in store.looseFiles where !CleanUp.lists(f) {
             out.append(Place(id: "file-" + f.path, symbol: KeyFileInfo.symbol(f.kind), title: f.file, detail: Folder.short(f.path), keys: [], what: f.label,
                              note: f.stored.map { "Also in Ocluso as \($0), so this copy can go." } ?? (f.isSSH ? "Any program can copy it. Kept in Ocluso, ssh and git work as before." : (f.locked == true ? "It has a password of its own, but any program can copy it." : "Any program can read it.")),
-                             button: f.isSSH ? "Protect" : "Store") { [store] in store.sheet = .keep(path: f.path, replacing: nil) })
+                             button: f.isSSH ? "Protect" : "Move into Ocluso") { [store] in store.sheet = .keep(path: f.path, replacing: nil) })
         }
         return out
     }
@@ -65,9 +65,12 @@ struct PlainPage: View {
         let share = safe + left == 0 ? 1 : Double(safe) / Double(safe + left)
         Scroll {
             VStack(alignment: .leading, spacing: 18) {
-                PageTop(title: taken > 0 ? "\(Fmt.count(taken, "login"))\(left > 0 ? " and \(Fmt.count(left, "key"))" : "") in the open" : left == 0 ? "No key is in plain text" : "\(Fmt.count(left, "key")) still in plain text",
-                        text: taken > 0 ? "Any program you start can take \(taken + left == 1 ? "it" : "them"), AI agents included." : left == 0 ? "Every key Ocluso found on this Mac is stored safely." + (store.removedKeys > 0 ? " \(store.removedKeys) taken out of files so far." : "")
-                            : "Any program on this Mac can read \(left == 1 ? "it" : "them"), AI agents included.")
+                PageTop(title: "Clean up", text: taken > 0 ? "\(Fmt.count(taken, "login"))\(left > 0 ? " and \(Fmt.count(left, "key"))" : "") in the open" : left == 0 ? "No key is in plain text" + (store.removedKeys > 0 ? " · \(store.removedKeys) taken out of files so far" : "") : "\(Fmt.count(left, "key")) still in plain text") {
+                    if all.contains(where: { $0.id == "rc" || $0.id.hasPrefix("mcp-") }) {
+                        Button("Move All into Ocluso\u{2026}") { store.sheet = .start }.buttonStyle(MainButton()).disabled(store.loadState == .cliMissing)
+                            .help("Each key, where it is and who will get it; untick what should stay. The same as ocluso start in a terminal")
+                    }
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     GeometryReader { g in HStack(spacing: 0) { Theme.good.frame(width: g.size.width * share); left > 0 ? Theme.warn : Theme.good } }.frame(height: 6).accessibilityHidden(true)
                     HStack { Text("\(safe) in Ocluso").foregroundStyle(Theme.good); Spacer(); if left > 0 { Text("\(left) in files").foregroundStyle(Theme.warn) } }.font(.ui(size: 12, weight: .medium)).monospacedDigit()
@@ -88,12 +91,6 @@ struct PlainPage: View {
                 }
                 if all.isEmpty, ssh.isEmpty {
                     Button("Look again") { Task { await store.refreshSetup(); await store.refreshReports() } }.buttonStyle(MainButton(strong: false)).disabled(store.busy)
-                } else if all.contains(where: { $0.id == "rc" || $0.id.hasPrefix("mcp-") }) {
-                    HStack(spacing: 8) {
-                        Text("In a terminal, shell files and MCP servers in one go:").font(.ui(size: 12.5)).foregroundStyle(Theme.faint)
-                        Text("ocluso start").font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).textSelection(.enabled)
-                    }
-                    .padding(.top, 2)
                 }
             }
             .page()
@@ -116,7 +113,7 @@ struct PlainPage: View {
             }
             Spacer(minLength: 10)
             VStack(alignment: .trailing, spacing: 8) {
-                Button(p.button, action: p.run).buttonStyle(MainButton(strong: n == 1 && logins.open.isEmpty)).disabled(store.loadState == .cliMissing)
+                Button(p.button, action: p.run).buttonStyle(MainButton(strong: false)).disabled(store.loadState == .cliMissing)
                 if let open = p.open, p.button != "Show" { Button("Details", action: open).buttonStyle(LinkButton()) }
             }
         }

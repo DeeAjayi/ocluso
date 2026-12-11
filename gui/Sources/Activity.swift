@@ -11,8 +11,14 @@ private struct ActivityBar: View {
         FlowLayout(spacing: 6) {
             FilterMenu(title: "Who", options: [("agents", "All AI agents", nav.count(who: "agents"))] + named.map { a in (a, a == "human" ? "You" : Agents.label(a), nav.count(who: a)) },
                        selection: Binding(get: { nav.who == "all" ? "" : nav.who }, set: { nav.who = $0.isEmpty ? "all" : $0 }))
-            let folders = Dictionary(grouping: tasks.filter { $0.folder != nil }, by: { $0.folder! }).sorted { $0.value[0].last > $1.value[0].last }
-            FilterMenu(title: "Project", options: folders.map { f in (f.key, Outside.name(Folder.name(f.key), max: 40), nav.count(project: f.key)) }, selection: $nav.project)
+            // Temporary folders are one entry; two projects with the same name say where they are.
+            let folders = Dictionary(grouping: tasks.filter { $0.folder.map { !Folder.isScratch($0) } ?? false }, by: { $0.folder! }).sorted { $0.value[0].last > $1.value[0].last }
+            let names = Dictionary(grouping: folders.map(\.key), by: { Folder.name($0) })
+            let scratch = nav.count(project: Nav.scratch)
+            FilterMenu(title: "Project", options: folders.map { f in
+                let name = Folder.name(f.key)
+                return (f.key, Outside.name(name, max: 40) + ((names[name]?.count ?? 0) > 1 ? " · " + Outside.name(Folder.short((f.key as NSString).deletingLastPathComponent), max: 40) : ""), nav.count(project: f.key))
+            } + (scratch > 0 ? [(Nav.scratch, "Temporary folders", scratch)] : []), selection: $nav.project)
             let sessions = Dictionary(grouping: tasks.filter { $0.session != nil }, by: { $0.session! }).sorted { $0.value[0].last > $1.value[0].last }.prefix(40)
             if !sessions.isEmpty || !nav.session.isEmpty {
                 FilterMenu(title: "Session", options: sessions.map { s in (s.key, sessionName(s.key, s.value), nav.count(session: s.key)) }, selection: $nav.session,
@@ -20,9 +26,6 @@ private struct ActivityBar: View {
             }
             let keys = Set(tasks.flatMap(\.tokens)).sorted()
             FilterMenu(title: "Key", options: keys.map { k in (k, k, nav.count(key: k)) }, selection: $nav.keyName)
-            Text("Model").font(.ui(size: 12.5, weight: .medium)).foregroundStyle(Theme.faint).padding(.horizontal, 11).frame(minHeight: S(28))
-                .overlay(Theme.shape.strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                .help("Ocluso doesn't record which model an agent runs yet").accessibilityLabel("Model: not recorded yet")
             if blocked > 0 || nav.kind == "denied" {
                 chip("Blocked", n: blocked, on: nav.kind == "denied", tint: Theme.blocked) { nav.kind = nav.kind == "denied" ? "all" : "denied" }
             }
@@ -93,7 +96,8 @@ struct ActivityView: View {
         ScrollViewReader { proxy in
             Scroll {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    PageTop(title: "Activity", text: "Each session an agent or you worked in, and the keys it used. Keys themselves are never logged.") { RangePicker() }.padding(.bottom, 14)
+                    PageTop(title: "Activity", text: "") { RangePicker() }.padding(.bottom, 14)
+                        .help("Each session an agent or you worked in, and the keys it used. Keys themselves are never logged")
                     if nav.loadedTasks != nil, !nav.olderFailed { ActivityBar().padding(.bottom, 16) }
                     if nav.olderFailed {
                         Blank(title: "The log could not be read", text: "Try it in a terminal: ocluso log --since \(nav.range)", failed: true) {
@@ -275,7 +279,7 @@ struct ActivityChart: View {
                 HStack(alignment: .bottom, spacing: range == "30d" ? 3 : (range == "7d" ? 10 : 4)) {
                     ForEach(d.slots) { x in column(x, d, top: top) }
                 }
-                .frame(height: 104)
+                .frame(height: plotHeight)
                 HStack {
                     Text(label(d.slots.first!.start))
                     Spacer()
@@ -289,6 +293,9 @@ struct ActivityChart: View {
         .padding(16)
         .card()
     }
+
+    /// A day is a thin strip; a week or a month gets room for its shape.
+    private var plotHeight: CGFloat { range == "24h" ? 52 : 104 }
 
     private func legend(_ name: String, _ n: Int, _ c: Color, id: String) -> some View {
         Button {
@@ -323,7 +330,7 @@ struct ActivityChart: View {
                 if let p = x.parts[g], p.commands > 0 {
                     let on = over == Over(slot: i, group: g)
                     RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color(g, d.order))
-                        .frame(width: barWidth, height: max(3, 84 * CGFloat(p.commands) / top - 2))
+                        .frame(width: barWidth, height: max(3, (plotHeight - 20) * CGFloat(p.commands) / top - 2))
                         .opacity(over == nil || on ? 1 : 0.45)
                         .onHover { over = $0 ? Over(slot: i, group: g) : (on ? nil : over) }
                 }
@@ -512,7 +519,7 @@ struct SessionRow: View {
                                 Text(names.name(task.session) == nil ? task.title : "\(task.who)" + (task.place.map { " · \(Folder.name($0))" } ?? "")).foregroundStyle(names.name(task.session) == nil ? Theme.ink : Theme.soft).lineLimit(1).truncationMode(.middle)
                             }
                             .font(.ui(size: 13, weight: .semibold))
-                            Text(line).font(.ui(size: 12)).foregroundStyle(task.blocked.isEmpty ? Theme.soft : Theme.blocked).lineLimit(1)
+                            summary.font(.ui(size: 12)).lineLimit(1)
                         }
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").font(.ui(size: 10, weight: .bold)).foregroundStyle(Theme.soft).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
@@ -535,6 +542,15 @@ struct SessionRow: View {
             .onHover { over = $0 }
         }
         .padding(.bottom, 8)
+    }
+
+    /// The line, with only what was blocked in red.
+    private var summary: Text {
+        let parts = line.components(separatedBy: " · ")
+        return parts.enumerated().reduce(Text("")) { t, p in
+            let red = p.element.hasSuffix("blocked") || p.element.hasPrefix("Blocked")
+            return t + Text(p.offset > 0 ? " · " : "").foregroundColor(Theme.soft) + Text(p.element).foregroundColor(red ? Theme.blocked : Theme.soft)
+        }
     }
 
     /// "23 commands with GITHUB_TOKEN, STRIPE_KEY · 1 blocked", or what a check or change found.

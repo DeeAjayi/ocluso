@@ -51,6 +51,7 @@ struct WhereResponse: Codable, Equatable {
     }
     var since: Date?
     var tokens: [Entry]
+    var projects: [String: String]? // a folder whose project isn't above it (a git worktree elsewhere) -> that project
 }
 
 /// One row of `ocluso trust --list --json`: a project file, .env file or config file you approved.
@@ -329,8 +330,12 @@ struct ActivityTask: Identifiable, Hashable {
         return tasks.map { ActivityTask(id: $0.entries.last!.id, actor: $0.actor, folder: $0.folder, entries: $0.entries) }
     }
 
+    /// Folders whose project is somewhere else, such as a git worktree outside its repository; from `where`.
+    nonisolated(unsafe) static var moved: [String: String] = [:] // set on the main thread, read while grouping there
+
     private static func root(of folder: String, in roots: [String]) -> String {
-        roots.filter { folder == $0 || folder.hasPrefix($0 + "/") }.max { $0.count < $1.count } ?? folder
+        if let m = moved.first(where: { folder == $0.key || folder.hasPrefix($0.key + "/") }) { return m.value }
+        return roots.filter { folder == $0 || folder.hasPrefix($0 + "/") }.max { $0.count < $1.count } ?? folder
     }
 
     /// The name an MCP app gave itself, if there is one.

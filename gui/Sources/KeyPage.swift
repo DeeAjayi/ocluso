@@ -615,18 +615,33 @@ struct ReplaceImpact: View {
     let provider: ProviderInfo?
     let wide: Bool
     @ObservedObject private var nav = Nav.shared
+    @AppStorage("replaceOpen") private var open = false // folded to one line until asked; remembered
 
     var body: some View {
         let restart = impact.places.filter { !$0.isUnknown && !$0.isGone && $0.stale != true }
         let quiet = impact.places.filter { !$0.isUnknown && !$0.isGone && $0.stale == true }
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 22)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Eyebrow(text: "If you replace it")
-                Spacer(minLength: 8)
-                Text("Other uses are possible").font(.ui(size: 11.5)).foregroundStyle(Theme.faint).help(impact.coverage)
-            }
             let noCopies = impact.copies.isEmpty && (impact.idle_commands ?? []).isEmpty
+            let steps = impact.steps.filter { !$0.hasPrefix("Restart anything") }.count
+            Button { open.toggle() } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Eyebrow(text: "If you replace it")
+                    if !open {
+                        Text([restart.isEmpty ? "nothing to restart" : "restart \(restart.count == 1 ? Folder.name(restart[0].folder) : Fmt.count(restart.count, "folder"))",
+                              noCopies ? "no copies" : Fmt.count(impact.copies.count, "copy").replacingOccurrences(of: "copys", with: "copies"),
+                              steps > 0 ? Fmt.count(steps, "step") : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.ui(size: 12.5)).foregroundStyle(Theme.soft).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if open { Text("Other uses are possible").font(.ui(size: 11.5)).foregroundStyle(Theme.faint).help(impact.coverage) }
+                    Image(systemName: "chevron.right").font(.ui(size: 10, weight: .bold)).foregroundStyle(Theme.soft).rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(open ? "Fold" : "What replacing it touches, and the steps")
+            .accessibilityValue(open ? "open" : "folded")
+            if open {
             Text(restartLine(restart.count, quiet.count) + (noCopies ? " No copies elsewhere to update." : "")).font(.ui(size: 13)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
             layout {
                 if !noCopies { column("Update copies", impact.copies.count) {
@@ -654,6 +669,7 @@ struct ReplaceImpact: View {
                     }
                     if let p = provider, p.check != nil { abilities(p) }
                 }
+            }
             }
         }
         .padding(16).card()

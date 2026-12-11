@@ -267,7 +267,7 @@ struct Sidebar: View {
         case .activity: let b = store.newBlockedCount; return (n(b), b > 0, b > 0 ? "\(b) stopped since you last looked (⌘3)" : "Who used which key (⌘3)")
         case .access: return ("", false, "Which agent may use which key (⌘4)")
         case .projects: let c = store.projects.filter { $0.state != "trusted" }.count; return (n(c), false, c > 0 ? "\(c) folders want keys and wait for your approval (⌘5)" : "Folders that ask for keys (⌘5)")
-        case .integrations: return (n(store.tools.filter { $0.id != "shell" && $0.status == "connected" }.count), false, "Connect your AI agents (⌘6)")
+        case .integrations: let p = store.problems.count; return (n(p), p > 0, p > 0 ? "\(Fmt.count(p, "thing")) to fix in your setup (⌘6)" : "Your AI agents and what they used (⌘6)") // a count is for what needs you
         case .clean: let p = store.plainKeys; return (n(p.shell + p.env + p.mcp + p.files + Logins.shared.open.count), false, "Keys still in plain text (⌘7)")
         case .breakIn: return ("", false, "Think someone got in? Revoke your keys (⌘8)")
         }

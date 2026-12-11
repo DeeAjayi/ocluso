@@ -785,7 +785,10 @@ final class TokenStore: ObservableObject {
         let convert = help.timedOut ? canConvert : help.stdout.range(of: #"(?m)^ *(ocluso )?convert\b"#, options: .regularExpression) != nil
         if convert != canConvert { canConvert = convert }
         let (newPlaces, newIntegrations, newDoctor, newSources) = await (w, i, d, s)
-        if newPlaces != places { places = newPlaces; tasks = ActivityTask.group(activity, roots: roots) }
+        if newPlaces != places {
+            ActivityTask.moved = Dictionary((newPlaces?.projects ?? [:]).map { (Folder.short($0.key), Folder.short($0.value)) }, uniquingKeysWith: { a, _ in a })
+            places = newPlaces; tasks = ActivityTask.group(activity, roots: roots)
+        }
         if newIntegrations != integrations { integrations = newIntegrations }
         if newDoctor != doctor { doctor = newDoctor }
         sources = newSources?.sources ?? []

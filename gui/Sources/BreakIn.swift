@@ -142,7 +142,8 @@ struct BreakInPage: View {
             let width = min(g.size.width, S(1120)) - 56
             Scroll {
                 VStack(alignment: .leading, spacing: 18) {
-                    PageTop(title: title(open, dead), text: open == 0 && !board.keys.isEmpty ? "Make new ones on a computer you trust." : "The most dangerous first. Revoking from here is safe, even if this Mac isn't.") {
+                    PageTop(title: "Break-in", text: title(open, dead) + (open == 0 && !board.keys.isEmpty ? ". Make new ones on a computer you trust" : "")) {
+                        Text("Since").font(.ui(size: 12)).foregroundStyle(Theme.soft)
                         Segments(options: BreakIn.ranges.map { ($0.id, $0.name) }, selection: $board.since).disabled(board.busy).help("When it may have happened. Keys replaced since then are only revoked one by one")
                     }
                     if !board.keys.isEmpty {
@@ -157,16 +158,15 @@ struct BreakInPage: View {
                         .frame(height: 4).accessibilityHidden(true)
                     }
                     if !board.problem.isEmpty { InlineError(text: board.problem) }
-                    if !live.isEmpty || board.busy { main(live, wide: width > S(620)) }
                     if !board.keys.isEmpty {
-                        VStack(spacing: 0) {
-                            ForEach(Array(board.keys.enumerated()), id: \.element.id) { i, k in
-                                if i > 0 { Hairline() }
-                                BreakInRow(key: k, state: board.state(k), wide: width > S(640))
-                            }
-                        }
-                        .card()
-                        Text("Also sign out everywhere: GitHub, Google, your cloud. Passwords and browser sessions aren't in Ocluso.").font(.ui(size: 12.5)).foregroundStyle(Theme.soft).fixedSize(horizontal: false, vertical: true)
+                        // A checklist: what Ocluso revokes, what you revoke on the provider's page, what is done, then signing out.
+                        let done = board.keys.filter { [.dead, .replaced].contains(board.state($0)) }
+                        let yours = board.keys.filter { k in !done.contains(k) && (hand.contains(k) || board.state(k) == .doubt) }
+                        let ocluso = board.keys.filter { k in !done.contains(k) && !yours.contains(k) }
+                        group(1, "Ocluso revokes these", ocluso, width) { if !live.isEmpty || board.busy { main(live, wide: width > S(620)) } }
+                        group(ocluso.isEmpty ? 1 : 2, "You revoke these on the provider's page", yours, width) { EmptyView() }
+                        group(nil, "Done", done, width) { EmptyView() }
+                        SignOutList(step: [ocluso, yours].filter { !$0.isEmpty }.count + 1)
                     } else if board.loaded, board.problem.isEmpty {
                         Text("There are no keys in Ocluso yet, so there is nothing to revoke here.").font(.ui(size: 13)).foregroundStyle(Theme.soft)
                     }
@@ -178,6 +178,22 @@ struct BreakInPage: View {
         .task { await board.start() }
     }
 
+    @ViewBuilder private func group(_ step: Int?, _ title: String, _ keys: [HackedResponse.Key], _ width: CGFloat, @ViewBuilder top: () -> some View) -> some View {
+        if !keys.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(step.map { "\($0) · \(title)" } ?? title).font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.faint).accessibilityAddTraits(.isHeader)
+                top()
+                VStack(spacing: 0) {
+                    ForEach(Array(keys.enumerated()), id: \.element.id) { i, k in
+                        if i > 0 { Hairline() }
+                        BreakInRow(key: k, state: board.state(k), wide: width > S(640))
+                    }
+                }
+                .card()
+            }
+        }
+    }
+
     private func keep(_ n: Int) -> some View {
         Button { board.asking = false } label: { Text(n == 1 ? "Keep it" : "Keep them").frame(minWidth: S(84)) }.buttonStyle(MainButton(strong: false))
     }
@@ -185,7 +201,7 @@ struct BreakInPage: View {
     private func isTrouble(_ k: HackedResponse.Key) -> Bool { if case .trouble = board.state(k) { return true }; return false }
 
     private func title(_ open: Int, _ dead: Int) -> String {
-        if board.keys.isEmpty || dead == 0 { return "Think someone got in?" }
+        if board.keys.isEmpty || dead == 0 { return "Think someone got in? Revoke the most dangerous first" }
         return open == 0 ? "No key is left to steal" : "\(open) of \(board.keys.count) keys may still work"
     }
 
@@ -233,6 +249,7 @@ private struct BreakInRow: View {
     var body: some View {
         let layout = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
         HStack(spacing: 12) {
+            check
             KeyMark(token: board.token(key), name: key.name, size: 22)
             layout {
                 Text(key.name).font(.ui(size: 12.5, weight: .medium, design: .monospaced)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle).help(key.name).frame(width: wide ? S(230) : nil, alignment: .leading)
@@ -248,6 +265,17 @@ private struct BreakInRow: View {
         } message: { Text("You stored it \(Fmt.ago(key.replaced_at)). Everything that uses it stops." + (key.provider == "aws" ? "" : " This can't be undone.")) }
     }
 
+    /// Ticked once it can't be used any more.
+    @ViewBuilder private var check: some View {
+        let done = state == .dead || state == .replaced
+        ZStack {
+            RoundedRectangle(cornerRadius: 4).strokeBorder(done ? Theme.good : Theme.line, lineWidth: 1.2).frame(width: 15, height: 15)
+            if done { Image(systemName: "checkmark").font(.ui(size: 9, weight: .bold)).foregroundStyle(Theme.good) }
+            if state == .working { ProgressView().controlSize(.mini) }
+        }
+        .accessibilityLabel(done ? "Done" : "Not done yet")
+    }
+
     private var detail: String {
         if case .trouble(let t, _) = state { return t }
         if state == .doubt { return "Replaced \(Fmt.ago(key.replaced_at)). If someone was in after that, they may have the new one." }
@@ -258,7 +286,7 @@ private struct BreakInRow: View {
         switch state {
         case .live: Text(board.token(key)?.last_check?.status == "valid" ? "Still works" : "May still work").foregroundStyle(Theme.bad)
         case .locked: Text("Touch ID").foregroundStyle(Theme.soft).help("It asks every time, so it was the hardest to steal")
-        case .byHand: Text("By hand").foregroundStyle(Theme.warn).help("Only you can revoke it, where you made it")
+        case .byHand: Text("Not yet").foregroundStyle(Theme.warn).help("Only you can revoke it, where you made it")
         case .working: Text("Revoking…").foregroundStyle(Theme.soft)
         case .dead: Label("Dead", systemImage: "checkmark").foregroundStyle(Theme.good)
         case .replaced: Label("Replaced", systemImage: "checkmark").foregroundStyle(Theme.good).help("A new key was stored \(Fmt.ago(key.replaced_at))")
@@ -316,5 +344,33 @@ struct Segments: View {
             }
         }
         .fixedSize().clipShape(Theme.shape).overlay(Theme.shape.strokeBorder(Theme.edge).allowsHitTesting(false)).opacity(enabled ? 1 : 0.5)
+    }
+}
+
+/// The last step: sessions Ocluso doesn't hold. Ticks are for you to keep track; they aren't saved.
+private struct SignOutList: View {
+    let step: Int
+    @State private var done: Set<String> = []
+    private static let places: [(String, String?)] = [("GitHub", "https://github.com/settings/sessions"), ("Google", "https://myaccount.google.com/device-activity"), ("Your cloud consoles (AWS, Google Cloud, Azure)", nil)]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(step) · Sign out everywhere").font(.ui(size: 12, weight: .medium)).foregroundStyle(Theme.faint).accessibilityAddTraits(.isHeader)
+                .help("Passwords and browser sessions aren't in Ocluso")
+            VStack(spacing: 0) {
+                ForEach(Array(Self.places.enumerated()), id: \.offset) { i, p in
+                    if i > 0 { Hairline() }
+                    HStack(spacing: 12) {
+                        Toggle(p.0, isOn: Binding(get: { done.contains(p.0) }, set: { if $0 { done.insert(p.0) } else { done.remove(p.0) } }))
+                            .toggleStyle(.checkbox).font(.ui(size: 13)).foregroundStyle(done.contains(p.0) ? Theme.soft : Theme.ink)
+                        Spacer(minLength: 8)
+                        if let u = p.1 {
+                            Button { NSWorkspace.shared.open(URL(string: u)!) } label: { Label("Open", systemImage: "arrow.up.right").labelStyle(TrailingIcon()) }.buttonStyle(PillButton()).help(u)
+                        }
+                    }
+                    .padding(.horizontal, 12).frame(minHeight: S(40))
+                }
+            }
+            .card()
+        }
     }
 }

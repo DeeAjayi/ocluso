@@ -55,6 +55,22 @@ func gone(dir string) bool {
 
 // of returns the repository containing dir (the main one for a worktree), or
 // dir itself. dir may no longer exist.
+// elsewhere returns the folders whose project is not a folder above them, such
+// as a git worktree outside its repository, with that project. The app groups
+// activity by project from it.
+func (r *roots) elsewhere() map[string]string {
+	out := map[string]string{}
+	for dir, root := range r.cache {
+		if root == "" || dir == root || strings.HasPrefix(dir, root+"/") {
+			continue
+		}
+		if real := physical(dir); real != root && !strings.HasPrefix(real, root+"/") { // not just /tmp for /private/tmp
+			out[dir] = root
+		}
+	}
+	return out
+}
+
 func (r *roots) of(dir string) string {
 	if !filepath.IsAbs(dir) {
 		return ""
@@ -555,7 +571,7 @@ func (a *App) cmdWhere(in []string) error {
 	if p.has("json") {
 		enc := json.NewEncoder(a.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"since": u.since, "tokens": views})
+		return enc.Encode(map[string]any{"since": u.since, "tokens": views, "projects": u.roots.elsewhere()})
 	}
 	if len(views) == 0 {
 		a.printf("No tokens are stored yet. Add one: ocluso add NAME\n")

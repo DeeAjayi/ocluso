@@ -340,27 +340,33 @@ struct KeyTable: View {
 
     struct Columns {
         let goes: Bool, works: Bool, bar: Bool, kept: Bool, brief: Bool, uses: Bool
+        var provider = false, hosts = false
         var widths: [String: CGFloat] = [:] // set by dragging a column's edge
         /// A column's width: what the user dragged it to, or what it starts as.
         func w(_ key: String, _ start: CGFloat) -> CGFloat { widths[key] ?? start }
         /// Where each key is kept is only worth a column when there are several places.
-        init(_ width: CGFloat, places: Int, brief: Bool) { self.brief = brief; kept = !brief && places > 1 && width > S(960); goes = !brief && width > S(840); works = width > S(620); bar = width > S(560); uses = !brief && width > S(700) }
+        init(_ width: CGFloat, places: Int, brief: Bool, recording: Bool = false) {
+            self.brief = brief; kept = !brief && places > 1 && width > S(1000); goes = false; works = width > S(620); bar = width > S(560); uses = !brief && width > S(700)
+            provider = !brief && width > S(920); hosts = !brief && recording && width > S(1020) // the name comes first
+        }
     }
 
     @State private var widths = KeyTable.savedWidths()
 
     var body: some View {
-        var c = Columns(width, places: Set(store.tokens.map(\.storeLabel)).count, brief: brief)
+        var c = Columns(width, places: Set(store.tokens.map(\.storeLabel)).count, brief: brief, recording: store.tokens.contains { $0.record_hosts == true })
         if !brief { c.widths = widths }
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 head("Name", "name").frame(maxWidth: .infinity, alignment: .leading)
-                head(c.works ? "Works" : "", "works").frame(width: c.works ? c.w("works", S(124)) : S(16), alignment: .leading).overlay(alignment: .trailing) { if c.works { edge("works", S(124)) } }
+                if c.provider { head("Provider", "provider").frame(width: c.w("provider", S(100)), alignment: .leading).overlay(alignment: .trailing) { edge("provider", S(100)) } }
+                head(c.works ? "Works" : "", "works").frame(width: c.works ? c.w("works", S(96)) : S(16), alignment: .leading).overlay(alignment: .trailing) { if c.works { edge("works", S(96)) } }
                 if c.kept { Text("Kept in").frame(width: c.w("kept", S(130)), alignment: .leading).overlay(alignment: .trailing) { edge("kept", S(130)) } }
                 if c.goes { Text("Goes to").frame(width: c.w("goes", S(120)), alignment: .leading).overlay(alignment: .trailing) { edge("goes", S(120)) } }
+                if c.hosts { Text("Sent to").frame(width: c.w("hosts", S(140)), alignment: .leading).overlay(alignment: .trailing) { edge("hosts", S(140)) } }
                 if c.uses { head("Uses", "uses").frame(width: c.w("uses", S(64)), alignment: .trailing).overlay(alignment: .trailing) { edge("uses", S(64)) } }
                 head("Last used", "used").frame(width: c.w("used", S(92)), alignment: .leading).overlay(alignment: .trailing) { edge("used", S(92)) }
-                head("Runs out", "ends").frame(width: c.bar ? c.w("ends", S(170)) : S(90), alignment: .leading)
+                head("Runs out", "ends").frame(width: c.bar ? c.w("ends", S(150)) : S(90), alignment: .leading)
                 Color.clear.frame(width: S(68), height: 1)
             }
             .font(.ui(size: 11.5, weight: .medium)).foregroundStyle(Theme.faint).lineLimit(1).padding(.horizontal, 8).padding(.bottom, 6).accessibilityHidden(sort == nil)
@@ -426,19 +432,21 @@ private struct KeyRow: View {
                     if t.agents != nil { Image(systemName: "hand.raised").font(.ui(size: 10)).foregroundStyle(Theme.faint).help(KeyWords.agents(t)) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                if columns.provider { Text(ProviderStyle.info(t.provider).label).foregroundStyle(Theme.soft).truncationMode(.tail).frame(width: columns.w("provider", S(100)), alignment: .leading) }
                 HStack(spacing: 6) {
                     Group { if let s = state.symbol { Image(systemName: s).font(.ui(size: 10.5, weight: .semibold)).foregroundStyle(state.tint) } else { StateDot(tint: nil) } }.frame(width: S(12))
                     if columns.works { Text(state.word).foregroundStyle(state.symbol == nil ? Theme.soft : (t.isInvalid ? Theme.bad : Theme.ink)) }
                 }
-                .frame(width: columns.works ? columns.w("works", S(124)) : S(16), alignment: .leading).help(state.word)
+                .frame(width: columns.works ? columns.w("works", S(96)) : S(16), alignment: .leading).help(state.word)
                 if columns.kept { Text(t.hasValue ? t.storeLabel : "AWS sign-in").foregroundStyle(Theme.soft).truncationMode(.tail).frame(width: columns.w("kept", S(130)), alignment: .leading).help(t.from ?? t.storeLabel) }
                 if columns.goes { Text(t.key_file?.isSSH == true ? "ssh, git" : (t.commands ?? []).joined(separator: ", ")).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).frame(width: columns.w("goes", S(120)), alignment: .leading) }
+                if columns.hosts { sentTo(t).frame(width: columns.w("hosts", S(140)), alignment: .leading) }
                 if columns.uses {
                     let n = store.places?.tokens.first { $0.name == t.name }?.uses ?? 0
                     Text(n == 0 ? "–" : n.formatted(.number)).foregroundStyle(n == 0 ? Theme.faint : Theme.soft).frame(width: columns.w("uses", S(64)), alignment: .trailing)
                 }
                 last(use).frame(width: columns.w("used", S(92)), alignment: .leading)
-                ends(t).frame(width: columns.bar ? columns.w("ends", S(170)) : S(90), alignment: .leading)
+                ends(t).frame(width: columns.bar ? columns.w("ends", S(150)) : S(90), alignment: .leading)
                 Color.clear.frame(width: S(68), height: 1)
             }
             .font(.ui(size: 12.5)).monospacedDigit().lineLimit(1)
@@ -465,6 +473,18 @@ private struct KeyRow: View {
         .onHover { over = $0 }
     }
 
+    /// "api.github.com", or "2 hosts" with how many are new; "not noted" for a key that doesn't record them.
+    @ViewBuilder private func sentTo(_ t: Token) -> some View {
+        let hosts = store.places?.tokens.first { $0.name == t.name }?.sent_to ?? []
+        let fresh = AlertWatch.shared.items.filter { $0.kind == "host" && $0.tokens?.contains(t.name) == true }.count
+        HStack(spacing: 6) {
+            if hosts.isEmpty { Text(t.record_hosts == true ? "nothing yet" : "not noted").foregroundStyle(Theme.faint) }
+            else { Text(hosts.count == 1 ? Outside.name(hosts[0].host, max: 40) : "\(hosts.count) hosts").foregroundStyle(Theme.soft).truncationMode(.middle) }
+            if fresh > 0 { Badge(text: "\(fresh) new", tint: Theme.warn, help: "Went somewhere new; see Needs you") }
+        }
+        .help(hosts.map(\.host).joined(separator: ", "))
+    }
+
     @ViewBuilder private func last(_ use: (when: Date, who: String?)?) -> some View {
         if let u = use {
             let now = Date().timeIntervalSince(u.when) < 150
@@ -480,7 +500,7 @@ private struct KeyRow: View {
         let tint = t.needsAttention ? (t.rank == 0 ? Theme.bad : Theme.warn) : Theme.soft
         return HStack(spacing: 10) {
             if columns.brief, t.ends == nil { EmptyView() } else {
-            if columns.bar { LifeBar(spent: t.lifeSpent, tint: tint).frame(width: S(64)) }
+            if columns.bar { LifeBar(spent: t.lifeSpent, tint: tint).frame(width: S(48)) }
             Text(KeyWords.left(t)).fontWeight(t.needsAttention && t.ends != nil ? .semibold : .regular).foregroundStyle(t.ends == nil ? Theme.faint : tint)
             }
         }
@@ -522,6 +542,7 @@ struct KeysPage: View {
         }
         switch sort {
         case "name": return by({ $0.name.lowercased() }, true)
+        case "provider": return by({ ProviderStyle.info($0.provider).label.lowercased() }, true)
         case "works": return by(works, true)
         case "uses": return by(uses, false)
         case "used": return by({ store.lastUse(of: $0.name)?.when ?? .distantPast }, false)
@@ -533,13 +554,14 @@ struct KeysPage: View {
     static func sorted(_ store: TokenStore, _ nav: Nav) -> [Token] { (store.tokens.filter(\.needsAttention).sorted { ($0.rank, $0.name) < ($1.rank, $1.name) } + nav.working).filter { nav.keyFilter.keeps($0, store) } }
 
     var body: some View {
-        let keys = Self.sorted(store, nav)
-        let filtered = !nav.keyFilter.isEmpty
+        // The table has no filter bar, so it shows every key.
+        let keys = view == "table" ? store.tokens.filter(\.needsAttention).sorted { ($0.rank, $0.name) < ($1.rank, $1.name) } + nav.working : Self.sorted(store, nav)
+        let filtered = view != "table" && !nav.keyFilter.isEmpty
         GeometryReader { g in
             ScrollViewReader { proxy in
                 Scroll {
                     VStack(alignment: .leading, spacing: 18) {
-                        PageTop(title: filtered ? "\(keys.count) of \(Fmt.count(store.tokens.count, "key"))" : Fmt.count(keys.count, "key"), text: "Kept in \(store.storesInUse)") {
+                        PageTop(title: "Keys", text: (filtered ? "\(keys.count) of \(Fmt.count(store.tokens.count, "key"))" : Fmt.count(keys.count, "key")) + " in \(store.storesInUse)") {
                             if !store.tokens.isEmpty {
                                 ViewSwitch(choices: ["Cards", "Table"], picked: Binding(get: { view == "table" ? 1 : 0 }, set: { view = $0 == 1 ? "table" : "cards" }))
                                     .help("Show the keys as cards, or as a table you can sort")
@@ -547,7 +569,7 @@ struct KeysPage: View {
                             Button("New SSH Key") { store.sheet = .newSSH(old: nil, name: nil, resume: nil) }.buttonStyle(MainButton(strong: false)).disabled(store.loadState == .cliMissing)
                             Button { Task { await store.check() } } label: { Label("Check all", systemImage: "arrow.clockwise") }.buttonStyle(MainButton(strong: false)).disabled(store.busy || store.tokens.isEmpty || store.loadState == .cliMissing)
                         }
-                        if store.tokens.count > 1 { KeyFilterBar() }
+                        if store.tokens.count > 1, view != "table" { KeyFilterBar() } // the table sorts by its columns instead
                         if keys.isEmpty, filtered {
                             Text("No key matches these filters.").font(.ui(size: 13)).foregroundStyle(Theme.soft).padding(.vertical, 8)
                         } else {
@@ -869,7 +891,7 @@ struct AgentsBoard: View {
         let on = store.tools.filter { $0.id != "shell" && $0.status == "connected" }.count
         Scroll {
             VStack(alignment: .leading, spacing: 24) {
-                PageTop(title: "Agents", text: on == 0 ? "None is connected yet. Connected, they use your keys without being shown one." : "\(Fmt.count(on, "agent")) connected. They use your keys without being shown one.") {
+                PageTop(title: "Agents", text: on == 0 ? "None connected yet" : "\(Fmt.count(on, "agent")) connected") {
                     Button("Connect…") { store.sheet = .agents }.buttonStyle(MainButton(strong: on == 0)).disabled(store.loadState == .cliMissing)
                 }
                 if !store.problems.isEmpty {
@@ -879,6 +901,9 @@ struct AgentsBoard: View {
                     }
                     .card(tint: Theme.warn)
                 }
+                // Who used keys today, on one line of time each under one axis; the quiet ones in a line of their own.
+                let busy = days.filter { $0.last != nil }
+                let quiet = days.filter { $0.last == nil && $0.tool != nil }
                 if !days.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Heading(text: "Last 24 hours") {
@@ -888,10 +913,15 @@ struct AgentsBoard: View {
                             }
                         }
                         VStack(spacing: 0) {
-                            ForEach(Array(days.enumerated()), id: \.element.id) { i, d in
+                            if !busy.isEmpty { LaneAxis().padding(.leading, 14 + S(22) + 10).padding(.trailing, 14).padding(.top, 10) }
+                            ForEach(Array(busy.enumerated()), id: \.element.id) { i, d in
                                 if i > 0 { Hairline() }
-                                AgentRow(day: d).padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                                AgentRow(day: d, axis: false).padding(14).frame(maxWidth: .infinity, alignment: .leading)
                                     .background(d.tool.map { selected == .tool($0.id) } == true ? Theme.selection : .clear)
+                            }
+                            if !quiet.isEmpty {
+                                if !busy.isEmpty { Hairline() }
+                                QuietAgents(days: quiet)
                             }
                         }
                         .card()
@@ -913,7 +943,7 @@ struct AgentsBoard: View {
                             ForEach(Array(servers.sorted { rank($0) < rank($1) }.enumerated()), id: \.element.id) { i, s in
                                 if i > 0 { Hairline() }
                                 line(SymbolMark(symbol: "server.rack", tint: s.status == "exposed" ? Theme.warn : Theme.soft), s.title, [s.appName, IntegrationWords.server(s.status)].compactMap { $0 }.joined(separator: " · "), s.status == "exposed" ? Theme.warn : Theme.soft, selected == .server(s.id)) { nav.open(.server(s.id)) } action: {
-                                    if s.status == "exposed", s.move != nil { Button("Move the key") { store.sheet = .moveMCP(s) }.buttonStyle(PillButton()) }
+                                    if s.status == "exposed", s.move != nil { Button("Move into Ocluso") { store.sheet = .moveMCP(s) }.buttonStyle(PillButton()) }
                                     else if s.status == "protected" { Image(systemName: "checkmark").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Theme.good).accessibilityLabel("Its key is in Ocluso") }
                                 }
                             }
@@ -950,8 +980,40 @@ struct AgentsBoard: View {
     }
 }
 
+/// Agents that used no key today, in one line: those not connected, with one button to connect them.
+private struct QuietAgents: View {
+    let days: [AgentDay]
+    @EnvironmentObject var store: TokenStore
+    @ObservedObject private var nav = Nav.shared
+    var body: some View {
+        let off = days.filter { $0.tool?.status != "connected" }
+        let on = days.filter { $0.tool?.status == "connected" }
+        HStack(spacing: 10) {
+            HStack(spacing: -4) { ForEach(days.prefix(4), id: \.id) { ActorMark(actor: $0.actor, size: 18) } }
+            VStack(alignment: .leading, spacing: 1) {
+                if !off.isEmpty { names("Not connected", off) }
+                if !on.isEmpty { names("Connected, quiet today", on) }
+            }
+            Spacer(minLength: 8)
+            if !off.isEmpty { Button("Connect\u{2026}") { store.sheet = .agents }.buttonStyle(PillButton()).disabled(store.loadState == .cliMissing) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+    private func names(_ title: String, _ ds: [AgentDay]) -> some View {
+        HStack(spacing: 4) {
+            Text(title + ":").foregroundStyle(Theme.soft)
+            ForEach(Array(ds.enumerated()), id: \.element.id) { i, d in
+                Button(d.label + (i < ds.count - 1 ? "," : "")) { if let t = d.tool { nav.open(.tool(t.id)) } }.buttonStyle(.plain).foregroundStyle(Theme.ink)
+                    .help("Details for \(d.label)")
+            }
+        }
+        .font(.ui(size: 12.5)).lineLimit(1)
+    }
+}
+
 struct AgentRow: View {
     let day: AgentDay
+    var axis = true // false where the rows share one axis
     var links = true // false on the agent's own page
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
@@ -980,7 +1042,7 @@ struct AgentRow: View {
                         .help("The sessions that used a key today")
                 }
                 if day.last != nil {
-                    VStack(spacing: 3) { Lane(day: day).frame(height: 24); LaneAxis() }
+                    VStack(spacing: 3) { Lane(day: day).frame(height: 24); if axis { LaneAxis() } }
                         .accessibilityElement().accessibilityLabel("\(Fmt.count(day.uses.count, "command")) with a key and \(day.blocked.count) stopped in the last 24 hours")
                 }
                 if !keys.isEmpty {

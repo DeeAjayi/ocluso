@@ -70,7 +70,9 @@ final class Nav: ObservableObject {
     // Activity page
     @Published var who = "all" // all | human | an agent's name
     @Published var kind = "all" // all | access | denied | other
-    @Published var project = "" // a folder as ActivityTask.folder spells it; "" is every folder
+    @Published var project = "" // a folder as ActivityTask.folder spells it; "" is every folder; Nav.scratch all temporary ones
+    /// Every temporary folder (/tmp, an agent's scratch space), as one project.
+    static let scratch = "scratch:"
     @Published var session = "" // an agent's own session id
     @Published var keyName = ""
     @Published var range = "24h"
@@ -207,7 +209,7 @@ final class Nav: ObservableObject {
     /// "agents" stands for every actor but you.
     private func inWho(_ t: ActivityTask, _ w: String) -> Bool { w == "all" || (w == "agents" ? t.isAgent : t.actor == w) }
     private func keeps(_ t: ActivityTask, who w: String, kind k: String, project p: String, session s: String, key y: String) -> Bool {
-        inWho(t, w) && inKind(t, k) && (p.isEmpty || t.folder == p) && (s.isEmpty || t.session == s) && (y.isEmpty || t.tokens.contains(y))
+        inWho(t, w) && inKind(t, k) && (p.isEmpty || t.folder == p || p == Self.scratch && t.folder.map(Folder.isScratch) == true) && (s.isEmpty || t.session == s) && (y.isEmpty || t.tokens.contains(y))
     }
     func count(who w: String? = nil, kind k: String? = nil, project p: String? = nil, session s: String? = nil, key y: String? = nil) -> Int {
         (loadedTasks ?? []).filter { keeps($0, who: w ?? who, kind: k ?? kind, project: p ?? project, session: s ?? session, key: y ?? keyName) }.count
@@ -362,7 +364,7 @@ final class Nav: ObservableObject {
 
     func serverAction(_ s: IntegrationsResponse.Server) -> MenuEntry? {
         switch s.status {
-        case "exposed" where s.move != nil: return MenuEntry(title: "Move the key") { [store] in store.sheet = .moveMCP(s) }
+        case "exposed" where s.move != nil: return MenuEntry(title: "Move into Ocluso") { [store] in store.sheet = .moveMCP(s) }
         case "protected": return s.tokens?.first.flatMap { n in store.tokens.contains { $0.name == n } ? MenuEntry(title: "Show the key") { [weak self] in self?.open(.key(n)) } : nil }
         default: return s.file.map { f in MenuEntry(title: "Show the file") { Self.reveal(f) } }
         }

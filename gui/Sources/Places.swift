@@ -73,14 +73,22 @@ struct NeedsPage: View {
                         if !store.tokens.isEmpty { HomeTiles(width: min(g.size.width, S(900)) - 56).padding(.bottom, 4) }
                         if let done = store.justAnswered { AskDone(done: done).transition(.opacity) }
                         ForEach(asks) { AskCard(need: $0).id($0.item).transition(.opacity) }
-                        if !rest.isEmpty {
-                            VStack(spacing: 0) {
-                                ForEach(Array(rest.enumerated()), id: \.element.id) { i, n in
-                                    if i > 0 { Hairline() }
-                                    NeedRow(need: n, first: i == 0 && asks.isEmpty, wide: width > S(620), selected: selected == n.item).id(n.item)
+                        // What to check first; suggestions, which can be dismissed, below.
+                        let check = rest.filter { if case .tip(let t) = $0 { return !t.hideable }; return true }
+                        let ideas = rest.filter { if case .tip(let t) = $0 { return t.hideable }; return false }
+                        ForEach([("Check these", check), ("Suggestions", ideas)], id: \.0) { title, group in
+                            if !group.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if !check.isEmpty, !ideas.isEmpty { Text(title).font(.ui(size: 11.5, weight: .medium)).foregroundStyle(Theme.faint).accessibilityAddTraits(.isHeader) }
+                                    VStack(spacing: 0) {
+                                        ForEach(Array(group.enumerated()), id: \.element.id) { i, n in
+                                            if i > 0 { Hairline() }
+                                            NeedRow(need: n, first: i == 0 && asks.isEmpty && title == (check.isEmpty ? "Suggestions" : "Check these"), wide: width > S(620), selected: selected == n.item).id(n.item)
+                                        }
+                                    }
+                                    .card()
                                 }
                             }
-                            .card()
                         }
                         if needs.isEmpty, !store.tokens.isEmpty { Today(wide: width > S(560)).padding(.top, 6) }
                     }
@@ -161,7 +169,7 @@ struct AccessPage: View {
         let open = keys.filter { $0.agents == nil }.count
         Scroll {
             VStack(alignment: .leading, spacing: 18) {
-                PageTop(title: "Access", text: keys.isEmpty ? "" : "\(open) of \(Fmt.count(keys.count, "key")) every agent can use. An agent uses a key in a command and never sees it.") {
+                PageTop(title: "Access", text: keys.isEmpty ? "" : "\(open) of \(Fmt.count(keys.count, "key")) every agent can use") {
                     Button("Connect agents") { store.sheet = .agents }.buttonStyle(MainButton(strong: false)).disabled(store.loadState == .cliMissing)
                 }
                 if keys.isEmpty {
@@ -175,7 +183,6 @@ struct AccessPage: View {
                         }
                         .padding(.horizontal, 2)
                     }
-                    legend
                 }
             }
             .page()
@@ -218,14 +225,14 @@ struct AccessPage: View {
                 .frame(width: S(Self.nameWidth), alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain).help("Open \(t.name)")
-            cell(t.asksTouchID ? "Touch ID" : "Yes", t.asksTouchID ? Theme.warn : Theme.good,
+            cell(t.asksTouchID ? "Touch ID" : "✓", t.asksTouchID ? Theme.accent : Theme.soft,
                  help: t.asksTouchID ? "Each use asks for Touch ID. Click to stop asking" : "You can use it. Click to ask for Touch ID each time") {
                 working = t.name
                 Task { await store.setTouchID(t, !t.asksTouchID); working = nil }
             }
             ForEach(agents, id: \.self) { a in
                 let on = t.agents?.contains(a) ?? true
-                cell(on ? (t.asksTouchID ? "Touch ID" : "Yes") : "No", on ? (t.asksTouchID ? Theme.warn : Theme.good) : Theme.faint,
+                cell(on ? (t.asksTouchID ? "Touch ID" : "✓") : "No", on ? (t.asksTouchID ? Theme.accent : Theme.soft) : Theme.warn,
                      help: on ? "\(Agents.label(a)) can use \(t.name). Click to keep it out" : "\(Agents.label(a)) can't use \(t.name). Click to let it in") {
                     working = t.name
                     Task { await store.toggleAgent(a, on: t); working = nil }
@@ -238,16 +245,12 @@ struct AccessPage: View {
 
     private func cell(_ word: String, _ tint: Color, help: String, act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Text(word).font(.ui(size: 12.5, weight: word == "No" ? .regular : .medium)).foregroundStyle(tint)
+            Text(word).font(.ui(size: 12.5, weight: word == "✓" ? .regular : .medium)).foregroundStyle(tint)
                 .frame(width: S(Self.cellWidth), height: S(34)).contentShape(Rectangle())
         }
         .buttonStyle(CellButton()).help(help).accessibilityLabel(help)
     }
 
-    private var legend: some View {
-        Text("Yes: it gets the key in a command. Touch ID: it waits for your finger each time. No: it's turned away and you see it in Activity.")
-            .font(.ui(size: 12)).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true)
-    }
 }
 
 /// A cell that lights up under the pointer.
@@ -276,7 +279,8 @@ struct ProjectsPage: View {
         let gone = all.filter { $0.state == "missing" }
         Scroll {
             VStack(alignment: .leading, spacing: 18) {
-                PageTop(title: "Projects", text: wait.isEmpty ? "Folders that ask for keys in .ocluso.toml or .env. Commands there get only what you approved." : "\(Fmt.count(wait.count, "folder")) \(wait.count == 1 ? "waits" : "wait") for you. Nothing is handed out until you approve.")
+                PageTop(title: "Projects", text: wait.isEmpty ? Fmt.count(ok.count, "folder") + " approved" : "\(Fmt.count(wait.count, "folder")) \(wait.count == 1 ? "waits" : "wait") for you")
+                    .help("Folders that ask for keys in .ocluso.toml or .env. Commands there get only what you approved")
                 if store.trusted == nil, all.isEmpty, store.reportsLoaded {
                     Blank(title: "Your ocluso command can't list projects", text: "Update it with: brew upgrade ocluso", failed: true).frame(minHeight: 260)
                 } else if all.isEmpty {
@@ -338,29 +342,54 @@ private struct ProjectRow: View {
             if p.state != "missing" { Button("Show in Finder") { Nav.reveal(p.path) } }
             Button("Copy Path") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(Folder.full(p.path), forType: .string) }
         }
+        .help(p.state == "trusted" ? (p.since.map { "Approved \(Fmt.long($0))" } ?? "Approved") + (p.tokens.isEmpty ? "" : "; wants " + p.tokens.joined(separator: ", ")) : "")
         .accessibilityElement(children: .combine)
+    }
+
+    /// Which keys were used in the folder, how often, the most first; and when last.
+    private var used: (text: String, last: Date?) {
+        let folder = Folder.short(project.kind == "env" ? (project.path as NSString).deletingLastPathComponent : project.path)
+        var uses: [(String, Int)] = []
+        var last: Date?
+        for e in store.places?.tokens ?? [] {
+            for p in e.places ?? [] where Folder.short(p.folder) == folder && (p.uses ?? 0) > 0 {
+                uses.append((e.name, p.uses ?? 0))
+                if let l = p.last, last.map({ l > $0 }) ?? true { last = l }
+            }
+        }
+        uses.sort { $0.1 > $1.1 }
+        let text = uses.prefix(3).map { "\($0.0) \($0.1)×" }.joined(separator: ", ") + (uses.count > 3 ? " and \(uses.count - 3) more" : "")
+        return (text, last)
     }
 
     private var detail: String {
         let p = project
         var parts: [String] = []
         if p.state == "changed" { parts.append("Changed since you approved it") }
+        let u = used
+        if p.state == "trusted", !u.text.isEmpty {
+            parts.append("used " + u.text)
+            if let l = u.last { parts.append(Fmt.ago(l)) }
+            return parts.joined(separator: " · ")
+        }
         if !p.tokens.isEmpty { parts.append("wants " + p.tokens.prefix(3).joined(separator: ", ") + (p.tokens.count > 3 ? " and \(p.tokens.count - 3) more" : "")) }
         else if p.waits { parts.append("asks for keys") }
         if !p.commands.isEmpty { parts.append("for " + p.commands.prefix(3).joined(separator: ", ")) }
-        if p.state == "trusted", let d = p.since { parts.append("approved \(Fmt.ago(d))") }
         if p.kind == "env" { parts.append(".env file") }
         return KeyWords.sentence(parts.joined(separator: " · "))
     }
 
     @ViewBuilder private var state: some View {
+        // Approved is what the group says; only what differs gets a word.
         let (word, tint): (String, Color) = switch project.state {
-        case "trusted": ("Approved", Theme.good)
+        case "trusted": ("", Theme.good)
         case "changed": ("Changed", Theme.warn)
         case "missing": ("Gone", Theme.faint)
         default: ("Not approved", Theme.warn)
         }
-        Text(word).font(.ui(size: 11.5, weight: .medium)).foregroundStyle(tint).padding(.horizontal, 7).frame(minHeight: S(20))
-            .overlay(Theme.shape.strokeBorder(tint.opacity(0.5)))
+        if !word.isEmpty {
+            Text(word).font(.ui(size: 11.5, weight: .medium)).foregroundStyle(tint).padding(.horizontal, 7).frame(minHeight: S(20))
+                .overlay(Theme.shape.strokeBorder(tint.opacity(0.5)))
+        }
     }
 }

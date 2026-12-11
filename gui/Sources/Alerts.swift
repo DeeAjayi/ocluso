@@ -117,7 +117,7 @@ struct AlertsResponse: Codable {
             a.kind == "host"
                 ? Tip(id: "alert-\(a.id)", symbol: "arrow.up.forward", title: "\(a.keys) went to \(Outside.name(a.host ?? "", max: 50))", short: "somewhere new",
                       text: "\(a.text) Was that you?", button: "Review", command: "ocluso alerts", hideable: false) { AlertWatch.shared.review(a.id) }
-                : Tip(id: "alert-\(a.id)", symbol: a.serious ? "eye" : "sparkles", title: "New: \(a.name) used \(a.keys)", short: "for the first time",
+                : Tip(id: "alert-\(a.id)", symbol: a.serious ? "eye" : "sparkles", title: "\(a.name) used \(a.keys) for the first time", short: "",
                       text: "For the first time, \(Fmt.ago(a.at)). \(a.serious ? a.text : "Was that you?")", button: "Review", command: "ocluso alerts", hideable: false) { AlertWatch.shared.review(a.id) }
         }
     }
