@@ -21,6 +21,7 @@ struct KeyPage: View {
                     if t.isElsewhere, t.needsAttention {
                         Text("Change this key in \(t.storeLabel). Then press “I've changed it”, and Ocluso checks the new one.").font(.ui(size: 13)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
                     }
+                    KeyTiles(token: t, width: min(g.size.width, S(1120)) - 56, blockedToday: today(t).flatMap { KeyLine.lines($0) }.filter(\.blocked).count)
                     let columns = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 28)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
                     // Wide, what replacing it touches goes under the uses, beside the tall panel, so no gap opens between them.
                     columns {
@@ -69,7 +70,7 @@ struct KeyPage: View {
             Spacer(minLength: 8)
             Button(main.title) { main.run() }.buttonStyle(MainButton(strong: t.needsAttention || main.title != "Replace")).disabled(!main.enabled || store.loadState == .cliMissing)
             Menu { MenuItems(entries: nav.actions(t)) } label: { Image(systemName: "ellipsis").font(.ui(size: 14, weight: .bold)).foregroundStyle(Theme.ink) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26, height: 30).help("More actions (⌘.)").accessibilityLabel("More actions")
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26, height: 30).help("More actions (⇧⌘A)").accessibilityLabel("More actions")
         }
     }
 
@@ -129,7 +130,7 @@ struct KeyPage: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                Heading(text: "Where it was used", detail: total(t, places)).padding(.bottom, 4)
+                Heading(text: "Where it was used").padding(.bottom, 4)
                 if !places.isEmpty {
                     ForEach(Array((allFolders ? places : Array(places.prefix(shown))).enumerated()), id: \.element.id) { i, p in
                         if i > 0 { Hairline() }
@@ -145,15 +146,6 @@ struct KeyPage: View {
             SentTo(token: t)
             changes(t, tasks, today: !now.isEmpty)
         }
-    }
-
-    /// "5,259 uses · 143 folders", as far as the log goes back.
-    private func total(_ t: Token, _ places: [WhereResponse.Place]) -> String {
-        let e = store.places?.tokens.first { $0.name == t.name }
-        let uses = e?.uses ?? places.reduce(0) { $0 + ($1.uses ?? 0) }
-        let folders = e?.folders ?? places.filter { !$0.isUnknown }.count
-        guard uses > 0 else { return "" }
-        return (uses == 1 ? "1 use" : "\(uses.formatted(.number)) uses") + (folders > 0 ? " · " + Fmt.count(folders, "folder") : "")
     }
 
     private func line(_ l: KeyLine, open: Bool) -> some View {

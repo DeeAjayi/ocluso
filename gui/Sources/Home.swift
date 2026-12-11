@@ -318,27 +318,29 @@ struct KeyTable: View {
     let width: CGFloat
     var all = true // every row can be chosen with the arrow keys
     var brief = false // on Home: only whether it works, when it was used and when it ends
+    var sort: Binding<String>? = nil // the Keys page: click a column to sort by it
     @EnvironmentObject var store: TokenStore
 
     struct Columns {
-        let goes: Bool, works: Bool, bar: Bool, kept: Bool, brief: Bool
+        let goes: Bool, works: Bool, bar: Bool, kept: Bool, brief: Bool, uses: Bool
         /// Where each key is kept is only worth a column when there are several places.
-        init(_ width: CGFloat, places: Int, brief: Bool) { self.brief = brief; kept = !brief && places > 1 && width > S(880); goes = !brief && width > S(760); works = width > S(620); bar = width > S(560) }
+        init(_ width: CGFloat, places: Int, brief: Bool) { self.brief = brief; kept = !brief && places > 1 && width > S(960); goes = !brief && width > S(840); works = width > S(620); bar = width > S(560); uses = !brief && width > S(700) }
     }
 
     var body: some View {
         let c = Columns(width, places: Set(store.tokens.map(\.storeLabel)).count, brief: brief)
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text("Name").frame(maxWidth: .infinity, alignment: .leading)
-                Text(c.works ? "Works" : "").frame(width: c.works ? S(124) : S(16), alignment: .leading)
+                head("Name", "name").frame(maxWidth: .infinity, alignment: .leading)
+                head(c.works ? "Works" : "", "works").frame(width: c.works ? S(124) : S(16), alignment: .leading)
                 if c.kept { Text("Kept in").frame(width: S(130), alignment: .leading) }
                 if c.goes { Text("Goes to").frame(width: S(120), alignment: .leading) }
-                Text("Last used").frame(width: S(92), alignment: .leading)
-                Text("Runs out").frame(width: c.bar ? S(170) : S(90), alignment: .leading)
+                if c.uses { head("Uses", "uses").frame(width: S(64), alignment: .trailing) }
+                head("Last used", "used").frame(width: S(92), alignment: .leading)
+                head("Runs out", "ends").frame(width: c.bar ? S(170) : S(90), alignment: .leading)
                 Color.clear.frame(width: S(68), height: 1)
             }
-            .font(.ui(size: 11.5, weight: .medium)).foregroundStyle(Theme.faint).lineLimit(1).padding(.horizontal, 8).padding(.bottom, 6).accessibilityHidden(true)
+            .font(.ui(size: 11.5, weight: .medium)).foregroundStyle(Theme.faint).lineLimit(1).padding(.horizontal, 8).padding(.bottom, 6).accessibilityHidden(sort == nil)
             ForEach(keys, id: \.name) { t in
                 Hairline()
                 let counts = all || !t.needsAttention
@@ -347,6 +349,21 @@ struct KeyTable: View {
             Hairline()
         }
         .padding(.horizontal, -8)
+    }
+
+    /// A column's title; on the Keys page a button that sorts by it, and again to undo.
+    @ViewBuilder private func head(_ title: String, _ key: String) -> some View {
+        if let s = sort, !title.isEmpty {
+            Button { s.wrappedValue = s.wrappedValue == key ? "" : key } label: {
+                HStack(spacing: 3) {
+                    Text(title).foregroundStyle(s.wrappedValue == key ? Theme.ink : Theme.faint)
+                    if s.wrappedValue == key { Image(systemName: "chevron.down").font(.ui(size: 8.5, weight: .bold)).foregroundStyle(Theme.ink) }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(s.wrappedValue == key ? "Back to the usual order" : "Sort by \(title.lowercased())")
+            .accessibilityAddTraits(s.wrappedValue == key ? .isSelected : [])
+        } else { Text(title) }
     }
 }
 
@@ -377,6 +394,10 @@ private struct KeyRow: View {
                 .frame(width: columns.works ? S(124) : S(16), alignment: .leading).help(state.word)
                 if columns.kept { Text(t.hasValue ? t.storeLabel : "AWS sign-in").foregroundStyle(Theme.soft).truncationMode(.tail).frame(width: S(130), alignment: .leading).help(t.from ?? t.storeLabel) }
                 if columns.goes { Text(t.key_file?.isSSH == true ? "ssh, git" : (t.commands ?? []).joined(separator: ", ")).font(.ui(size: 12, design: .monospaced)).foregroundStyle(Theme.soft).frame(width: S(120), alignment: .leading) }
+                if columns.uses {
+                    let n = store.places?.tokens.first { $0.name == t.name }?.uses ?? 0
+                    Text(n == 0 ? "–" : n.formatted(.number)).foregroundStyle(n == 0 ? Theme.faint : Theme.soft).frame(width: S(64), alignment: .trailing)
+                }
                 last(use).frame(width: S(92), alignment: .leading)
                 ends(t).frame(width: columns.bar ? S(170) : S(90), alignment: .leading)
                 Color.clear.frame(width: S(68), height: 1)
@@ -396,6 +417,10 @@ private struct KeyRow: View {
             if t.needsAttention {
                 let a = nav.mainAction(t)
                 Button(a.title.count > 9 ? "Open" : a.title) { if a.title.count > 9 { nav.open(.key(t.name)) } else { a.run() } }.buttonStyle(PillButton()).disabled(!a.enabled || store.loadState == .cliMissing).padding(.trailing, 8)
+            } else if !columns.brief {
+                Menu { MenuItems(entries: nav.actions(t)) } label: { Image(systemName: "ellipsis").font(.ui(size: 12, weight: .semibold)).foregroundStyle(over ? Theme.ink : Theme.soft).frame(width: S(28), height: S(24)) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.trailing, 14)
+                    .help("Replace, check, and more").accessibilityLabel("More for \(t.name)")
             }
         }
         .onHover { over = $0 }
@@ -445,6 +470,26 @@ extension KeyWords {
 struct KeysPage: View {
     @EnvironmentObject var store: TokenStore
     @ObservedObject private var nav = Nav.shared
+    @AppStorage("keysView") private var view = "cards" // cards | table
+    @AppStorage("keysSort") private var sort = "" // with the table: name | works | uses | used | ends; "" keeps the usual order
+
+    /// The table, in the order its column says; the usual order breaks ties.
+    private func ordered(_ keys: [Token]) -> [Token] {
+        let at = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($1.name, $0) })
+        let uses = { (t: Token) in store.places?.tokens.first { $0.name == t.name }?.uses ?? 0 }
+        let works = { (t: Token) in t.isInvalid ? 0 : (t.last_check?.status == "valid" ? 2 : 1) }
+        func by<T: Comparable>(_ f: (Token) -> T, _ asc: Bool) -> [Token] {
+            keys.sorted { a, b in let x = f(a), y = f(b); return x == y ? at[a.name]! < at[b.name]! : (asc ? x < y : x > y) }
+        }
+        switch sort {
+        case "name": return by({ $0.name.lowercased() }, true)
+        case "works": return by(works, true)
+        case "uses": return by(uses, false)
+        case "used": return by({ store.lastUse(of: $0.name)?.when ?? .distantPast }, false)
+        case "ends": return by({ $0.ends ?? .distantFuture }, true)
+        default: return keys
+        }
+    }
 
     static func sorted(_ store: TokenStore, _ nav: Nav) -> [Token] { (store.tokens.filter(\.needsAttention).sorted { ($0.rank, $0.name) < ($1.rank, $1.name) } + nav.working).filter { nav.keyFilter.keeps($0, store) } }
 
@@ -456,6 +501,10 @@ struct KeysPage: View {
                 Scroll {
                     VStack(alignment: .leading, spacing: 18) {
                         PageTop(title: filtered ? "\(keys.count) of \(Fmt.count(store.tokens.count, "key"))" : Fmt.count(keys.count, "key"), text: "Kept in \(store.storesInUse)") {
+                            if !store.tokens.isEmpty {
+                                ViewSwitch(choices: ["Cards", "Table"], picked: Binding(get: { view == "table" ? 1 : 0 }, set: { view = $0 == 1 ? "table" : "cards" }))
+                                    .help("Show the keys as cards, or as a table you can sort")
+                            }
                             Button("New SSH Key") { store.sheet = .newSSH(old: nil, name: nil, resume: nil) }.buttonStyle(MainButton(strong: false)).disabled(store.loadState == .cliMissing)
                             Button { Task { await store.check() } } label: { Label("Check all", systemImage: "arrow.clockwise") }.buttonStyle(MainButton(strong: false)).disabled(store.busy || store.tokens.isEmpty || store.loadState == .cliMissing)
                         }
@@ -463,7 +512,12 @@ struct KeysPage: View {
                         if keys.isEmpty, filtered {
                             Text("No key matches these filters.").font(.ui(size: 13)).foregroundStyle(Theme.soft).padding(.vertical, 8)
                         } else {
-                            KeyCards(keys: keys, selected: nav.selected, width: min(g.size.width, S(1120)) - 56)
+                            let width = min(g.size.width, S(1120)) - 56
+                            if view == "table" {
+                                KeyTable(keys: ordered(keys), selected: nav.selected, width: width, all: true, sort: $sort)
+                            } else {
+                                KeyCards(keys: keys, selected: nav.selected, width: width)
+                            }
                         }
                     }
                     .page()

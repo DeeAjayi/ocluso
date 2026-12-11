@@ -1160,7 +1160,7 @@ and its middle line turns mint while an agent uses a key.
 **⌃⌥O** opens it from anywhere (Settings turns that off; it needs no Accessibility permission).
 
 - Type to search keys, folders and activity. Arrows move, Return does the main thing, ⌘K checks,
-  ⇧⌘C copies, ⌘. shows everything else.
+  ⇧⌘C copies, ⌘I edits, ⇧⌘A shows everything else. ⌃⌘S hides the sidebar; Help (⌘?) opens these docs.
 - First run: each key, where it is and who will get it. Untick what should stay, press one button, then see it
   work: what a command prints now, and your own agent's first use of a key.
 - **Clean up** sorts your SSH keys into those you may be using (your settings name them, or ssh tries them by itself)

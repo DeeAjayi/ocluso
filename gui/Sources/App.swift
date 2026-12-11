@@ -102,6 +102,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Quitting must not leave a token behind on the clipboard.
     func applicationWillTerminate(_ notification: Notification) { TokenStore.shared.clearClipboard(); AskListener.shared.stop() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    /// The Dock icon's menu: agents waiting for you, adding a key, and checking them all. All are in the window too.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let store = TokenStore.shared
+        let m = NSMenu()
+        if !store.asks.isEmpty {
+            m.addItem(DockItem(store.asks.count == 1 ? "\(store.asks[0].who) Is Waiting for You" : "\(store.asks.count) Agents Are Waiting for You") { store.show(); Nav.shared.go(.keys) })
+            m.addItem(.separator())
+        }
+        let ready = store.loadState != .cliMissing && !store.presenting
+        let add = DockItem("Add a Key…") { store.show(sheet: .add) }
+        add.isEnabled = ready
+        let check = DockItem("Check All Keys") { if !store.busy { Task { await store.check() } } }
+        check.isEnabled = ready && !store.tokens.isEmpty
+        m.autoenablesItems = false
+        m.addItem(add)
+        m.addItem(check)
+        if store.attentionCount > 0 {
+            m.addItem(DockItem(store.attentionCount == 1 ? "1 Thing Needs You" : "\(store.attentionCount) Things Need You") { store.show(); Nav.shared.go(.keys) })
+        }
+        return m
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows { TokenStore.shared.show() }
         return true
@@ -133,4 +155,16 @@ struct OclusoApp: App {
             SettingsView().environmentObject(store).frame(width: 460)
         }
     }
+}
+
+/// A menu item that runs a closure.
+final class DockItem: NSMenuItem {
+    private let run: () -> Void
+    init(_ title: String, _ run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError("not used") }
+    @objc private func fire() { run() }
 }

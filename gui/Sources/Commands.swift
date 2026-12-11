@@ -4,6 +4,7 @@ struct AppCommands: Commands {
     @ObservedObject var store: TokenStore
 
     @ObservedObject private var nav = Nav.shared
+    @AppStorage("keysView") private var keysView = "cards" // as the Keys page shows them
 
     var body: some Commands {
         let noCLI = store.loadState == .cliMissing
@@ -35,11 +36,20 @@ struct AppCommands: Commands {
             Button("Clean Up") { store.show(); nav.go(.clean) }.keyboardShortcut("7").disabled(inSheet)
             Button("Break-In") { store.show(); nav.go(.breakIn) }.keyboardShortcut("8").disabled(inSheet)
             Divider()
+            Button(nav.sidebarHidden ? "Show Sidebar" : "Hide Sidebar") { nav.sidebarHidden.toggle() }.keyboardShortcut("s", modifiers: [.command, .control]).disabled(inSheet)
+            Button(keysView == "table" ? "Show Keys as Cards" : "Show Keys as Table") { keysView = keysView == "table" ? "cards" : "table"; store.show(); nav.go(.vault) }.disabled(inSheet)
+            Divider()
             Button("Larger Text") { store.textSize = min(store.textSize + 1, Theme.textSizes.count - 1) }.keyboardShortcut("+").disabled(inSheet || store.textSize == Theme.textSizes.count - 1)
             Button("Smaller Text") { store.textSize = max(store.textSize - 1, 0) }.keyboardShortcut("-").disabled(inSheet || store.textSize == 0)
             Divider()
             Button("Refresh") { Task { await store.retry() } }.keyboardShortcut("r")
             Divider()
+        }
+        CommandGroup(replacing: .help) {
+            Button("Ocluso Help") { NSWorkspace.shared.open(URL(string: "https://ocluso.example.com/docs.html")!) }.keyboardShortcut("?")
+            Button("What's New in Ocluso") { NSWorkspace.shared.open(URL(string: "https://github.com/DeeAjayi/ocluso/releases")!) }
+            Divider()
+            Button("Report a Problem…") { NSWorkspace.shared.open(URL(string: "https://github.com/DeeAjayi/ocluso/issues/new")!) }
         }
         // SwiftUI may not have updated this menu when a shortcut is pressed, so
         // the items look up the selected key themselves instead of being disabled.
@@ -47,10 +57,10 @@ struct AppCommands: Commands {
             Button("Replace…") { key { if $0.canReplace { store.show(.key($0.name), sheet: .rotate($0)) } } }.keyboardShortcut("r", modifiers: [.command, .shift])
             Button("Check") { key { t in if !store.busy { Task { await store.check(t.name) } } } }.keyboardShortcut("k")
             Button("Copy for \(Clipboard.seconds) Seconds") { key { t in if store.canCopy(t) { Task { await store.copy(t) } } } }.keyboardShortcut("c", modifiers: [.command, .shift])
-            Button("Edit…") { key { store.show(.key($0.name), sheet: .edit($0)) } }.keyboardShortcut("e")
+            Button("Edit…") { key { store.show(.key($0.name), sheet: .edit($0)) } }.keyboardShortcut("i") // as Get Info; ⌘E is the system's "Use Selection for Find"
             Button("Delete…") { key { store.show(.key($0.name)); store.deleting = $0 } }
             Divider()
-            Button("More Actions") { nav.popUpActions() }.keyboardShortcut(".")
+            Button("More Actions") { nav.popUpActions() }.keyboardShortcut("a", modifiers: [.command, .shift]) // ⌘. is the system's Cancel
             Button("Check All Keys") { if !store.busy, !store.tokens.isEmpty { Task { await store.check() } } }.keyboardShortcut("k", modifiers: [.command, .shift])
         }
     }

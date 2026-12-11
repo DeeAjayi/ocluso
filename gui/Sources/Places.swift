@@ -70,6 +70,7 @@ struct NeedsPage: View {
                             else { Button { Task { await store.check() } } label: { Label("Check all", systemImage: "arrow.clockwise") }.buttonStyle(MainButton(strong: false))
                                 .disabled(store.busy || store.loadState == .cliMissing).help("Ask every provider whether your keys still work (⇧⌘K)") }
                         }
+                        if !store.tokens.isEmpty { HomeTiles(width: min(g.size.width, S(900)) - 56).padding(.bottom, 4) }
                         if let done = store.justAnswered { AskDone(done: done).transition(.opacity) }
                         ForEach(asks) { AskCard(need: $0).id($0.item).transition(.opacity) }
                         if !rest.isEmpty {

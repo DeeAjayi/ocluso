@@ -65,7 +65,7 @@ struct MainLayout: View {
                 if firstRun {
                     Welcome()
                 } else {
-                    Sidebar()
+                    if !nav.sidebarHidden { Sidebar() }
                     VStack(spacing: 0) {
                         CommandBar()
                         content.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,9 +76,20 @@ struct MainLayout: View {
             .overlay(alignment: .bottom) { VStack(spacing: 8) { Banners(); Toast() }.padding(.bottom, 14) }
         }
         .background(Theme.bg.ignoresSafeArea())
+        .background(WindowTitle(title: windowTitle))
         .tint(Theme.accent)
         .id(store.textSize)
         .dropDestination(for: URL.self) { urls, _ in drop(urls) }
+    }
+
+    /// What the Window menu and Mission Control call the window: the page or what is open in it.
+    private var windowTitle: String {
+        switch nav.opened {
+        case .key(let n): return n
+        case .folder(let f): return Folder.name(f)
+        case .trace: return "Trace"
+        default: return firstRun ? "Welcome" : nav.page.rawValue
+        }
     }
 
     /// A dropped .env file is converted; other files with keys are imported.
@@ -290,7 +301,8 @@ struct CommandBar: View {
                 Button { store.sheet = .add } label: { Label("Add key", systemImage: "plus") }.buttonStyle(MainButton())
                     .disabled(store.loadState == .cliMissing).help("Add a key (⌘N)").accessibilityLabel("Add a key")
             }
-            .padding(.horizontal, 28).frame(maxWidth: S(1120)).frame(maxWidth: .infinity, minHeight: max(52, S(48)))
+            .padding(.horizontal, 28).padding(.leading, nav.sidebarHidden && !nav.fullScreen ? 70 : 0) // clear of the window buttons
+            .frame(maxWidth: S(1120)).frame(maxWidth: .infinity, minHeight: max(52, S(48)))
             Hairline()
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -776,4 +788,13 @@ struct LoadStateView: View {
         }
     }
     private var retry: some View { Button("Try again") { Task { await store.retry() } }.buttonStyle(MainButton()).disabled(store.busy) }
+}
+
+/// Sets the window's title, which is hidden in the title bar but shown in the Window menu and Mission Control.
+struct WindowTitle: NSViewRepresentable {
+    let title: String
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ v: NSView, context: Context) {
+        DispatchQueue.main.async { if let w = v.window, w.title != title { w.title = title } }
+    }
 }

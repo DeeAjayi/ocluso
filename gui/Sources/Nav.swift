@@ -58,6 +58,8 @@ final class Nav: ObservableObject {
     @Published var opened: Item?
     /// The window fills the screen, so there are no window buttons to leave room for.
     @Published var fullScreen = false
+    /// View > Hide Sidebar. Kept across launches.
+    @Published var sidebarHidden = UserDefaults.standard.bool(forKey: "sidebarHidden") { didSet { UserDefaults.standard.set(sidebarHidden, forKey: "sidebarHidden") } }
     /// How much of the top a title bar covers in full screen, where macOS keeps one showing.
     @Published var topInset: CGFloat = 0
     /// Opened with the global shortcut, so Escape puts it away again.
