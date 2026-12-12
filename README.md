@@ -434,6 +434,11 @@ ocluso logins restore gh       # undo
 | docker | docker, podman, skopeo, crane and the like ask ocluso, each for the registry it talks to | programs in Python, Node or Java that read docker's file themselves, and apps that don't know your PATH, are signed out of these registries. A new `docker login -u NAME` for such a registry is kept in ocluso too. `docker logout` doesn't delete it: `ocluso logins drop docker:ghcr.io` does |
 | terraform, tofu | ask ocluso, each for the host it talks to | `terraform login` keeps new logins in ocluso, `terraform logout` doesn't delete them: `ocluso logins drop terraform:HOST` does. The `tfe` provider doesn't ask: `ocluso run -e TFE_TOKEN=TERRAFORM_LOGIN_APP_TERRAFORM_IO -- terraform apply` |
 
+A GitHub key of your own that you linked with `--for gh` is something else: gh keeps its own login next to it. Every gh
+command gets your key and is in the log, except the ones about that login. `gh auth login`, `refresh`, `logout` and
+`switch` run without your key, because gh refuses them otherwise. `gh auth token` and `gh auth git-credential` give gh's own
+login to the programs that ask for it, such as the Claude app; an AI agent gets `[REDACTED]`.
+
 These logins stay in this computer's keychain, also if your other keys are in 1Password, and `ocluso move` doesn't take
 them along. Left alone, with the reason: several gh accounts, GitHub Enterprise, company npm registries, temporary AWS keys, and AWS
 keys that AWS refuses, registries for which docker has a `credsStore` or another helper, registry passwords that end by themselves (Amazon ECR, Google, Azure), a Docker Hub
