@@ -274,7 +274,7 @@ func (a *App) askApproval(pol *policy.Policy, name string) error {
 		q, again = use.open.take(askID(name, a.askFor))
 	}
 	if !again {
-		x, err := logQueue().Check()
+		x, err := companyQueue().Check()
 		if err != nil {
 			return refuse("unreachable", "this device's id can't be read: "+err.Error(), true)
 		}
