@@ -172,7 +172,10 @@ ocluso cleanup ~/.zshrc:19        # just this line
   your other secrets.
 - **Shell history** (zsh, bash, fish): entries containing a stored value are deleted for good.
   Only long, distinctive values are searched for, so a password like `postgres` is skipped.
-  An open terminal can write its own history back when it closes, so run it again afterwards.
+  An open terminal keeps its own copy, which Ctrl-R still finds. zsh and bash load the cleaned
+  files again at their next prompt, if they were opened after an `ocluso setup` that includes this
+  feature. Close the others. A key typed in an open terminal can be written to the file after the
+  cleanup, so run it again to check.
 - **Setup's backups** of files it edited are blanked too.
 - **Open terminals** (zsh, bash) unset the variable at their next prompt, if they were opened
   after an `ocluso setup` that includes this feature. Close older ones.

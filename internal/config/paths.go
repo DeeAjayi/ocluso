@@ -73,6 +73,10 @@ func TrustedProjects() string { return filepath.Join(Dir(), "trusted-projects.js
 // cleanup`, one per line. Open terminals unset them at their next prompt.
 func ScrubFile() string { return filepath.Join(Dir(), "shell", "scrub") }
 
+// ScrubHistory is the line in ScrubFile that tells open terminals to load their
+// history again. It is no variable name, so hooks from before 0.15 skip it.
+const ScrubHistory = "@history"
+
 // ClipboardMarker records (without the value) until when a token is on the clipboard.
 func ClipboardMarker() string { return filepath.Join(Dir(), "clipboard.json") }
 
